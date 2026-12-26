@@ -8,6 +8,7 @@
 // user) and its status socket (everything else, docs/status-socket.md).
 import AudioToolbox
 import AVFoundation
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
