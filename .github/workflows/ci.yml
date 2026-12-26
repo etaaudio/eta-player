@@ -29,6 +29,33 @@ jobs:
       - name: The parts are there
         run: test -e eta-sender/eta-protocol/common/eta_proto.c && test -e eta-library/Library.swift
 
+  linux:
+    name: Linux (ubuntu-latest)   # the Windows player's tests that need no Windows; ETA's packaging/passed.sh looks for this name
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive, ref: '${{ inputs.ref }}' }
+      - run: sh tests/run.sh
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive, ref: '${{ inputs.ref }}' }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc make
+      - run: make -C windows
+      - uses: actions/upload-artifact@v4   # to try it on a PC that has ETA
+        with:
+          name: eta-player-windows-x86_64
+          path: windows/eta-player.exe
+
   macos:
     name: macOS
     if: inputs.mac || github.event.pull_request.head.repo.fork   # else on our own Mac (ETA's packaging/mac-updates.sh)
