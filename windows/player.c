@@ -863,10 +863,11 @@ static void mouse(UINT msg, LPARAM lp)
         int was = v->down_id, a = v->down_arg;
         if (!was) break;
         drag(v, RELEASE, x, y);
+        bool click = v->down_id == was;   /* the covers say when it was a drag */
         v->down_id = 0;
         ReleaseCapture();
         bool slides = was == P_SEEK || was == P_SCROLL;
-        if (id == was && arg == a && !slides) press_id(v, id, arg, twice);
+        if (click && id == was && arg == a && !slides) press_id(v, id, arg, twice);
         redraw();
         break;
     }
