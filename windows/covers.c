@@ -187,7 +187,7 @@ static void plain_cover(view *v, const album *a, box b, float squeeze)   /* one 
     para(v, b.x + b.w * 0.08f, b.y + (b.h + h) / 2 - b.h * 0.02f, b.w * 0.84f, W(a->artist), b.h * 0.055f, REGULAR, CENTRE, 2, grey(1, 0.7f));
 }
 
-/* One cover, `d` places from the middle, leaning away: upright slices, each a little shorter than the one before. */
+/* One cover, `d` places from the middle, leaning away, and its reflection. */
 static void cover_at(view *v, const album *a, int k, double d, float side, float mx, float my, ink floor_)
 {
     float c = (float)fmin(fmax(d, -1), 1), size = side * (1 - 0.16f * fabsf(c)), x = mx + side * (c * 0.68f + ((float)d - c) * 0.24f);
@@ -196,28 +196,18 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     bool none;
     picture *p = cover(s->path, s->changed, fabs(d) < 2.5, &none);
     if (!p && fabs(d) < 2.5) p = cover(s->path, s->changed, false, &none);
-    int n = fabsf(tilt) < 0.01f ? 1 : 36;
-    float left = 1e9f, right = -1e9f, refl = size * 0.22f;
-    float px[37], ph[37];
-    for (int i = 0; i <= n; i++) {
-        float u = (float)i / (float)n - 0.5f, z = 1 / (1 - deep * u * sn);   /* the edge towards the middle is the far one */
-        px[i] = x + u * cs * size * z; ph[i] = size * z;
-        left = fminf(left, px[i]); right = fmaxf(right, px[i]);
-    }
-    for (int i = 0; i < n; i++) {
-        float h = (ph[i] + ph[i + 1]) / 2, y = my - h / 2, w = px[i + 1] - px[i];
-        box b = at(px[i], y, w + (n > 1 ? 0.6f : 0), h);
-        float ry = my + h / 2 + 2;
-        if (p) {
-            draw_strip(v, p, b, (float)i / (float)n, (float)(i + 1) / (float)n, false, 1);
-        } else if (n == 1) plain_cover(v, a, b, 1); else fill(v, b, grey(0.24f, 1));
-        box r = at(px[i], ry, w + (n > 1 ? 0.6f : 0), refl);
-        fill(v, at(r.x, ry - 2, r.w, refl + 2), floor_);
-        if (p) { clip_push(v, r); draw_strip(v, p, at(px[i], ry, r.w, h), (float)i / (float)n, (float)(i + 1) / (float)n, true, 0.28f); clip_pop(v); }
-        round_down(v, r, 0, fade(floor_, 0.2f), floor_);
-        if (fabsf(c) > 0.01f) fill(v, b, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one */
-    }
-    if (!p && n > 1) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
+    float refl = size * 0.22f, near_ = 1 / (1 - deep * 0.5f * sn), far_ = 1 / (1 + deep * 0.5f * sn);   /* the edge towards the middle is the far one */
+    lean l = { x - 0.5f * cs * size * far_, x + 0.5f * cs * size * near_, my, size * far_, size * near_ };
+    float left = l.left, right = l.right;
+    /* The floor hides the covers behind; the reflection on it fades out. */
+    lean_floor(v, l, 0, 2 + refl, floor_, floor_);
+    if (p) draw_lean(v, p, l, 2, refl, 0.28f);
+    lean_floor(v, l, 2, refl, fade(floor_, 0.2f), floor_);
+    if (p) draw_lean(v, p, l, 0, 0, 1);
+    else if (fabsf(tilt) < 0.01f) plain_cover(v, a, at(left, my - size / 2, right - left, size), 1);
+    else lean_fill(v, l, grey(0.24f, 1));
+    if (fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one */
+    if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));
     if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d", W(a->title), W(a->artist), k + 1, nshown); }
 }
