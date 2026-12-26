@@ -35,18 +35,24 @@ enum Etad {
 
     static func fail(_ e: String) -> [String: Any] { ["ok": false, "error": e] }
 
-    /// Starts etad's player on these files, from queue index `start`. Nil, or the error.
-    static func play(_ urls: [URL], start: Int) -> String? {
+    /// Files for etad, which runs as _eta and can't open the user's by path; -1: can't be opened. Side by side: 200 on a NAS took 3 to 12 seconds one after another.
+    static func opened(_ urls: [URL]) -> [(name: String, fd: Int32)] {
+        var most = rlimit()   // an app may have 256 files open, and the library reads some too
+        if getrlimit(RLIMIT_NOFILE, &most) == 0, most.rlim_cur < 4096 { most.rlim_cur = min(4096, most.rlim_max); setrlimit(RLIMIT_NOFILE, &most) }
+        return sideBySide(urls) { ($0.lastPathComponent, Darwin.open($0.path, O_RDONLY)) }
+    }
+
+    /// Starts etad's player on these files, from queue index `start`, and closes them. Nil, or the error.
+    static func play(_ queue: [(name: String, fd: Int32)], start: Int) -> String? {
         let m = xpc_dictionary_create(nil, nil, 0)
         xpc_dictionary_set_string(m, "type", "play_start")
         xpc_dictionary_set_string(m, "source", "file")
         xpc_dictionary_set_uint64(m, "start", UInt64(start))
         let files = xpc_array_create(nil, 0)
-        for u in urls {
-            let fd = open(u.path, O_RDONLY)   // etad runs as _eta and can't open the user's files by path
+        for (name, fd) in queue {
             let f = xpc_dictionary_create(nil, nil, 0)
             if fd >= 0 { xpc_dictionary_set_fd(f, "fd", fd); close(fd) }   // XPC keeps its own copy
-            xpc_dictionary_set_string(f, "name", u.lastPathComponent)
+            xpc_dictionary_set_string(f, "name", name)
             xpc_array_append_value(files, f)   // one entry per track even if it failed, so indexes match
         }
         xpc_dictionary_set_value(m, "files", files)
@@ -62,3 +68,16 @@ enum Etad {
 }
 
 func mmss(_ s: Double) -> String { s.isFinite && s > 0 ? String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) : "0:00" }
+
+/// `f` of each, 16 at a time, in the same order: a NAS answers many questions in the time of one.
+func sideBySide<A, B>(_ all: [A], _ f: @escaping (A) -> B) -> [B] {
+    var out = [B?](repeating: nil, count: all.count)
+    out.withUnsafeMutableBufferPointer { o in
+        nonisolated(unsafe) let o = o   // each its own place
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 16; q.qualityOfService = .userInitiated
+        for i in all.indices { q.addOperation { o[i] = f(all[i]) } }
+        q.waitUntilAllOperationsAreFinished()
+    }
+    return out.map { $0! }
+}
