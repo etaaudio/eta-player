@@ -21,7 +21,7 @@ struct Track: Identifiable, Hashable {
     var seconds = 0.0
     var playable = false
 
-    static let extensions: Set<String> = ["flac", "m4a", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "dsf", "dff"]
+    static let extensions: Set<String> = ["flac", "m4a", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "dsf", "dff", "mp3", "aac"]
 
     /// Title, length and format from the file (macOS's AudioToolbox, as etad decodes it).
     init(_ url: URL) {
@@ -54,10 +54,10 @@ struct Track: Identifiable, Hashable {
         }
         // The source bit depth, as etad's decoder sees it (decode.c source_bits); 0 = lossy or float.
         let f = SoundFormat(d, url), pcm = d.mFormatID == kAudioFormatLinearPCM
-        let bits = pcm && d.mFormatFlags & kAudioFormatFlagIsFloat != 0 ? 0 : f.bits, name = pcm ? url.pathExtension.uppercased() : ["FLAC", "ALAC"].contains(f.kind) ? f.kind : "lossy"
+        let bits = pcm && d.mFormatFlags & kAudioFormatFlagIsFloat != 0 ? 0 : f.bits, name = pcm ? url.pathExtension.uppercased() : f.kind
         let khz = d.mSampleRate.truncatingRemainder(dividingBy: 1000) == 0 ? "\(Int(d.mSampleRate / 1000))" : String(format: "%.1f", d.mSampleRate / 1000)
-        playable = [16, 24, 32].contains(bits) && d.mChannelsPerFrame == 2
-        format = bits == 0 ? "\(name): can't be bit-perfect" : d.mChannelsPerFrame != 2 ? "\(name) not stereo" : "\(name) \(bits)/\(khz)"
+        playable = [0, 16, 24, 32].contains(bits) && [1, 2].contains(d.mChannelsPerFrame)
+        format = d.mChannelsPerFrame > 2 ? "\(name) not stereo" : (bits > 0 ? "\(name) \(bits)/\(khz)" : pcm ? "\(name) float/\(khz)" : "\(name) \(khz)") + (d.mChannelsPerFrame == 1 ? " mono" : "")
     }
 }
 
@@ -88,6 +88,8 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     private var timer: Timer?
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
+    private var asked = 0, starting = false   // songs asked for so far; the last one is on its way to etad
+    var send = Etad.play   // the test has its own
 
     init() {
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
@@ -113,9 +115,10 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         return ([r] + after).filter(tracks.indices.contains).map { tracks[$0] }
     }
 
-    /// "Bit-perfect · 16-bit / 44.1 kHz". A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
+    /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
+        if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (currentRow.map { tracks[$0].format } ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"
                        : "Bit-perfect · \(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
@@ -220,10 +223,14 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
         queueRows = rows
+        asked += 1; starting = true
+        let mine = asked, send = send
         Task.detached {
-            let e = Etad.play(urls, start: start)
+            let files = Etad.opened(urls)
+            guard await MainActor.run(body: { self.asked == mine }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
+            let e = send(files, start)
             if e == nil, at > 0 { _ = Etad.ask("play seek \(at)") }
-            await MainActor.run { if let e { self.message = e }; self.poll() }
+            await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
         }
     }
 
@@ -232,7 +239,7 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         if let at = tracks.indices.first(where: { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) }) { return play(row: at + from) }
         loading += 1
         Task.detached {
-            let new = album.map(Track.init)
+            let new = sideBySide(album, Track.init)
             await MainActor.run {
                 self.loading -= 1
                 self.tracks += new
@@ -243,7 +250,7 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     }
 
     func playPause(selected: Int?) {
-        if player != nil { run("play toggle") } else { play(row: selected ?? tracks.firstIndex { $0.playable } ?? 0) }
+        if player != nil { run("play toggle") } else if !starting { play(row: selected ?? tracks.firstIndex { $0.playable } ?? 0) }
     }
 }
 
@@ -473,7 +480,7 @@ struct ContentView: View {
         .overlay {
             if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
                 ContentUnavailableView("Drop music here", systemImage: "music.note.list",
-                                       description: Text("FLAC, ALAC, WAV, AIFF or CAF (DSF and DFF in beta): files or whole folders.\nEach track plays bit-perfect from RAM."))
+                                       description: Text("FLAC, ALAC, WAV, AIFF or CAF (DSF and DFF in beta): files or whole folders.\nEach track plays bit-perfect from RAM. MP3 and AAC play too."))
             }
         }
         .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }

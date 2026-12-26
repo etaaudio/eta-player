@@ -49,5 +49,43 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(q.tracks.map(\.url.path) == [a, slow3, near, c] && UserDefaults.standard.stringArray(forKey: "playlist") == [a, slow3, near, c], "only its songs are gone, for good")
         await Task.detached { release(hung) }.value; try await Task.sleep(nanoseconds: 300_000_000)
         check(q.tracks.count == 4 && q.loading == 0, "also when it answers after all")
+
+        // Two albums asked for quickly: the first one's file hangs, and must not start after the second.
+        UserDefaults.standard.set([String](), forKey: "playlist")
+        let r = Player(), late = file("late.wav")
+        var two = [late, a].map { Track(URL(fileURLWithPath: $0)) }
+        for i in two.indices { two[i].playable = true }
+        unlink(late); mkfifo(late, 0o600)
+        nonisolated(unsafe) var sent: [String] = []
+        r.send = { files, start in sent.append(files[start].name); files.forEach { close($0.fd) }; return nil }
+        try await wait("ready") { r.loading == 0 }
+        r.tracks = two
+        r.play(row: 0); r.playPause(selected: nil); r.play(row: 1)
+        await Task.detached { release(late); release(late) }.value; try await Task.sleep(nanoseconds: 500_000_000)
+        check(sent == ["a.wav"], "only the song asked for last starts: \(sent)")
+
+        let t0 = Date(), same = sideBySide(Array(0..<64)) { i -> Int in usleep(50_000); return i }
+        check(same == Array(0..<64) && -t0.timeIntervalSinceNow < 1.5, "64 slow answers take the time of a few, in order")
+        check(Etad.opened([URL(fileURLWithPath: a), dir.appendingPathComponent("none.wav")]).map { $0.fd >= 0 } == [true, false], "a missing file keeps its place")
+
+        // What isn't bit-perfect plays too, and is called what it is.
+        func made(_ how: String, _ name: String) throws -> Track {
+            let from = dir.appendingPathComponent("two.wav"), to = dir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: from.path) {
+                func le(_ v: Int, _ n: Int) -> Data { Data((0..<n).map { UInt8(v >> (8 * $0) & 255) }) }
+                let pcm = Data((0..<44_100 * 4).map { UInt8(truncatingIfNeeded: $0 / 64) })
+                let parts: [Data] = [Data("RIFF".utf8), le(36 + pcm.count, 4), Data("WAVEfmt ".utf8), le(16, 4), le(1, 2), le(2, 2), le(44_100, 4), le(176_400, 4), le(4, 2), le(16, 2), Data("data".utf8), le(pcm.count, 4), pcm]
+                try Data(parts.joined()).write(to: from)
+            }
+            let c = Process(); c.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert"); c.arguments = how.split(separator: " ").map(String.init) + [from.path, to.path]
+            try c.run(); c.waitUntilExit(); return Track(to)
+        }
+        let kinds = [("-f m4af -d aac", "x.m4a", "AAC 44.1"), ("-f WAVE -d LEF32", "f.wav", "WAV float/44.1"), ("-f WAVE -d LEI16 -c 1", "m.wav", "WAV 16/44.1 mono"), ("-f WAVE -d LEI16", "s.wav", "WAV 16/44.1")]
+        for (how, name, format) in kinds { let t = try made(how, name); check(t.playable && t.format == format, "\(name) plays: \(t.format)") }
+        r.tracks = [try made(kinds[0].0, "y.m4a")]
+        r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
+        check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": true]]
+        check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
     }
 }
