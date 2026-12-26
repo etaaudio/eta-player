@@ -31,7 +31,7 @@ final class MusicApp: @unchecked Sendable {
         p.at = (app.value(forKey: "playerPosition") as? NSNumber)?.doubleValue ?? 0
         p.cover = "m" + (t.value(forKey: "persistentID") as? String ?? "") + title
         let out = Self.output()
-        p.note = out.eta ? "Not bit-perfect: macOS mixes it" : "Plays on \(out.name), not on ETA"
+        p.note = out.eta ? "" : "Plays on \(out.name), not on ETA"
         return p
     }
 
