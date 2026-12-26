@@ -607,7 +607,7 @@ struct Grow<Content: View>: NSViewRepresentable {
 
     final class Host: NSHostingView<AnyView> {
         var tall: CGFloat = 0, away: () -> Void = {}, done: () -> Void = {}
-        private var open = false, growing = false, clicks: Any?
+        private var open = false, growing = false, clicks: Any?, resized: AnyCancellable?
 
         /// Below the receiver the songs get the mouse.
         override func hitTest(_ p: NSPoint) -> NSView? {
@@ -629,8 +629,17 @@ struct Grow<Content: View>: NSViewRepresentable {
         func show(_ on: Bool, still: Bool) {
             if on == open { return }
             open = on; watch()
-            if still { if !on { DispatchQueue.main.async { self.done() } }; return }
+            if on { resized = nil; alphaValue = 1 }
+            if still { if !on { DispatchQueue.main.async { self.gone() } }; return }
             if on { growing = true; alphaValue = 0; needsLayout = true } else { run(false) }
+        }
+        /// Closed: it can be taken away, but not while the window is being resized, which a click on the window's edge starts: macOS crashes when a list goes then.
+        private func gone() {
+            guard !open else { return }
+            guard let window, window.inLiveResize else { return done() }
+            alphaValue = 0
+            resized = NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: window).first()
+                .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.gone() }   // a turn later, when the list knows it too
         }
         override func layout() {
             super.layout()
@@ -638,7 +647,7 @@ struct Grow<Content: View>: NSViewRepresentable {
         }
 
         private func run(_ on: Bool) {
-            guard let layer else { return done() }
+            guard let layer else { return on ? done() : gone() }
             let up = !layer.contentsAreFlipped(), H = bounds.height, h = max(tall, 100)
             func rect(_ r: CGRect) -> CGRect { up ? CGRect(x: r.minX, y: H - r.maxY, width: r.width, height: r.height) : r }
             let s: CGFloat = 0.48, from = CGPoint(x: 195, y: H - 43), to = CGPoint(x: 314, y: H - 18)   // the middle icon, here and in the bar, from the bottom up
@@ -650,7 +659,7 @@ struct Grow<Content: View>: NSViewRepresentable {
             CATransaction.setAnimationDuration(0.3); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1))
             CATransaction.setCompletionBlock { [weak self] in
                 guard let self else { return }
-                if self.open == on { layer.mask = nil; if !on { self.done() } }   // else it already goes the other way
+                if self.open == on { layer.mask = nil; if !on { self.gone() } }   // else it already goes the other way
             }
             func go(_ l: CALayer, _ key: String, _ a: Any, _ b: Any) {
                 let m = CABasicAnimation(keyPath: key); (m.fromValue, m.toValue) = on ? (a, b) : (b, a); m.fillMode = .both; m.isRemovedOnCompletion = on; l.add(m, forKey: "grow." + key)
