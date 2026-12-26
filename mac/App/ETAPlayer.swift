@@ -309,7 +309,9 @@ struct ContentView: View {
     var beside: some View {
         VStack(spacing: 0) {
             if parts.state != .ok { InstallBanner(parts: parts) }
-            Group { if browsing { covers } else { playlist } }.overlay(alignment: .topTrailing) { if !folded { receiver } }
+            Group { if browsing { covers } else { playlist } }
+                .scrollIndicators(folded ? .automatic : .never)   // one scroll bar at a time: the receiver's own
+                .overlay(alignment: .topTrailing) { if !folded { receiver } }
         }
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
             if over, !panel { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
