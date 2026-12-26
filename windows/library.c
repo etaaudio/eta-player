@@ -1,6 +1,6 @@
 /* Songs, albums, search and order: see library.h. SPDX-License-Identifier: MIT */
 #include "library.h"
-#include "../eta-player/eta-library/LibraryCore.h"
+#include "LibraryCore.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>

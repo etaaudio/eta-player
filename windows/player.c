@@ -1,6 +1,6 @@
 /* ETA Player for Windows: drag-and-drop playlist and library, bit-perfect. SPDX-License-Identifier: MIT
  *
- * It looks and works like the Mac's (eta-player/mac/App): the playing album on its cover's colour, the library as a row of covers, the player floating below and
+ * It looks and works like the Mac's (mac/App): the playing album on its cover's colour, the library as a row of covers, the player floating below and
  * the receiver at the right. It drives eta-send's own file player over the local status socket (eta-protocol/docs/status-socket.md): every track plays from
  * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window, the playlist and the player. */
 #include "app.h"
