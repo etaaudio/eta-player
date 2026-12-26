@@ -2,8 +2,11 @@
 # The binary is built without spaces in its path (make can't quote targets), then bundled.
 # The app carries ETA's system parts in Contents/Resources/Install and installs them itself
 # (Installer/install.sh, with an administrator's password), so the DMG is drag-to-Applications.
-# TUI=<path to eta-tui> adds eta-tui to them: by default a local cargo build, if there is one.
-TUI ?= $(wildcard ../eta-receiver/tools/eta-tui/target/release/eta-tui)
+# TUI=<path to eta-tui> adds eta-tui to them, with TUIMAN, its manual page: ETA passes both in, from eta-receiver.
+# VERSION=<number> is the app's version: ETA passes its own, as "Check for Updates…" compares it with ETA's releases.
+TUI ?=
+TUIMAN ?=
+VERSION ?= $(shell cat ../VERSION)
 APP := $(OUT)/ETA Player.app
 WIDGET := $(APP)/Contents/PlugIns/PlayerWidget.appex/Contents
 WIDGETSRC := App/Widget.swift App/Moment.swift App/Etad.swift App/CoverHue.swift
@@ -14,18 +17,18 @@ LIBCORE := ../eta-library/LibraryCore
 app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	rm -rf "$(APP)" && mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/Install"
 	cp App/Info.plist "$(APP)/Contents/Info.plist"
-	plutil -replace CFBundleShortVersionString -string "$$(cat ../VERSION)" "$(APP)/Contents/Info.plist"   # not the driver's: a changed driver restarts Core Audio
+	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"   # not the driver's: a changed driver restarts Core Audio
 	cp App/ETAPlayer.icns App/Assets.car "$(APP)/Contents/Resources/"   # the icon: tools/app_icon.py
 	cp $(OUT)/eta-player "$(APP)/Contents/MacOS/ETA Player"
 	cp -R $(OUT)/ETA.driver "$(APP)/Contents/Resources/Install/"
 	cp $(OUT)/etad $(OUT)/eta Installer/install.sh Installer/uninstall.sh Installer/com.etaaudio.etad.plist "$(APP)/Contents/Resources/Install/"
 	cp $(SENDER)/Daemon/etad.conf "$(APP)/Contents/Resources/Install/etad.conf"
-	cp ../eta-sender/man/eta.1 ../eta-receiver/man/eta-tui.1 ../eta-sender/man/etad.8 "$(APP)/Contents/Resources/Install/"
+	cp ../eta-sender/man/eta.1 ../eta-sender/man/etad.8 $(TUIMAN) "$(APP)/Contents/Resources/Install/"
 	[ -z "$(TUI)" ] || cp "$(TUI)" "$(APP)/Contents/Resources/Install/eta-tui"
 	date +%s > "$(APP)/Contents/Resources/Install/build"   # which parts are newer: ETA Player never installs older ones
 	mkdir -p "$(WIDGET)/MacOS" "$(WIDGET)/Resources"
 	cp App/Widget.plist "$(WIDGET)/Info.plist"
-	for k in CFBundleShortVersionString CFBundleVersion; do plutil -replace $$k -string "$$(cat ../VERSION)" "$(WIDGET)/Info.plist"; done   # macOS remembers a widget by its version
+	for k in CFBundleShortVersionString CFBundleVersion; do plutil -replace $$k -string "$(VERSION)" "$(WIDGET)/Info.plist"; done   # macOS remembers a widget by its version
 	cp $(OUT)/PlayerWidget "$(WIDGET)/MacOS/"
 	cp -R $(OUT)/Metadata.appintents "$(WIDGET)/Resources/"
 	sh ../packaging/mac-sign.sh --entitlements App/Widget.entitlements "$(WIDGET:/Contents=)"
@@ -57,6 +60,11 @@ $(OUT)/PlayerWidget: $(WIDGETSRC) $(OUT)/Tell.swift App/Widget.plist App/Widget.
 		--source-file-list $(OUT)/widget.sources --swift-const-vals-list $(OUT)/widget.constvalues --force
 	test -d $(OUT)/Metadata.appintents || { rm -f $@; exit 1; }
 
+# The whole app compiles: checked without making it, which ETA does for its installer.
+check: $(OUT)/Tell.swift
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/ETAPlayer.swift App/DSDTags.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY)
+	swiftc -typecheck -swift-version 5 -parse-as-library -application-extension -target $(ARCH)-apple-macos14.0 $(WIDGETSRC) $(OUT)/Tell.swift
+
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
 test-app:
 	@mkdir -p $(OUT)
@@ -76,4 +84,4 @@ test-app:
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Moment.swift $(OUT)/Tell.swift ../tests/widget_test.swift -o $(OUT)/widget_test
 	$(OUT)/widget_test
 
-.PHONY: app test-app
+.PHONY: app check test-app

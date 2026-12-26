@@ -6,7 +6,7 @@
 # TODO(release): with an Apple Developer ID, sign with productsign/--sign and notarize (design item 53).
 set -eu
 cd "$(dirname "$0")/.."
-ver=$(cat VERSION)
+export VERSION="${VERSION:-$(cat VERSION)}"; ver=$VERSION
 out=$(mkdir -p "${1:-dist}" && cd "${1:-dist}" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

@@ -13,21 +13,19 @@ cd "$(dirname "$0")/.."
 ver=$(cat VERSION)
 out=$(mkdir -p "${1:-dist}" && cd "${1:-dist}" && pwd)
 arch=${ARCH:-$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x86_64 )}
-case $arch in arm64) rt=aarch64-apple-darwin ;; x86_64) rt=x86_64-apple-darwin ;; *) echo "ARCH must be arm64 or x86_64"; exit 1 ;; esac
+case $arch in arm64|x86_64) ;; *) echo "ARCH must be arm64 or x86_64"; exit 1 ;; esac
 name="eta-mac-$ver-$arch"
 b=build/$arch
-tui=eta-receiver/tools/eta-tui/target/$rt/release/eta-tui
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 d="$stage/$name"
 
-[ -x "$tui" ] || tui=   # eta-tui goes inside ETA Player's parts when it was built
-make -C mac ARCH="$arch" OUT="$b" TUI="${tui:+$PWD/$tui}" app >/dev/null
+make -C mac ARCH="$arch" OUT="$b" TUI="${TUI:-}" TUIMAN="${TUIMAN:-}" app >/dev/null
 mkdir -p "$d/mac/build" "$d/mac/Installer"
 cp -R "mac/$b/ETA Player.app" "$d/mac/build/"   # carries the driver, etad and the commands; dev_install.sh installs them
 cp mac/Installer/uninstall.sh "$d/mac/Installer/"
 cp mac/dev_install.sh "$d/mac/"
-cp LICENSE docs/INSTALL.md "$d/"
+cp LICENSE "$d/"
 cat > "$d/README.txt" <<EOF
 ETA $ver for macOS ($( [ "$arch" = arm64 ] && echo "Apple Silicon" || echo Intel )), development install.
 
@@ -37,7 +35,7 @@ ETA $ver for macOS ($( [ "$arch" = arm64 ] && echo "Apple Silicon" || echo Intel
 
 Then choose "ETA" in System Settings > Sound > Output.
 Remove: sudo sh "$name/mac/dev_install.sh" --remove
-Ad-hoc signed: for your own Mac only. See INSTALL.md.
+Ad-hoc signed: for your own Mac only. More: https://github.com/etaaudio/ETA/blob/main/docs/INSTALL.md
 EOF
 rm -f "$out/$name.zip"
 (cd "$stage" && ditto -c -k --keepParent "$name" "$out/$name.zip")   # ditto keeps bundles and signatures intact

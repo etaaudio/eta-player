@@ -9,7 +9,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 cd "$(dirname "$0")/.."
-ver=$(cat VERSION)
+export VERSION="${VERSION:-$(cat VERSION)}"; ver=$VERSION
 out=$(mkdir -p "${1:-dist}" && cd "${1:-dist}" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
