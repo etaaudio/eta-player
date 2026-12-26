@@ -91,6 +91,10 @@ bool cover_hue(const char *song, double changed, double *hue);   /* false: not r
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
 bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for look_of; for a thread */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
-void draw_strip(view *v, picture *p, box to, float left, float right, bool upside, float alpha);   /* a slice of it: left and right 0 to 1 */
+/* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
+typedef struct { float left, right, y, hl, hr; } lean;
+void lean_fill(view *v, lean l, ink c);
+void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
+void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */
 void covers_start(HWND tell_wnd, UINT msg);
 #endif

@@ -386,17 +386,69 @@ static ID2D1Bitmap *bitmap(view *v, picture *p)
     p->on[at].target = v->target;
     return p->on[at].b;
 }
-void draw_strip(view *v, picture *p, box to, float left, float right, bool upside, float alpha)
+void draw_picture(view *v, picture *p, box to, float alpha)
 {
     ID2D1Bitmap *b = bitmap(v, p);
     float side = (float)(p->w < p->h ? p->w : p->h), x = ((float)p->w - side) / 2, y = ((float)p->h - side) / 2;
     if (!b) return;
-    D2D1_RECT_F s = { x + side * left, y, x + side * right, y + side }, d = rect(to);
-    if (upside) {
-        D2D1_MATRIX_3X2_F m = { ._11 = 1, ._22 = -1, ._32 = 2 * to.y + to.h }, one = { ._11 = 1, ._22 = 1 };
-        ID2D1RenderTarget_SetTransform(v->t, &m);
-        ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
-        ID2D1RenderTarget_SetTransform(v->t, &one);
-    } else ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
+    D2D1_RECT_F s = { x, y, x + side, y + side }, d = rect(to);
+    ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
 }
-void draw_picture(view *v, picture *p, box to, float alpha) { draw_strip(v, p, to, 0, 1, false, alpha); }
+
+/* ---- leaning pictures ---- */
+
+static float lean_height(lean l, float x) { return l.right - l.left < 0.01f ? l.hl : l.hl + (l.hr - l.hl) * (x - l.left) / (l.right - l.left); }
+static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D1_POINT_2F d, ID2D1Brush *with_)
+{
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return;
+    if (SUCCEEDED(ID2D1PathGeometry_Open(g, &k))) {
+        ID2D1GeometrySink_BeginFigure(k, a, D2D1_FIGURE_BEGIN_FILLED);
+        ID2D1GeometrySink_AddLine(k, b); ID2D1GeometrySink_AddLine(k, c); ID2D1GeometrySink_AddLine(k, d);
+        ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
+        if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with_, NULL);
+        ID2D1GeometrySink_Release(k);
+    }
+    ID2D1PathGeometry_Release(g);
+}
+void lean_fill(view *v, lean l, ink c)
+{
+    four(v, (D2D1_POINT_2F){ l.left, l.y - l.hl / 2 }, (D2D1_POINT_2F){ l.right, l.y - l.hr / 2 }, (D2D1_POINT_2F){ l.right, l.y + l.hr / 2 }, (D2D1_POINT_2F){ l.left, l.y + l.hl / 2 }, with(v, c));
+}
+void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom)
+{
+    float yl = l.y + l.hl / 2 + down, yr = l.y + l.hr / 2 + down, m = l.right - l.left < 0.01f ? 0 : (yr - yl) / (l.right - l.left), q = h / (1 + m * m);
+    D2D1_GRADIENT_STOP s[] = { { 0, top }, { 1, bottom } };
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = { { l.left, yl }, { l.left - m * q, yl + q } };   /* square to the edge, so it fades alike everywhere */
+    ID2D1GradientStopCollection *c = NULL;
+    ID2D1LinearGradientBrush *g = NULL;
+    if (FAILED(v->t->lpVtbl->CreateGradientStopCollection(v->t, s, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c))) return;
+    if (SUCCEEDED(ID2D1RenderTarget_CreateLinearGradientBrush(v->t, &p, NULL, c, &g))) {
+        four(v, (D2D1_POINT_2F){ l.left, yl }, (D2D1_POINT_2F){ l.right, yr }, (D2D1_POINT_2F){ l.right, yr + h }, (D2D1_POINT_2F){ l.left, yl + h }, (ID2D1Brush *)g);
+        ID2D1LinearGradientBrush_Release(g);
+    }
+    ID2D1GradientStopCollection_Release(c);
+}
+/* In upright columns that end where the screen's own do: each is as high as the picture is there, so the edges are smooth, and none overlaps the next. */
+void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
+{
+    ID2D1Bitmap *b = bitmap(v, p);
+    float side = (float)(p->w < p->h ? p->w : p->h), x = ((float)p->w - side) / 2, y = ((float)p->h - side) / 2;
+    if (!b || l.right - l.left < 0.01f) return;
+    float px = 96 / v->dpi, step = floorf(fmaxf(v->dpi / 96, 1)) * px;   /* one pixel; two on a 200% screen */
+    bool flat = fabsf(l.hr - l.hl) < 0.01f;
+    D2D1_MATRIX_3X2_F turned = { ._11 = 1, ._22 = -1 }, one = { ._11 = 1, ._22 = 1 };
+    if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &turned);
+    /* A place in the picture, 0 to 1: the nearer edge has more room. */
+#define PLACE(at_) (((at_) - l.left) * l.hr / (((at_) - l.left) * l.hr + (l.right - (at_)) * l.hl))
+    for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
+        z = flat ? l.right : fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
+        float h = lean_height(l, (a + z) / 2), part = refl > 0 ? fminf(refl / h, 1) : 1, top = l.y - h / 2;
+        D2D1_RECT_F s = { x + side * PLACE(a), y + side * (1 - part), x + side * PLACE(z), y + side }, d = { a, top, z, top + h };
+        if (refl > 0) { d.bottom = -(l.y + h / 2 + down); d.top = d.bottom - h * part; }
+        ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
+    }
+#undef PLACE
+    if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &one);
+}
