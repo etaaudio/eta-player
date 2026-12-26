@@ -283,6 +283,7 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var panel = false
     @State private var folded = true   // its icons are in the bar
+    @State private var room: CGFloat = 0   // the receiver's place in the bar: 0 as wide as its icons, 1 as wide as the receiver
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var over = false   // the mouse, over the icons in the bar
     @State private var scrollBar: CGFloat = 0   // the ✕ keeps clear of it
@@ -344,7 +345,11 @@ struct ContentView: View {
         .frame(width: 350 + 40).padding(.top, parts.state == .ok ? -44 : 8).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
     }
 
-    func show(_ on: Bool) { panel = on; if on { folded = false } }
+    /// The bar goes along: its other buttons glide as the receiver grows and shrinks.
+    func show(_ on: Bool) {
+        panel = on; if on { folded = false }
+        withAnimation(still ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: growTime)) { room = on ? 1 : 0 }
+    }
 
     var current: Track? { p.currentRow.flatMap { p.tracks.indices.contains($0) ? p.tracks[$0] : nil } }
 
@@ -384,7 +389,8 @@ struct ContentView: View {
         if folded { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver") }
         else {
             Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
-                .buttonStyle(.plain).modifier(Round()).help("Hide the receiver").accessibilityLabel("Hide Receiver").padding(.trailing, 20 + scrollBar).frame(width: 364, alignment: .trailing)
+                .buttonStyle(.plain).modifier(Round()).help("Hide the receiver").accessibilityLabel("Hide Receiver").padding(.trailing, 20 + scrollBar)
+                .modifier(Room(room: room, icons: EtaPanel(p: p, pill: {})))
         }
     }
 
@@ -587,6 +593,25 @@ struct Bar: ViewModifier {
     }
 }
 
+/// How long the receiver takes to open and to close, in seconds.
+private let growTime = 0.28
+
+/// The receiver's place in the bar, laid out anew for every picture on the way, so that the buttons beside it glide. Near its small end the icons fade in, where the receiver fades out.
+struct Room<Icons: View>: ViewModifier, Animatable {
+    var room: CGFloat
+    let icons: Icons
+    var animatableData: CGFloat { get { room } set { room = newValue } }
+    func body(content: Content) -> some View {
+        content.opacity(room * 2 - 1).frame(width: 140 + (364 - 140) * room, alignment: .trailing)
+            .overlay(alignment: .trailing) { icons.opacity(0.87).fixedSize().modifier(Pill()).padding(.trailing, 4).opacity(1.2 - room * 6).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
+/// Glass like that of the bar around its buttons, for icons that aren't there yet.
+struct Pill: ViewModifier {
+    func body(content: Content) -> some View { if #available(macOS 26, *) { content.frame(height: 36).glassEffect(.regular, in: .capsule) } else { content } }
+}
+
 /// Glass like that of the bar's other buttons.
 struct Round: ViewModifier {
     func body(content: Content) -> some View { if #available(macOS 26, *) { content.glassEffect(.regular.interactive(), in: .circle) } else { content } }
@@ -656,19 +681,22 @@ struct Grow<Content: View>: NSViewRepresentable {
             let s: CGFloat = 0.48, from = CGPoint(x: 195, y: H - 43), to = CGPoint(x: 314, y: H - 18)   // the middle icon, here and in the bar, from the bottom up
             var small = CATransform3DMakeTranslation(to.x - s * from.x, to.y - s * from.y, 0); small = CATransform3DScale(small, s, s, 1)
             let mask = CAShapeLayer()
+            let cut = CGPath(roundedRect: rect(CGRect(x: 20, y: 0, width: 350, height: h)), cornerWidth: 20, cornerHeight: 20, transform: nil)   // without its shadow: round corners while it is cut
             let row = CGPath(roundedRect: rect(CGRect(x: 20, y: 14, width: 350, height: 58)), cornerWidth: 29, cornerHeight: 29, transform: nil)
             let all = CGPath(roundedRect: rect(CGRect(x: 0, y: -20, width: 390, height: h + 40)), cornerWidth: 20, cornerHeight: 20, transform: nil)
             CATransaction.begin()
-            CATransaction.setAnimationDuration(0.3); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.2, 1))
+            CATransaction.setAnimationDuration(growTime); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1))
             CATransaction.setCompletionBlock { [weak self] in
                 guard let self else { return }
                 if self.open == on { layer.mask = nil; if !on { self.gone() } }   // else it already goes the other way
             }
-            func go(_ l: CALayer, _ key: String, _ a: Any, _ b: Any) {
-                let m = CABasicAnimation(keyPath: key); (m.fromValue, m.toValue) = on ? (a, b) : (b, a); m.fillMode = .both; m.isRemovedOnCompletion = on; l.add(m, forKey: "grow." + key)
+            func go(_ l: CALayer, _ key: String, _ way: [Any], _ at: [NSNumber]) {   // from small to large
+                let m = CAKeyframeAnimation(keyPath: key); m.values = on ? way : way.reversed(); m.keyTimes = on ? at : at.reversed().map { NSNumber(value: 1 - $0.doubleValue) }
+                m.fillMode = .both; m.isRemovedOnCompletion = on; l.add(m, forKey: "grow." + key)
             }
             mask.path = on ? all : row; layer.mask = mask
-            go(mask, "path", row, all); go(layer, "transform", NSValue(caTransform3D: small), NSValue(caTransform3D: CATransform3DIdentity))
+            go(mask, "path", [row, cut, all], [0, 0.9, 1]); go(layer, "transform", [NSValue(caTransform3D: small), NSValue(caTransform3D: CATransform3DIdentity)], [0, 1])
+            go(layer, "opacity", [0, 1, 1], [0, 0.12, 1])
             CATransaction.commit()
         }
     }
