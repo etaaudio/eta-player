@@ -16,7 +16,7 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
 
     /// Only albums of the library: a phone can't name a file.
     func album(_ id: String?) -> Album? {
-        if byID == nil { byID = library.map { Dictionary($0.albums.map { ($0.id, $0) }) { a, _ in a } } }
+        if byID == nil { byID = library.map { Dictionary($0.parts.map { ($0.id, $0) }) { a, _ in a } } }
         return id.flatMap { byID?[$0] }
     }
 
@@ -42,11 +42,11 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
         if let p = packed { for w in want where has[ObjectIdentifier(w)] != p.version { has[ObjectIdentifier(w)] = p.version; w.send(News(library: p.data, version: p.version)) } }
         guard !want.isEmpty, changed, !packing, let library, Date.now.timeIntervalSince(packedAt) > pause, !library.albums.isEmpty || library.folders.isEmpty else { return }   // not while it is still being opened
         packing = true; changed = false
-        let all = library.albums
+        let all = library.parts   // a remote makes its albums of the songs by itself, by folder
         Task {
             packed = await Task.detached(priority: .utility) {
                 let a = all.sorted { $0.id < $1.id }
-                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in a.look.map { (a.id, $0) } }) { a, _ in a }))
+                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in a.look.map { l in var l = l; l.small = nil; return (a.id, l) } }) { a, _ in a }))
             }.value ?? packed
             packing = false; packedAt = .now
         }
