@@ -58,11 +58,27 @@ import AppKit
         let first = await Cover.of(old), plain = await Cover.of(song); ck("a library's cover is kept, another song's isn't", first != nil && plain != nil && files() == 1)
         try! FileManager.default.removeItem(at: file); Cover.kept.removeAllObjects()
         let off = await Cover.of(old), other = await Cover.of(new); ck("it shows without the NAS, and only for the cover it was", off?.size == NSSize(width: 160, height: 160) && other == nil && files() == 1)
-        // The picture in a song goes before cover.jpg, but not before one chosen in Album Art that couldn't be put into the song.
         func picture(_ side: Int, _ type: String) -> Data {
             let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, o = NSMutableData()
             let d = CGImageDestinationCreateWithData(o, type as CFString, 1, nil)!; CGImageDestinationAddImage(d, c.makeImage()!, nil); precondition(CGImageDestinationFinalize(d)); return o as Data
         }
+        // Its drive is away at first, then back; one that has none isn't looked for again.
+        let far = nas.appendingPathExtension("far"), there = far.appendingPathComponent("song.wav"), before = await Cover.of(there); try! FileManager.default.createDirectory(at: far, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: far) }
+        try! picture(90, "public.png").write(to: far.appendingPathComponent("cover.png")); let after = await Cover.of(there); ck("no cover isn't final while the drive is away", before == nil && after?.size.width == 90)
+        let bare = nas.appendingPathComponent("bare.wav"), nothing = await Cover.of(bare); try! picture(90, "public.png").write(to: file); let still = await Cover.of(bare); ck("but it is, where there is none", nothing == nil && still == nil); try! FileManager.default.removeItem(at: file)
+        // Another cover is saved, and undone. The list reads each before the library has seen it, so still under the address of the one before.
+        func save(_ side: Int) { try! picture(side, "public.png").write(to: file) }
+        try? FileManager.default.removeItem(at: Cover.samples)
+        save(100); let a = URL(string: "#0.2,0.5", relativeTo: song)!.absoluteURL, b = URL(string: "#0.3,0.5", relativeTo: song)!.absoluteURL
+        func wide(_ u: URL) async -> CGFloat? { Cover.kept.removeAllObjects(); return await Cover.of(u)?.size.width }
+        let one = await wide(a); save(50); Cover.forget(a); let two = (await wide(a), await wide(b)); save(100); Cover.forget(b); let three = (await wide(b), await wide(a)); save(50); Cover.forget(a); let four = (await wide(a), await wide(b))
+        ck("a cover saved, undone and saved again: \(one ?? 0) \(two) \(three) \(four)", one == 100 && two == (50, 50) && three == (100, 100) && four == (50, 50))
+        ck("no wrong one is kept for the next start", files() == 0)
+        let next = URL(string: "other.wav#0.2,0.5", relativeTo: song)!.absoluteURL; _ = await Cover.of(next); ck("other albums keep theirs", files() == 1)
+        Cover.forget(); _ = await Cover.of(next); ck("after an undo of anything, none is kept", files() == 0)
+
+        // The picture in a song goes before cover.jpg, but not before one chosen in Album Art that couldn't be put into the song.
         let mark = Data("ETA chosen cover".utf8), jpeg = picture(80, "public.jpeg"), png = picture(80, "public.png"), at = png.startIndex + 33
         var text = Data([0, 0, 0, 24]) + Data("tEXtComment\0".utf8) + mark
         let crc = text.dropFirst(4).reduce(~UInt32(0)) { c, b in (0..<8).reduce(c ^ UInt32(b)) { x, _ in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 } } ^ ~0

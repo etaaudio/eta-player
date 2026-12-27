@@ -60,8 +60,14 @@ import SwiftUI
     /// Whether this ETA Meta knows an order, without starting it: an older one is a file without that word.
     nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
 
-    init(_ exe: URL, settings: UserDefaults = .standard, dates: Bool? = nil) {
-        self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = dates ?? Self.knows("dated", exe)
+    /// An ETA Meta built without the part that asks MusicBrainz and Discogs: what needs them isn't shown.
+    let online: Bool
+    var steps: [Step] { Step.allCases.filter { online || $0 != .fix && $0 != .covers } }
+
+    init(_ exe: URL, settings: UserDefaults = .standard, dates: Bool? = nil, online: Bool? = nil) {
+        let net = online ?? dates ?? Self.knows("options-online", exe); self.online = net
+        self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = net && (dates ?? Self.knows("dated", exe))
+        art.online = net
         on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
         art.changed = { [weak self] in self?.written($0) }; self.dates.changed = { [weak self] in self?.written($0) }
     }
@@ -88,7 +94,7 @@ import SwiftUI
         guard eng == nil, state == .idle, page == nil else { return }
         results = results.map { _ in "" }; note = ""
         if folder.isEmpty { head = "First, choose a folder"; return }
-        if !on.contains(true) { head = "First, switch on a step"; return }
+        if !steps.contains(where: { on[$0.rawValue] }) { head = "First, switch on a step"; return }
         guard begin() else { head = "ETA Meta didn't start"; return }
         step = nil; opened = false; moved = false
         next(skip: false)
@@ -149,7 +155,7 @@ import SwiftUI
 
     // MARK: the key for Discogs. It is only ever in its field, and on its way to ETA Meta, which keeps it
 
-    func openKey() { guard state == .idle, eng == nil else { return }; keyPage = true; keyThere = false; askKey(.look) }
+    func openKey() { guard online, state == .idle, eng == nil else { return }; keyPage = true; keyThere = false; askKey(.look) }
     func closeKey() { guard keyPage else { return }; stopEngine(); keyPage = false }
     func saveKey(_ k: String) { let k = k.trimmingCharacters(in: .whitespacesAndNewlines); if !k.isEmpty { askKey(.tryIt, k) } }
     func removeKey() { if keyThere { askKey(.remove) } }
@@ -202,7 +208,7 @@ import SwiftUI
         else {
             part = 0; done = 0
             var i = (step?.rawValue ?? -1) + 1
-            while i < on.count, !on[i] { results[i] = "Skipped"; i += 1 }
+            while let s = Step(rawValue: i), !on[i] || !steps.contains(s) { results[i] = "Skipped"; i += 1 }
             guard let s = Step(rawValue: i) else { finish("Finished", ""); return }
             step = s
         }
@@ -482,7 +488,7 @@ struct TidyView: View {
     private var place: some View { Toggle("", isOn: .constant(false)).toggleStyle(.switch).labelsHidden().hidden() }   // as wide as a switch
     private var list: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Tidy.Step.allCases, id: \.self) { s in
+            ForEach(t.steps, id: \.self) { s in
                 HStack(spacing: 14) {
                     Toggle(s.name, isOn: Binding(get: { t.on[s.rawValue] }, set: { _ in t.flip(s) })).toggleStyle(.switch).labelsHidden()
                     StepIcon(step: s.rawValue).opacity(t.on[s.rawValue] ? 1 : 0.45)
@@ -498,14 +504,14 @@ struct TidyView: View {
                 Divider()
                 opens("Album Art", "See every album's cover, and pick another one", icon: 0, .art)
                 if t.hasDates { opens("Release Dates", "Find when each album first came out", icon: 1, .dates) }
-                HStack(spacing: 14) {
+                if t.online { HStack(spacing: 14) {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Discogs Key…") { t.openKey() }.buttonStyle(Filled())
                         Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                }
+                } }
             }
         }
     }
@@ -622,6 +628,7 @@ struct TidyView: View {
             .controlSize(.large)
             Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
             Text("Your Mac saves the key in your keychain and sends it only to Discogs.").font(.callout).foregroundStyle(.secondary)
+            DiscogsNotice()
         }
         .frame(maxWidth: 460, alignment: .leading)
         .onAppear { inKey = true }.onDisappear { typed = "" }
