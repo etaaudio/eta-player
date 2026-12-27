@@ -458,7 +458,7 @@ struct ContentView: View {
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
         LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, search: finding ? nil : { finding = true })
-            .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: nil, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
+            .modifier(Edges(player: NowPlaying(p: p, track: current, selected: nil, show: toPlaying)))
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
@@ -616,7 +616,7 @@ struct ContentView: View {
             }
         }
         .listStyle(.inset).scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
+        .modifier(Edges(player: NowPlaying(p: p, track: current, selected: selectedRow, show: toPlaying)))
         .contextMenu(forSelectionType: Track.ID.self) { actions($0) } primaryAction: { play($0) }   // double-click
         .onDeleteCommand { p.remove(sel) }
         .dropDestination(for: URL.self) { u, _ in dropOnPlaylist(u); return true } isTargeted: { dropping = $0 }
@@ -720,27 +720,34 @@ struct CoverView: View {
     }
 }
 
-/// The player's glass: clear, with light on its edge. Solid where there is no glass.
+/// The player's glass, as macOS draws it. Solid where there is none.
 struct Floating<S: InsettableShape>: ViewModifier {
     let shape: S
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var plain
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        Group {
-            if #available(macOS 26, *), !plain {
-                content.background(.white.opacity(dark ? 0.04 : 0.18), in: shape).glassEffect(.regular.interactive(), in: shape)
-            } else {
-                content.background(dark ? Color(white: 0.2) : .white, in: shape)
-            }
+        if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else {   // its rim, its shadow and Reduce Transparency are macOS's
+            content.background(dark ? Color(white: 0.2) : .white, in: shape)
+                .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
+                .shadow(color: .black.opacity(dark ? 0.4 : 0.2), radius: 16, y: 6)
         }
-        .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
-        .shadow(color: .black.opacity(dark ? 0.4 : 0.2), radius: 16, y: 6)
     }
 }
 
 extension Floating where S == Capsule { init() { shape = Capsule() } }
+
+/// The player over the end of a list. With glass, macOS fades what scrolls under it and under the window's bar, which has no ground of its own.
+struct Edges<Player: View>: ViewModifier {
+    let player: Player
+    private var placed: some View { player.padding(.horizontal, 28).padding(.bottom, 16) }
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { Color.white.opacity(0.02).frame(height: 1).accessibilityHidden(true) }   // it only asks for the fade: macOS draws none for an empty bar
+                .safeAreaBar(edge: .bottom) { placed }.scrollEdgeEffectStyle(.soft, for: .vertical)
+        } else { content.safeAreaInset(edge: .bottom) { placed } }
+    }
+}
 
 /// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one.
 struct Bar: ViewModifier {
