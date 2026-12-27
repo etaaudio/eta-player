@@ -233,6 +233,23 @@ import SwiftUI
         case (.next, .files): p.run("play next")
         case (.previous, .files): p.run("play prev")
         case (.seek, .files): if let at = k.at, at.isFinite, at >= 0 { p.run("play seek \(at)") }
+        case (.lists, _): queue.async { [music] in let l = music.lists(); DispatchQueue.main.async { w.send(News(lists: l)) } }
+        case (.list, _):
+            guard let id = k.id else { return }
+            queue.async { [music] in let s = music.songs(id); DispatchQueue.main.async { w.send(News(list: id, tracks: s)) } }
+        case (.pick, _):
+            guard let id = k.id, let song = k.song else { return }
+            leaveFiles()
+            queue.async { [music] in
+                music.play(id, song, at: k.at.flatMap { Int(exactly: $0) } ?? 0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { self.tick() } }
+            }
+        case (.open, _): if let u = MusicApp.page(k.song ?? "", k.id ?? "") { NSWorkspace.shared.open(u) }
+        case (.eta, _):
+            queue.async {
+                MusicApp.toETA()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { self.tick() } }
+            }
         case (_, .music):
             if k.key == .play { leaveFiles() }
             queue.async { [music] in
