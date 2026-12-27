@@ -268,6 +268,24 @@ bool keep_load(keep *k, FILE *f)
 
 static void bare(const char *s, char *out, size_t cap) { size_t n = 0; for (; *s && n + 1 < cap; s++) if (isalnum((unsigned char)*s) || (*s & 0x80)) out[n++] = (char)tolower((unsigned char)*s); out[n] = 0; }
 
+/* ---- small covers kept on this computer ---- */
+
+uint64_t sum_of(const void *p, size_t n, uint64_t s)
+{
+    if (!s) s = 14695981039346656037u;
+    for (const uint8_t *b = p; n--; b++) s = (s ^ *b) * 1099511628211u;
+    return s;
+}
+void sample_name(const char *song, double changed, char out[SAMPLE_NAME]) { snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0))); }
+bool sample_ours(const char *n, bool *unfinished)   /* 0123456789abcdef.cover, or 0123456789abcdef-01234567.new */
+{
+    static const char HEX[] = "0123456789abcdef";
+    if (strspn(n, HEX) != 16) return false;
+    n += 16;
+    *unfinished = *n == '-';
+    return *unfinished ? strspn(n + 1, HEX) == 8 && !strcmp(n + 9, ".new") : !strcmp(n, ".cover");
+}
+
 /* ---- albums ---- */
 
 /* The number in "(Disc Two)", "CD 2" or "disc_02 (live)": where the disc begins, with or without a bracket before it. */

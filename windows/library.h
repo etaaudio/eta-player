@@ -3,6 +3,8 @@
  * LibraryCore.h, for both players. Text is UTF-8. SPDX-License-Identifier: MIT */
 #ifndef LIBRARY_H
 #define LIBRARY_H
+#include <stdbool.h>
+#include <stdint.h>
 #include "LibraryCore.h"
 
 typedef eta_sound sound;
@@ -94,6 +96,11 @@ strip strip_make(album *const *row, int n, order o);
 void strip_free(strip *s);
 double strip_place(const strip *s, double x);   /* 2.5: between the third and the fourth album */
 int strip_album(const strip *s, double x);
+/* A small cover kept on this computer: its file's name, from the song's path and date, so a changed song has another. */
+enum { SAMPLE_NAME = 23 };
+void sample_name(const char *song, double changed, char out[SAMPLE_NAME]);
+bool sample_ours(const char *name, bool *unfinished);   /* made by us; unfinished: under the name it had while it was written */
+uint64_t sum_of(const void *p, size_t n, uint64_t before);   /* FNV-1a; before: 0, or the sum of what comes before */
 /* Beats a minute from mono sound at 22050 Hz, 0: no clear beat. Half or double what a listener would tap can happen. */
 double tempo_of(const float *x, int n);
 #endif

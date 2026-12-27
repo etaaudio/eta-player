@@ -252,6 +252,9 @@ struct picture {
     char *song;
     double changed, hue;
     int side, state, w, h;
+    bool nas;              /* to be read from the music folder: a large one, or one without a sample */
+    uint64_t of;           /* the sum of the file it was made from; 0: no cover */
+    ULONGLONG away;        /* when its folder wasn't there */
     unsigned used;
     uint8_t *px;   /* premultiplied BGRA */
     struct { unsigned target; ID2D1Bitmap *b; } on[2];   /* the large window's and the small player's */
@@ -260,7 +263,7 @@ static picture *pics[720];
 static int npics;
 static unsigned tick;
 static CRITICAL_SECTION mu;   /* for pics, between the window's thread and those that read */
-static HANDLE wake;
+static HANDLE wake[2];        /* for samples; for the music folders */
 static HWND tell_wnd;
 static UINT tell_msg;
 
@@ -331,37 +334,229 @@ static uint8_t *shrink(const uint8_t *file, size_t n, int side, bool exact, int 
     return px;
 }
 
-bool cover_look(const char *song, uint8_t out[24 * 24 * 4])
+/* ---- samples: small covers kept on this computer ---- */
+
+typedef struct { uint8_t *px; int w, h; double hue; uint64_t of; } shrunk;
+typedef struct { uint64_t of; double hue; uint64_t sum; } tail;   /* after the picture in a sample's file. hue: the original's own. sum: of all before it, so half a file is none */
+
+typedef struct { const uint8_t *file; size_t n; uint8_t *px; } tiny;
+static DWORD WINAPI shrink_tiny(void *arg)
 {
-    size_t n;
+    tiny *t = arg;
     int w, h;
-    uint8_t *f = cover_file(song, &n), *px = f ? shrink(f, n, 24, true, &w, &h) : NULL;
-    if (px) memcpy(out, px, 24 * 24 * 4);
-    free(f); free(px);
-    return px != NULL;
+    bool own = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+    t->px = shrink(t->file, t->n, 24, true, &w, &h);
+    if (own) CoUninitialize();
+    return 0;
+}
+/* A cover's file as a picture, and for a small one its hue; look: also 24 x 24 of it, or NULL. px NULL: it can't be shown. Both sizes are made at once: a first
+ * scan takes little longer than before there were samples. */
+static shrunk shrink_both(const uint8_t *file, size_t n, int side, uint8_t *look)
+{
+    shrunk s = { .hue = 2 };
+    tiny t = { file, n, NULL };
+    if (!file) return s;
+    HANDLE h = side == SMALL ? CreateThread(NULL, 0, shrink_tiny, &t, 0, NULL) : NULL;
+    if (h) SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL);
+    s.px = shrink(file, n, side, false, &s.w, &s.h);
+    if (h) { WaitForSingleObject(h, INFINITE); CloseHandle(h); } else if (side == SMALL) shrink_tiny(&t);
+    if (s.px) { s.hue = t.px ? eta_hue(t.px, 24 * 24, 2) : -1; s.of = sum_of(file, n, 0); }
+    if (t.px && look) memcpy(look, t.px, 24 * 24 * 4); else if (look) { free(s.px); s.px = NULL; }
+    free(t.px);
+    return s;
 }
 
+static wchar_t *sample_file(const char *name, wchar_t *out)
+{
+    wchar_t w[60];
+    swprintf(w, N(w), L"Covers\\%hs", name);
+    return app_file(w, out);
+}
+static wchar_t *sample_of(const char *song, double changed, wchar_t *out) { char name[SAMPLE_NAME]; sample_name(song, changed, name); return sample_file(name, out); }
+bool sample_there(const char *song, double changed) { wchar_t p[LONG_PATH]; return GetFileAttributesW(sample_of(song, changed, p)) != INVALID_FILE_ATTRIBUTES; }
+
+/* The whole file with its tail, if it is as it was written. */
+static uint8_t *sample_read(const wchar_t *path, size_t *n, tail *t)
+{
+    FILE *f = _wfopen(path, L"rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long l = ftell(f);
+    uint8_t *b = l > (long)sizeof *t && l < 4 << 20 ? malloc((size_t)l) : NULL;
+    rewind(f);
+    bool ok = b && fread(b, 1, (size_t)l, f) == (size_t)l;
+    fclose(f);
+    if (ok) { *n = (size_t)l - sizeof *t; memcpy(t, b + *n, sizeof *t); ok = sum_of(b, (size_t)l - sizeof t->sum, 0) == t->sum; }
+    if (!ok) { free(b); return NULL; }
+    return b;
+}
+
+/* As a JPEG, or as a PNG where something shows through, with room for the tail after it. */
+static uint8_t *pack(const shrunk *s, size_t *n)
+{
+    IWICImagingFactory *f = NULL;
+    IWICBitmap *b = NULL;
+    IWICBitmapEncoder *e = NULL;
+    IWICBitmapFrameEncode *fr = NULL;
+    IPropertyBag2 *b2 = NULL;
+    PROPBAG2 how[] = { { .pstrName = L"ImageQuality" }, { .pstrName = L"JpegYCrCbSubsampling" } };
+    VARIANT as[] = { { .vt = VT_R4, .fltVal = 0.9f }, { .vt = VT_UI1, .bVal = WICJpegYCrCbSubsampling444 } };   /* all colours kept: red on black would run at this size */
+    IStream *m = SHCreateMemStream(NULL, 0);
+    bool clear = false;
+    uint8_t *out = NULL;
+    STATSTG st;
+    ULONG got = 0;
+    for (int i = 0; i < s->w * s->h && !clear; i++) clear = s->px[4 * i + 3] < 255;
+    const GUID *in = clear ? &GUID_WICPixelFormat32bppPBGRA : &GUID_WICPixelFormat32bppBGR;
+    WICPixelFormatGUID to = clear ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR;
+    if (m && SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f))
+        && SUCCEEDED(IWICImagingFactory_CreateBitmapFromMemory(f, (UINT)s->w, (UINT)s->h, in, (UINT)s->w * 4, (UINT)(s->w * s->h) * 4, s->px, &b))
+        && SUCCEEDED(IWICImagingFactory_CreateEncoder(f, clear ? &GUID_ContainerFormatPng : &GUID_ContainerFormatJpeg, NULL, &e)) && SUCCEEDED(IWICBitmapEncoder_Initialize(e, m, WICBitmapEncoderNoCache))
+        && SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(e, &fr, &b2)) && (clear || SUCCEEDED(IPropertyBag2_Write(b2, 2, how, as))) && SUCCEEDED(IWICBitmapFrameEncode_Initialize(fr, b2)) && SUCCEEDED(IWICBitmapFrameEncode_SetSize(fr, (UINT)s->w, (UINT)s->h))
+        && SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(fr, &to)) && SUCCEEDED(IWICBitmapFrameEncode_WriteSource(fr, (IWICBitmapSource *)b, NULL))
+        && SUCCEEDED(IWICBitmapFrameEncode_Commit(fr)) && SUCCEEDED(IWICBitmapEncoder_Commit(e)) && SUCCEEDED(IStream_Stat(m, &st, STATFLAG_NONAME)) && (out = malloc((size_t)st.cbSize.QuadPart + sizeof(tail)))) {
+        *n = (size_t)st.cbSize.QuadPart;
+        if (FAILED(IStream_Seek(m, (LARGE_INTEGER){ 0 }, STREAM_SEEK_SET, NULL)) || FAILED(IStream_Read(m, out, (ULONG)*n, &got)) || got != *n) { free(out); out = NULL; }
+    }
+    if (b2) IPropertyBag2_Release(b2);
+    if (fr) IWICBitmapFrameEncode_Release(fr);
+    if (e) IWICBitmapEncoder_Release(e);
+    if (b) IWICBitmap_Release(b);
+    if (f) IWICImagingFactory_Release(f);
+    if (m) IStream_Release(m);
+    return out;
+}
+
+/* Under another name until it is whole. Where it can't be written there is none, and all is as without samples. */
+static void sample_write(const wchar_t *path, const shrunk *s)
+{
+    wchar_t p[LONG_PATH], *cut;
+    size_t n;
+    uint8_t *b = pack(s, &n);
+    if (!b) return;
+    tail t = { .of = s->of, .hue = s->hue };
+    memcpy(b + n, &t, sizeof t);
+    t.sum = sum_of(b, n + offsetof(tail, sum), 0);
+    memcpy(b + n, &t, sizeof t);
+    CreateDirectoryW(app_file(L"Covers", p), NULL);
+    wcscpy(p, path);
+    cut = wcsrchr(p, L'.');
+    swprintf(cut, 20, L"-%08lx.new", GetCurrentThreadId());
+    FILE *f = _wfopen(p, L"wb");
+    if (f) {
+        bool ok = fwrite(b, 1, n + sizeof t, f) == n + sizeof t;
+        if (fclose(f) || !ok || !MoveFileExW(p, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(p);
+    }
+    free(b);
+}
+
+/* Can it be read now? Windows remembers for some seconds that a file on a NAS was there, so this opens it. */
+static bool readable(const char *song)
+{
+    wchar_t w[LONG_PATH];
+    FILE *f = _wfopen(wide(song, w, N(w)), L"rb");
+    bool ok = f && fgetc(f) != EOF;
+    if (f) fclose(f);
+    return ok;
+}
+
+/* After a cover was read from the music folder: what is kept of another one goes. small: the same at SMALL, or NULL: it is made if it is needed. add: also if there is no sample yet.
+ * False: the song can't be read now, which says nothing about its cover. */
+static bool renew(const char *song, double changed, const uint8_t *file, size_t n, const shrunk *s, const shrunk *small, bool add)
+{
+    wchar_t p[LONG_PATH];
+    tail t = { 0 };
+    size_t l;
+    if (!s->px && !readable(song)) return false;
+    if (sample_there(song, changed) || (add && s->px)) {
+        uint8_t *b = sample_read(sample_of(song, changed, p), &l, &t);
+        if (!s->px) DeleteFileW(p);
+        else if (!b || t.of != s->of) {
+            shrunk own = { 0 };
+            if (!small) { own = shrink_both(file, n, SMALL, NULL); small = &own; }
+            if (small->px) sample_write(p, small);
+            free(own.px);
+        }
+        free(b);
+    }
+    EnterCriticalSection(&mu);
+    for (int i = 0; i < npics; i++) if (pics[i]->state >= THERE && pics[i]->changed == changed && pics[i]->of != s->of && !strcmp(pics[i]->song, song)) pics[i]->changed = NAN;   /* never found again: read anew */
+    LeaveCriticalSection(&mu);
+    return true;
+}
+
+bool cover_look(const char *song, double changed, uint8_t out[24 * 24 * 4])
+{
+    size_t n = 0;
+    uint8_t *f = cover_file(song, &n);
+    shrunk s = shrink_both(f, n, SMALL, out);
+    renew(song, changed, f, n, &s, &s, true);
+    bool is = s.px;
+    free(f); free(s.px);
+    return is;
+}
+
+void samples_tidy(const shelf *s)
+{
+    wchar_t p[LONG_PATH];
+    char name[SAMPLE_NAME], u[3 * MAX_PATH];
+    map stay = { 0 };
+    WIN32_FIND_DATAW d;
+    FILETIME now;
+    bool unfinished, away = false;
+    for (int i = 0; i < s->n; i++) for (int j = 0; j < s->a[i].n && !away; j++) {
+        const song *g = s->a[i].songs[j];
+        away = g->changed < 0 && GetFileAttributesW(wide(g->path, p, N(p))) == INVALID_FILE_ATTRIBUTES;   /* its folder went off while it was read: the date it had isn't known now */
+        sample_name(g->path, g->changed, name);
+        map_at(&stay, name, true);
+    }
+    GetSystemTimeAsFileTime(&now);
+    HANDLE h = away ? INVALID_HANDLE_VALUE : FindFirstFileW(sample_file("*", p), &d);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !sample_ours(utf8(d.cFileName, u, sizeof u), &unfinished)) continue;
+            if (unfinished ? (LONG)(now.dwHighDateTime - d.ftLastWriteTime.dwHighDateTime) > 400 : !map_at(&stay, u, false)) DeleteFileW(sample_file(u, p));   /* 400: two days; another thread may be writing it now */
+        } while (FindNextFileW(h, &d));
+        FindClose(h);
+    }
+    map_free(&stay);
+}
+
+/* One thread for the samples, so that they show even while the others wait for a NAS that is off. */
 static DWORD WINAPI reader(void *arg)
 {
-    (void)arg;
+    bool nas = arg != NULL;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     for (;;) {
         char *song = NULL;
         picture *p = NULL;
+        double changed = 0;
         EnterCriticalSection(&mu);
-        for (int i = 0; i < npics; i++) if (pics[i]->state == WAITING && (!p || pics[i]->used > p->used)) p = pics[i];   /* what was asked for last is on screen */
-        if (p) { p->state = BUSY; song = _strdup(p->song); }
+        for (int i = 0; i < npics; i++) if (pics[i]->state == WAITING && pics[i]->nas == nas && (!p || pics[i]->used > p->used)) p = pics[i];   /* what was asked for last is on screen */
+        if (p) { p->state = BUSY; song = _strdup(p->song); changed = p->changed; }
         LeaveCriticalSection(&mu);
-        if (!p) { WaitForSingleObject(wake, INFINITE); continue; }
-        size_t n;
-        int w = 0, h = 0, tw, th;
-        uint8_t *f = song ? cover_file(song, &n) : NULL, *px = f ? shrink(f, n, p->side, false, &w, &h) : NULL, *tiny = px ? shrink(f, n, 24, true, &tw, &th) : NULL;
+        if (!p) { WaitForSingleObject(wake[nas], INFINITE); continue; }
+        size_t n = 0;
+        uint8_t *f = NULL;
+        shrunk s = { .hue = 2 };
+        bool sure = true;
+        if (nas) {
+            f = song ? cover_file(song, &n) : NULL;
+            s = shrink_both(f, n, p->side, NULL);
+            if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false);
+        } else if (song) {
+            wchar_t w[LONG_PATH];
+            tail t;
+            if ((f = sample_read(sample_of(song, changed, w), &n, &t)) && (s.px = shrink(f, n, SMALL, false, &s.w, &s.h))) { s.hue = t.hue; s.of = t.of; }
+        }
         EnterCriticalSection(&mu);
-        p->px = px; p->w = w; p->h = h; p->hue = !px ? 2 : tiny ? eta_hue(tiny, 24 * 24, 2) : -1; p->state = px ? THERE : NONE;
+        for (int i = 0; i < npics && !nas && s.px; i++) if (pics[i]->state == THERE && pics[i]->of != s.of && pics[i]->changed == changed && !strcmp(pics[i]->song, song)) { free(s.px); s.px = NULL; }   /* the large one was faster, and is another picture */
+        if (!nas && !s.px) { p->nas = true; p->state = WAITING; }
+        else { p->px = s.px; p->w = s.w; p->h = s.h; p->hue = s.hue; p->of = s.of; p->away = sure ? 0 : GetTickCount64(); p->state = s.px ? THERE : NONE; }
         LeaveCriticalSection(&mu);
-        free(tiny); free(f); free(song);
-        PostMessageW(tell_wnd, tell_msg, 0, 0);
+        free(f); free(song);
+        if (nas || s.px) PostMessageW(tell_wnd, tell_msg, 0, 0); else ReleaseSemaphore(wake[1], 1, NULL);
     }
     return 0;
 }
@@ -369,8 +564,8 @@ void covers_start(HWND h, UINT msg)
 {
     tell_wnd = h; tell_msg = msg;
     InitializeCriticalSection(&mu);
-    wake = CreateSemaphoreW(NULL, 0, 1 << 20, NULL);
-    for (int i = 0; i < 3; i++) { HANDLE t = CreateThread(NULL, 0, reader, NULL, 0, NULL); if (t) CloseHandle(t); }
+    for (int i = 0; i < 2; i++) wake[i] = CreateSemaphoreW(NULL, 0, 1 << 20, NULL);
+    for (int i = 0; i < 4; i++) { HANDLE t = CreateThread(NULL, 0, reader, i ? (void *)1 : NULL, 0, NULL); if (t) CloseHandle(t); }
 }
 
 static void drop(picture *p) { for (size_t i = 0; i < N(p->on); i++) if (p->on[i].b) ID2D1Bitmap_Release(p->on[i].b); free(p->px); free(p->song); free(p); }
@@ -387,9 +582,10 @@ static picture *find(const char *song, double changed, bool large)
     }
     if (!p) {
         if ((have >= most || npics == (int)N(pics)) && old >= 0) { drop(pics[old]); pics[old] = pics[--npics]; }
-        if (npics < (int)N(pics) && (p = calloc(1, sizeof *p)) && (p->song = _strdup(song))) { p->changed = changed; p->side = side; pics[npics++] = p; ReleaseSemaphore(wake, 1, NULL); } else { free(p); p = NULL; }
+        if (npics < (int)N(pics) && (p = calloc(1, sizeof *p)) && (p->song = _strdup(song))) { p->changed = changed; p->side = side; p->nas = large; pics[npics++] = p; ReleaseSemaphore(wake[large], 1, NULL); } else { free(p); p = NULL; }
     }
     if (p) p->used = ++tick;
+    if (p && large && p->state == NONE && p->away && GetTickCount64() - p->away > 60000) { p->state = WAITING; ReleaseSemaphore(wake[1], 1, NULL); }   /* is the folder back? */
     LeaveCriticalSection(&mu);
     return p;
 }
@@ -398,12 +594,9 @@ picture *cover(const char *song, double changed, bool large, bool *none)
     picture *p = song && song[0] ? find(song, changed, large) : NULL;
     int s = NONE;
     if (p) { EnterCriticalSection(&mu); s = p->state; LeaveCriticalSection(&mu); }
+    if (large && p && s != THERE) return cover(song, changed, false, none);   /* the small one until the large one is there, or while its folder is away */
     if (none) *none = s == NONE;
-    if (s == THERE) return p;
-    if (!large || !p || s == NONE) return NULL;
-    p = find(song, changed, false);   /* the small one until the large one is there */
-    if (p) { EnterCriticalSection(&mu); s = p->state; LeaveCriticalSection(&mu); }
-    return p && s == THERE ? p : NULL;
+    return s == THERE ? p : NULL;
 }
 bool cover_hue(const char *song, double changed, double *hue)
 {

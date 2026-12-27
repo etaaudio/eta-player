@@ -23,6 +23,8 @@
 #include <dwrite.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include "library.h"
 
 #define N(a) (sizeof(a) / sizeof *(a))
 typedef D2D1_COLOR_F ink;
@@ -91,7 +93,10 @@ picture *cover(const char *song, double changed, bool large, bool *none);
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
 bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (glow.h), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
-bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for look_of; for a thread */
+bool cover_look(const char *song, double changed, uint8_t px[24 * 24 * 4]);   /* shrunk, for look_of, and its sample is kept; for a thread */
+/* Samples: the small covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off. */
+bool sample_there(const char *song, double changed);
+void samples_tidy(const shelf *s);                               /* removes those of songs that aren't in it */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;

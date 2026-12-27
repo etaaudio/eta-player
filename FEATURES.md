@@ -18,6 +18,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
+| Small covers of the library are kept on this computer, so that they show at once | to do | yes |
 | Albums with the same cover are one, formats as versions | yes | yes |
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
