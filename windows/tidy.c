@@ -63,9 +63,17 @@ static void enter(state s)
 
 /* ---- the engine ---- */
 
-static wchar_t *engine_exe(void)
+/* The player has an ETA Meta of its own beside it, which never uses the internet. The live search is an add-on, another ETA Meta in a folder that updates of the player leave alone: if it is there and can search, it is taken instead. */
+static volatile LONG use_addon;   /* look_in_engine */
+static bool addon_old;            /* from another version: not again before the player starts anew */
+static bool addon_runs;           /* eng is the add-on */
+static bool is_file(const wchar_t *p) { DWORD a = GetFileAttributesW(p); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+static wchar_t *addon_exe(wchar_t *out) { return app_file(L"Add-ons\\eta-meta.exe", out); }
+static bool addon_there(void) { wchar_t p[LONG_PATH]; return !addon_old && is_file(addon_exe(p)); }
+static wchar_t *own_exe(void)
 {
     static wchar_t p[LONG_PATH];
+    if (p[0]) return p;   /* the window's thread is always first (the menu), so look_in_engine only reads it */
     DWORD n = GetModuleFileNameW(NULL, p, LONG_PATH - 20);
     wchar_t *e = n ? wcsrchr(p, '\\') : NULL;
     if (e) wcscpy(e + 1, L"eta-meta.exe");
@@ -85,9 +93,9 @@ HBITMAP tidy_mark(int side)   /* logo/cd-mark-light-small.svg, 168 wide: Windows
     }
     return m;
 }
-bool tidy_there(void) { return GetFileAttributesW(engine_exe()) != INVALID_FILE_ATTRIBUTES; }
+bool tidy_there(void) { return is_file(own_exe()) || (use_addon && addon_there()); }
 static volatile LONG knows_online;   /* set when the window opens: look_in_engine */
-bool tidy_online(void) { return knows_online && tidy_there(); }
+bool tidy_online(void) { return knows_online && (use_addon ? addon_there() : is_file(own_exe())); }
 static bool step_there(int i) { return (i != FIX && i != COVERS) || tidy_online(); }
 static answer *answer_new(char **f, int n)
 {
@@ -171,11 +179,19 @@ static void next_step(bool skip)
     if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); }
     enter(LOOKING);
 }
+static HANDLE looking;   /* look_in_engine, while it may still read */
+static engine *start_engine(bool own)   /* own: the player's, if it has one */
+{
+    wchar_t p[LONG_PATH];
+    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; }
+    addon_runs = use_addon && addon_there() && !(own && is_file(own_exe()));
+    return engine_start(addon_runs ? addon_exe(p) : own_exe(), hears, NULL);
+}
 static void key_order(int did, const char *k)   /* one order, then the engine ends again */
 {
     if (eng || !tidy_online()) return;
     key_did = did; key_is = K_ASKING;
-    if (!(eng = engine_start(engine_exe(), hears, NULL))) key_is = K_FAILED;
+    if (!(eng = start_engine(false))) key_is = K_FAILED;
     else if (did == K_LOOK) ORDER("key", "discogs"); else ORDER(did == K_TRY ? "try" : "key", "discogs", k);
     again();
 }
@@ -237,7 +253,7 @@ static void start(void)
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); again(); return; }
     if (!any) { wcscpy(head, L"First, switch on a step"); again(); return; }
-    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); again(); return; }
+    if (!(eng = start_engine(false))) { wcscpy(head, L"ETA Meta didn't start"); again(); return; }
     step = -1; opened = stopping = moved_any = false;
     next_step(false);
 }
@@ -775,7 +791,7 @@ static void art_open(void)
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); return; }
     for (int i = 0; i < EDITS; i++) if (!edit_new(i, NAME[i])) { art_free(); return; }
-    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
+    if (!(eng = start_engine(false))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
     page = GRID; loading = true; step = -1; wait_for = 0; scrolled = 0;
     choices_free();
     wcscpy(head, L"Album Art"); wcscpy(count, L"Reading the folder");
@@ -815,18 +831,25 @@ static bool has_word(const char *b, size_t n, const char *w, size_t len)
     for (const char *p = b, *end = b + n; (size_t)(end - p) >= len && (p = memchr(p, *w, (size_t)(end - p) - len + 1)); p++) if (!memcmp(p, w, len)) return true;
     return false;
 }
-static DWORD WINAPI look_in_engine(void *h)   /* what it can do, by words in its file: nothing is started before the user does */
+static void look_in(const wchar_t *exe, bool *dates_, bool *online_)   /* what it can do, by words in its file: nothing is started before the user does */
 {
-    HANDLE f = CreateFileW(engine_exe(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     LARGE_INTEGER size = { 0 };
     DWORD n = 0;
     char *b = NULL;
-    bool dates_ = false, online_ = false;
+    *dates_ = *online_ = false;
     if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart < 1 << 28 && (b = malloc((size_t)size.QuadPart + 1)) && ReadFile(f, b, (DWORD)size.QuadPart, &n, NULL))
-        { dates_ = has_word(b, n, "dated", 6); online_ = has_word(b, n, "options-online", 14); }
+        { *dates_ = has_word(b, n, "dated", 6); *online_ = has_word(b, n, "options-online", 14); }
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     free(b);
-    InterlockedExchange(&knows_dates, dates_); InterlockedExchange(&knows_online, online_);
+}
+static DWORD WINAPI look_in_engine(void *h)
+{
+    wchar_t p[LONG_PATH];
+    bool dates_ = false, online_ = false, addon = addon_there();
+    if (addon) { look_in(addon_exe(p), &dates_, &online_); addon = online_; }
+    if (!addon) look_in(own_exe(), &dates_, &online_);
+    InterlockedExchange(&use_addon, addon); InterlockedExchange(&knows_dates, dates_); InterlockedExchange(&knows_online, online_);
     InvalidateRect(h, NULL, FALSE);
     return 0;
 }
@@ -1324,7 +1347,7 @@ static void dates_open(void)
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); return; }
     if (!edit_new(ARTIST, L"Artist") || !edit_new(TITLE, L"Album")) { art_free(); return; }
-    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
+    if (!(eng = start_engine(false))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
     answers_load();
     page = DATES; step = -1; wait_for = 0; scrolled = 0; job_at = -1; T.focus_id = 0;
     loading = true;
@@ -1352,7 +1375,15 @@ static void hear(answer *a)
         return;
     }
     if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
-    if (!strcmp(f[0], "eta-meta")) { if (n < 2 || strcmp(f[1], "1")) finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); }
+    if (!strcmp(f[0], "eta-meta")) { 
+        if (n > 1 && !strcmp(f[1], "1")) return;
+        if (!addon_runs) { finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); return; }
+        addon_old = true;   /* nothing was changed yet */
+        key_close();
+        finish(L"Ready", L"Nothing changes until you press Start");
+        look_in_engine(tidy_win);
+        wcscpy(note, L"The live search add-on needs an update.");
+    }
     else if (page == DATES) dates_hear(a);
     else if (page) art_hear(a);
     else if (a->own) {}
@@ -2092,7 +2123,7 @@ void tidy_press(int id, int arg)
         if (is != IDLE || !folder[0]) break;
         key_close();
         if (MessageBoxW(tidy_win, L"This moves the files from the last move back, or takes back the last cover or release date. It puts back one .zip file at a time.\n\nUndo it?", L"Undo Last Move", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
-        if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); break; }
+        if (!(eng = start_engine(true))) { wcscpy(head, L"ETA Meta didn't start"); break; }   /* the order goes out before its version is known */
         d_forget();
         note[0] = 0; wait_for = 0; step = -1;
         wcscpy(head, L"Undo"); wcscpy(count, L"Putting files back");
@@ -2203,7 +2234,7 @@ void tidy_show(void)   /* starts nothing but the window */
     BOOL black = dark;
     DwmSetWindowAttribute(tidy_win, 20, &black, sizeof black);
     T.h = tidy_win;
-    HANDLE look_ = CreateThread(NULL, 0, look_in_engine, tidy_win, 0, NULL);
-    if (look_) CloseHandle(look_);
+    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); }
+    looking = CreateThread(NULL, 0, look_in_engine, tidy_win, 0, NULL);
     ShowWindow(tidy_win, SW_SHOW);
 }
