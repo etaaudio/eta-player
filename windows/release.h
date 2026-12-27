@@ -135,17 +135,17 @@ static inline rel_row rel_says(const rel_rx *r, const char *system, const char *
         char pc[20] = "";
         if (!strcmp(state, "sending")) snprintf(pc, sizeof pc, " %d%%", percent);
         snprintf(o.title, sizeof o.title, "Updating to %.40s\342\200\246%s", to, pc);
-        note = "Leave the receiver switched on.";
+        note = "Keep the receiver switched on.";
         o.busy = true;
     } else if (r->checking) { note = "Checking"; o.busy = true; }
     else if (r->found == REL_NEW) {
         snprintf(o.title, sizeof o.title, "%.40s is available", r->version);
-        note = r->error[0] ? r->error : r->test ? "Test version. The music stops for about a minute." : "The music stops for about a minute.";
+        note = r->error[0] ? r->error : r->test ? "This is a test version. The music stops for about a minute." : "The music stops for about a minute.";
         o.red = r->error[0];
         o.button = "Install";
     } else if (r->error[0]) { note = r->error; o.red = r->found != REL_FAILED; }
     else if (r->found == REL_UP_TO_DATE) note = "Up to date";
-    else if (r->found == REL_NO_FILE) { snprintf(o.note, sizeof o.note, "%.40s is available, but not as an update. Write it to the card by hand.", r->version); note = o.note; }
+    else if (r->found == REL_NO_FILE) { snprintf(o.note, sizeof o.note, "%.40s is available, but you can't install it from here. Write it to the receiver's card on your computer.", r->version); note = o.note; }
     else if (r->started && !strcmp(state, "failed")) { note = why[0] ? why : "The update failed."; o.red = true; }
     else if (r->started && !strcmp(state, "done")) note = "Up to date";
     if (note != o.note) snprintf(o.note, sizeof o.note, "%s", note);

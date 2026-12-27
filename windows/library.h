@@ -19,13 +19,14 @@ typedef struct { look l; bool has; uint8_t small[THUMB]; } sight;   /* has: smal
 typedef struct {
     char *path, *title, *artist, *album, *album_artist, *genre, *composer, *text;   /* never NULL; text: what a search looks through */
     double changed, seconds, bpm;   /* bpm 0: not known */
-    int year, track, refs;
+    int year, day, track, refs;     /* day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
     int key;                        /* the musical key, heard: 0 is C major, 11 B major, 12 C minor, 23 B minor; or NO_KEY, UNHEARD */
     bool heard;                     /* the tempo was listened for, not in a tag */
     sound f;
 } song;
-enum { NO_KEY = -1, UNHEARD = -2 };
+enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1 };
 song *song_new(const char *path, double changed, const tags *t, bool heard);
+song *song_dated(const song *s, int year, int day);      /* a copy with the day of its release */
 song *song_heard(const song *s, double bpm, int key);   /* a copy that was listened to; a tempo from a tag stays */
 song *song_ref(song *s);
 void song_drop(song *s);
@@ -49,7 +50,8 @@ bool path_inside(const char *path, const char *folder);
 typedef struct {
     char *id, *title, *artist, *genre, *genre_id, *format, *kind, *section;   /* genre_id: "Hip-Hop", "hip hop" and "HipHop" stand together */
     song **songs;
-    int n, year;
+    int n, year, day;               /* of the first song to come out */
+    char *filed;                    /* the artist as it is sorted: "beatles" */
     int *versions, nversions;       /* where each begins in `songs`; more than one: the same songs in several formats */
     int key;                        /* the one most of its songs have, or NO_KEY */
     look l;
@@ -67,7 +69,7 @@ int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or 
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);
 
-typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY } order;   /* both: genre, each by format */
+typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY, BY_ARTIST = ETA_BY_ARTIST, BY_DATE = ETA_BY_DATE } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
 const char *look_name(look l);
 

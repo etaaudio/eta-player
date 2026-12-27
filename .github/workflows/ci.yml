@@ -67,6 +67,9 @@ jobs:
       - uses: actions/checkout@v5
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
       - run: brew install flac && rustup target add x86_64-apple-darwin && sh tests/mac.sh
+      - run: make -C mac app && ditto -c -k --keepParent "mac/build/ETA Player.app" eta-player-mac.zip
+      - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
+        with: { name: eta-player-mac, path: eta-player-mac.zip }
       - name: Record it on the commit
         if: (success() || failure()) && !github.event.pull_request.head.repo.fork
         env: { GH_TOKEN: '${{ github.token }}', STATE: "${{ job.status == 'success' && 'success' || 'failure' }}" }

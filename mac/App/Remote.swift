@@ -146,11 +146,11 @@ import SwiftUI
         was = (n.files.playing, n.music.playing)
         if n.files.playing && n.music.playing { if new.files { pauseMusic() } else if new.music { leaveFiles() } }
 
-        n.receiver = p.status["paired"] as? Bool == true ? p.status["receiver"] as? String ?? "" : ""
-        n.receivers = e.receiverChoices.map { Receiver(id: $0.id, name: $0.name, on: $0.on) }
+        n.receiver = p.here?.name ?? (p.status["paired"] as? Bool == true ? p.status["receiver"] as? String ?? "" : "")
+        n.receivers = p.here != nil ? [] : e.receiverChoices.map { Receiver(id: $0.id, name: $0.name, on: $0.on) }
         n.mode = e.mode(want)?.name
         let tell = e.tell
-        n.trouble = tell.kind == .bad ? "\(tell.title). \(tell.text)" : nil
+        n.trouble = tell.kind == .bad && p.here == nil ? "\(tell.title). \(tell.text)" : nil
         let list = p.tracks.map { Song(id: $0.id.uuidString, title: $0.title, artist: $0.artist, format: $0.format, seconds: $0.seconds, playable: $0.playable) }
         if n != sent || list != songs { broadcast(News(now: n, songs: list == songs ? nil : list)) }
         if n.files.cover != sent.files.cover { picture(.files, n.files.cover, t?.url ?? p.tracks.first { "f\($0.id)" == n.files.cover }?.url) }
@@ -272,15 +272,15 @@ struct RemoteView: View {
                     Image(nsImage: i).interpolation(.none).resizable().frame(width: 200, height: 200).padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity).accessibilityLabel("Code to scan with the iPhone")
                 }
-                Text("Scan this with your iPhone's camera, with the ETA Remote app installed. Both must be on the same network.").foregroundStyle(.secondary)
+                Text("Install the ETA Remote app on your iPhone. Then scan this code with the iPhone's camera. Your iPhone and Mac must be on the same network.").foregroundStyle(.secondary)
                 if let t = r.trouble { Text(t).foregroundStyle(.orange) }
                 HStack {
                     Text(r.phones == 0 ? "No phone connected" : "\(r.phones) phone\(r.phones == 1 ? "" : "s") connected").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Disconnect All") { r.forgetPhones() }.help("Phones must scan the new code")
+                    Button("Disconnect All") { r.forgetPhones() }.help("To connect again, phones must scan the new code")
                 }
             } else {
-                Text("Steer ETA Player and Apple Music from your iPhone. The music stays on your Mac.").foregroundStyle(.secondary)
+                Text("Control ETA Player and Apple Music from your iPhone. The music stays on your Mac.").foregroundStyle(.secondary)
             }
         }.fixedSize(horizontal: false, vertical: true).padding(18).frame(width: 300)
     }

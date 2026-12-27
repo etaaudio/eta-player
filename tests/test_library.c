@@ -75,7 +75,9 @@ static void test_library(void)
     n = search_hints("artist:bjork miles", s, BY_TEMPO, h, 40); assert(n == 0);
     n = search_hints("genre:", s, BY_TEMPO, h, 40); assert(n == 3 && h[0].count == 1 && !strcmp(h[0].query, "genre:Electronic "));
     n = search_hints("artist:mil", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" "));
-    n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 4 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[3].label, "FLAC") && h[3].count == 2);
+    n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 6 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[2].label, "CD") && strstr(h[3].label, " kHz") && !strcmp(h[4].label, "44.1 kHz") && !strcmp(h[5].label, "FLAC") && h[5].count == 2);
+    n = search_hints("miles 44.1 k", s, BY_TEMPO, h, 40); assert(n == 0);
+    n = search_hints("house 44.1 k", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "house format:44.1 "));   /* one word, and what stands before it stays */
     n = search_hints("color:b", s, BY_TEMPO, h, 40); assert(n == 2 && h[0].l.known);
     n = search_hints("bpm:", s, BY_TEMPO, h, 40); assert(n == 2);
     assert(search_boxes("miles color:blue so") == 17 && search_boxes("genre:ja") == 6 && !search_boxes("miles davis") && search_boxes("artist:\"miles davis\" ") == 21);
@@ -210,7 +212,7 @@ static void test_same_cover(void)
     static char OLD[] = "ETA library 1\nF\t/m\nS\t/m/a/1\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tFLAC\t44100\t16\t2\nL\t/m/a\tb\t0.5\t0.5\t1\nend\n";
     f = fmemopen(OLD, sizeof OLD - 1, "rb"); c = (keep){ 0 }; assert(keep_load(&c, f)); fclose(f);
     y = *map_at(&c.looks, "/m/a\nb", false);
-    assert(((song *)*map_at(&c.songs, "/m/a/1", false))->key == UNHEARD && y->l.known && !y->has);
+    assert(((song *)*map_at(&c.songs, "/m/a/1", false))->key == UNHEARD && ((song *)*map_at(&c.songs, "/m/a/1", false))->day == UNDATED && y->l.known && !y->has);
     end(&c);
     printf("ok   library: albums with the same cover are one\n");
 }
@@ -301,7 +303,7 @@ static void test_key(void)   /* I, IV, V, I in every one, a little out of tune *
 /* The songs of eta-library's answers.txt, which the Mac is tested with too. */
 static void test_answers(void)
 {
-    static const char *const O[] = { [BY_COLOUR] = "color", [BY_TEMPO] = "tempo", [BY_GENRE] = "genre", [BY_FORMAT] = "format", [BY_BOTH] = "both", [BY_KEY] = "key" };
+    static const char *const O[] = { [BY_COLOUR] = "color", [BY_TEMPO] = "tempo", [BY_GENRE] = "genre", [BY_FORMAT] = "format", [BY_BOTH] = "both", [BY_KEY] = "key", [BY_ARTIST] = "artist", [BY_DATE] = "date" };
     FILE *in = fopen("eta-library/tests/answers.txt", "rb");
     keep k = { 0 };
     shelf *s = NULL;
@@ -317,7 +319,7 @@ static void test_answers(void)
         snprintf(said, sizeof said, "%s", line);
         while (p && nf < 16) { f[nf++] = p; if ((p = strchr(p, '|'))) *p++ = 0; }
         if (nf == 16 && !strcmp(f[0], "song")) {
-            tags t = { .title = f[2], .artist = f[3], .album = f[4], .album_artist = f[5], .genre = f[6], .composer = f[7], .year = atoi(f[8]), .track = atoi(f[9]), .seconds = atof(f[10]), .bpm = atof(f[11]), .f = { .rate = atoi(f[14]), .bits = atoi(f[15]), .channels = 2 } };
+            tags t = { .title = f[2], .artist = f[3], .album = f[4], .album_artist = f[5], .genre = f[6], .composer = f[7], .year = eta_date(f[8]) / 10000, .day = eta_date(f[8]) % 10000, .track = atoi(f[9]), .seconds = atof(f[10]), .bpm = atof(f[11]), .f = { .rate = atoi(f[14]), .bits = atoi(f[15]), .channels = 2 } };
             snprintf(t.f.kind, sizeof t.f.kind, "%s", f[13]); snprintf(path, sizeof path, "/m/%s", f[1]);
             song *w = song_new(path, 0, &t, false), *h = song_heard(w, 0, atoi(f[12]));
             song_drop(w); keep_put(&k, h);
@@ -388,7 +390,7 @@ static void test_release(void)
     w = rel_says(&r, "beta-os", "1.2.3", "sending", "1.3.0", 42, ""); assert(strstr(w.title, "1.3.0") && strstr(w.title, " 42%") && !w.button && w.busy);
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
-    r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "by hand"));
+    r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
     assert(rel_repo("beta-os") && !rel_repo("lyte-os") && !rel_runs("") && !rel_runs("done") && rel_runs("writing"));
     assert(rel_setup(SUMS, "1.2.0", false, sum, name) && rel_setup(SUMS, "1.2.0", true, sum, name) && !strcmp(name, "ETA-1.2.0-windows-setup.exe") && !rel_setup(SUMS, "1.2.1", true, sum, name));   /* one installer, as up to 2.0.3 */
     static const char *const TWO = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-2.1.0-windows-setup-tester-driver.exe\nfedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  ETA-2.1.0-windows-setup.exe\n";
