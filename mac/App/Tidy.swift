@@ -11,8 +11,8 @@ import SwiftUI
         case unpack, doubles, merge, fix, sort, covers
         var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
         var about: String {
-            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Puts albums split over several folders together",
-             "Asks MusicBrainz for missing names and numbers", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers"][rawValue]
+            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Joins albums split over several folders",
+             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
     }
@@ -503,7 +503,7 @@ struct TidyView: View {
             if t.state == .idle {
                 Divider()
                 opens("Album Art", "See every album's cover, and pick another one", icon: 0, .art)
-                if t.hasDates { opens("Release Dates", "Find when each album first came out", icon: 1, .dates) }
+                if t.hasDates { opens("Release Dates", "When albums first came out", icon: 1, .dates) }
                 if t.online { HStack(spacing: 14) {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
