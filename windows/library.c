@@ -169,6 +169,8 @@ void keep_look(keep *k, const char *id, look l, const uint8_t *small)
     if (small) memcpy(s->small, small, THUMB);
 }
 
+void keep_unlook(keep *k, const char *id) { void **v = map_at(&k->looks, id, false); if (v) { free(*v); *v = NULL; } }
+
 void keep_remove(keep *k, const char *f)
 {
     int j = 0;
@@ -215,7 +217,7 @@ bool keep_save(const keep *k, FILE *f)
         fprintf(f, "S\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\t%.3f\t%g\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\n", s->path, s->title, s->artist, s->album, s->album_artist, s->genre, s->composer,
                 s->changed, s->seconds, s->bpm, s->year, s->track, s->heard, s->f.kind, s->f.rate, s->f.bits, s->f.channels, s->key, s->day);
     }
-    for (size_t i = 0; i < k->looks.cap; i++) if (k->looks.k[i]) {   /* the album's name has a line of its own: its key has a line break */
+    for (size_t i = 0; i < k->looks.cap; i++) if (k->looks.k[i] && k->looks.v[i]) {   /* the album's name has a line of its own: its key has a line break */
         const sight *l = k->looks.v[i];
         char hex[2 * THUMB + 1] = "";
         for (int j = 0; l->has && j < THUMB; j++) snprintf(hex + 2 * j, 3, "%02x", l->small[j]);
