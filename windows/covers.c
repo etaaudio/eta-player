@@ -22,7 +22,7 @@ static char middle_id[2300], open_id[2300], ask_id[2300];
 static int song_pick = -1;
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
-static char *plays_path;
+static char *plays_path, *plays_title;
 static lean plays_l;                     /* its cover, as it was just drawn */
 static double plays_d;                   /* how many places from the middle; NAN: not on screen */
 static float songs_at, page_at, page_tall, songs_tall;
@@ -37,14 +37,34 @@ static const album *here(void) { return nshown ? row[shown[middle()]] : NULL; }
 static const album *opened(void) { int i = find(open_id); return i < 0 ? NULL : &lib->s->a[i]; }
 static void remember(void) { const album *a = here(); if (a) snprintf(middle_id, sizeof middle_id, "%s", a->id); }
 
+static bool same_words(const char *a, const char *b)
+{
+    char x[1100], y[1100], cut[1000];
+    snprintf(cut, sizeof cut, "%s", a); plain_text(cut, x, sizeof x);
+    snprintf(cut, sizeof cut, "%s", b); plain_text(cut, y, sizeof y);
+    return !strcmp(x, y);
+}
+/* A copy that its album doesn't list, as the same song is there from another folder: the album it became part of, and the song that stands for it. */
+static void find_copy(const song *s)
+{
+    char id[2300];
+    album_id(s, id, sizeof id);
+    int m = find(id);
+    for (int j = 0; m >= 0 && j < lib->s->a[m].n; j++) {
+        const song *o = lib->s->a[m].songs[j];
+        if (o->f.rate == s->f.rate && o->f.bits == s->f.bits && !strcmp(o->f.kind, s->f.kind) && fabs(o->seconds - s->seconds) <= 2 && same_words(o->title, s->title) && same_words(o->artist, s->artist)) { plays_a = m; plays_s = j; return; }
+    }
+}
 /* The album of the song that plays, found by its file, so that albums made of several folders work too. Looked up again only for another song or library. */
 static const album *playing_album(void)
 {
-    const char *p = now_row >= 0 && now_row < ntracks ? tracks[now_row]->path : NULL;
-    if (!lib || !p) return NULL;
-    if (!plays_path || strcmp(plays_path, p)) {
-        free(plays_path); plays_path = _strdup(p); plays_a = -1;
+    const song *t = now_row >= 0 && now_row < ntracks ? tracks[now_row] : NULL;
+    if (!lib || !t) return NULL;
+    const char *p = t->path;
+    if (!plays_path || strcmp(plays_path, p) || strcmp(plays_title, t->title)) {   /* the title: its tags may be read later */
+        free(plays_path); plays_path = _strdup(p); free(plays_title); plays_title = _strdup(t->title); plays_a = -1;
         for (int i = 0; i < lib->s->n && plays_a < 0; i++) for (int j = 0; j < lib->s->a[i].n; j++) if (!strcmp(lib->s->a[i].songs[j]->path, p)) { plays_a = i; plays_s = j; break; }
+        if (plays_a < 0) find_copy(t);
     }
     return plays_a < 0 ? NULL : &lib->s->a[plays_a];
 }
@@ -395,7 +415,7 @@ static void head(view *v, const album *a, int i, float x, float y, float w, floa
 static void song_row(view *v, const album *a, int i, box b, const search *s, bool any)
 {
     const song *g = a->songs[i];
-    bool fits = !any || search_fits(s, a, i), now = now_row >= 0 && !strcmp(tracks[now_row]->path, g->path);
+    bool fits = !any || search_fits(s, a, i), now = a == playing_album() && i == plays_s;
     float f = fits ? 1 : 0.4f, r = b.x + b.w;
     wchar_t len[16] = L"";
     if (g->seconds > 0) mmss(g->seconds, len);

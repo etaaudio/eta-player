@@ -419,7 +419,9 @@ static void on_player(const char *j)
     if (idx >= 0 && idx < nqueue) row = queue[idx];
     else if (playing && !nqueue) {   /* it played on while ETA Player was closed: by the file's name */
         jraw(pl, "track", t, sizeof t);
-        for (int i = 0; t[0] && row < 0 && i < ntracks; i++) { const char *f = strrchr(tracks[i]->path, '\\'); f = f ? f + 1 : tracks[i]->path; if (!strncmp(f, t, strlen(t)) && (!f[strlen(t)] || f[strlen(t)] == '.')) row = i; }
+        int many = 0;   /* 01.flac may be in several albums: then it isn't known */
+        for (int i = 0; t[0] && i < ntracks; i++) { const char *f = strrchr(tracks[i]->path, '\\'); f = f ? f + 1 : tracks[i]->path; if (!strncmp(f, t, strlen(t)) && (!f[strlen(t)] || f[strlen(t)] == '.') && (!many || strcmp(tracks[i]->path, tracks[row]->path))) { row = i; many++; } }
+        if (many > 1) row = -1;
     }
     jraw(pl, "state", k, sizeof k);
     bool pausing = !strcmp(k, "pausing");   /* the receiver doesn't answer, and plays the songs it has stored */
