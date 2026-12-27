@@ -33,7 +33,8 @@ static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
 static bool holding, ticking, over_pill, tag_on;
 static float down_x, down_y;
-static bool moved, twice;
+static bool moved;
+bool twice;
 
 /* ---- small things ---- */
 
@@ -827,9 +828,10 @@ static void drag(view *v, int phase, float x, float y)
 static void tip(const spot *s)
 {
     static int was_id, was_arg;
+    static wchar_t said[N(s->tip)];
     int id = s && s->tip[0] ? s->id : 0, arg = id ? s->arg : 0;
-    if (id == was_id && arg == was_arg) return;
-    was_id = id; was_arg = arg;
+    if (id == was_id && arg == was_arg && !wcscmp(said, id ? s->tip : L"")) return;   /* Play turns into Pause at the same place */
+    was_id = id; was_arg = arg; wcscpy(said, id ? s->tip : L"");
     TTTOOLINFOW t = { .cbSize = sizeof t, .hwnd = win, .uId = 1, .lpszText = (wchar_t *)(id ? s->tip : L"") };
     if (id) { float k = V.dpi / 96; t.rect = (RECT){ (LONG)(s->b.x * k), (LONG)(s->b.y * k), (LONG)((s->b.x + s->b.w) * k), (LONG)((s->b.y + s->b.h) * k) }; }
     SendMessageW(tips, TTM_POP, 0, 0);

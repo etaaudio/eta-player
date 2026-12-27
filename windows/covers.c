@@ -3,7 +3,7 @@
 #include "app.h"
 #include <commctrl.h>
 
-enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
+enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_MARK,
        B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, B_FIELD };
 
 news *lib;
@@ -23,6 +23,8 @@ static int song_pick = -1;
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
 static char *plays_path;
+static lean plays_l;                     /* its cover, as it was just drawn */
+static double plays_d;                   /* how many places from the middle; NAN: not on screen */
 static float songs_at, page_at, page_tall, songs_tall;
 static box strip_box, flow_box, songs_box, page_box;
 static int gripped;      /* 1 the bubble, 2 beside it */
@@ -233,6 +235,25 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));
     if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d%ls", W(a->title), W(a->artist), k + 1, nshown, a != playing_album() ? L"" : paused ? L", paused" : L", playing"); }
+    if (a == playing_album()) { plays_l = l; plays_d = d; }
+}
+
+/* On the cover of the album that plays: whether it does, and under the mouse what a click does instead. Drawn after all the covers, so that none is in its way. At the outer edge,
+ * which the next cover leaves free; from the middle to the left it goes over to the other corner before that one is hidden. */
+static void play_mark(view *v, box b)
+{
+    if (isnan(plays_d)) return;
+    lean l = plays_l;
+    float r = fminf(fmaxf(side_now * 0.055f, 9), 15), in = r + side_now * 0.035f, hit = fmaxf(r, 14), w = l.right - l.left, t = (float)fmin(fmax(1 + 2 * plays_d, 0), 1);
+    float x = l.left + in + (w - 2 * in) * t * t * (3 - 2 * t), y = l.y + fminf(l.hl + (l.hr - l.hl) * (x - r - l.left) / w, l.hl + (l.hr - l.hl) * (x + r - l.left) / w) / 2 - in;
+    if (x - hit < b.x || x + hit > b.x + b.w || y - hit < b.y) return;   /* half of it would be no button */
+    const wchar_t *does = paused ? L"Play" : L"Pause";
+    int place = (int)lround(plays_d * 100);   /* once it has moved, the mouse isn't over it until it moves too */
+    wcscpy(spot_add(v, at(x - hit, y - hit, 2 * hit, 2 * hit), C_MARK, place, ROLE_BUTTON, does)->tip, does);
+    bool hot = is_hot(v, C_MARK, place);
+    circle(v, x, y, r, grey(0, hot ? 0.85f : 0.65f));
+    ring(v, x, y, r, 1, grey(1, hot ? 0.6f : 0.3f));
+    icon(v, x, y, paused != hot ? 0xE769 : 0xF5B0, r, grey(1, 1));
 }
 
 /* Genre, tempo, the cover's colour and year. */
@@ -482,11 +503,13 @@ void covers_draw(view *v, box b, float below)
     spot_add(v, flow_box, C_FLOW, 0, ROLE_AREA, L"");
     float my = b.y + flow / 2 - side_now * 0.1f;
     int z = (int)where + 11 < nshown ? (int)where + 11 : nshown, f = (int)where - 9 > 0 ? (int)where - 9 : 0, m = middle();
+    plays_d = NAN;
     for (int d = 12; d >= 0; d--)   /* the far ones first */
         for (int sgn = -1; sgn <= 1; sgn += 2) {
             int i = m + sgn * d;
             if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl);
         }
+    play_mark(v, flow_box);
     clip_pop(v);
     float y = b.y + flow;
     if (a == playing_album()) {   /* the icon stands before the title, which stays in the middle as long as there is room for both */
@@ -919,6 +942,7 @@ void covers_click(view *v, int id, int arg, bool twice)
         set_order(arg == ARTIST_ ? twice ? BY_DATE : BY_ARTIST : twice && arg >= BY_GENRE ? BY_BOTH : arg);
         break;
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
+    case C_MARK: play_pause(); break;   /* the keyboard and screen readers; the mouse: covers_drag */
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
     case C_SONG: if (a && arg < a->n) { if (twice) play_album(a, arg); song_pick = arg; } break;
@@ -975,6 +999,11 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
             go(drag_from - (x - x0) / (side_now * 0.3), false);
         }
         if (phase == RELEASE && moved) { if (now_s() - last_t > 0.08) speed = 0; go(floor(where - speed * 0.2 / (side_now * 0.3) + 0.5), true); v->down_id = C_KEEP; }   /* it rolls on a little; and it was no click */
+    }
+    if (id == C_MARK && phase == RELEASE) {   /* a click counts even if the mark glided on under it; the second one of a double-click doesn't */
+        const spot *s = spot_at(v, x, y);
+        if (!twice && (!moved || (s && s->id == C_MARK))) play_pause();
+        v->down_id = C_KEEP;
     }
     if (id == C_ORDER) {
         if (phase == MOVE && moved) order_held = x;

@@ -32,6 +32,7 @@ extern HICON app_icon;
 extern order sort_by;
 extern order half;                                   /* tempo or key: what Tempo stands for; another click on it changes it */
 extern bool browsing;      /* the library in place of the playlist */
+extern bool twice;         /* the mouse button that is down, or just was: the second click of a double-click */
 
 double now_s(void);
 ink fg(float a);           /* the text's colour: 1, 0.6 for what is less important */
