@@ -1,0 +1,564 @@
+/* Playing on this PC's own outputs, without Windows' mixer: WASAPI exclusive mode, and the ASIO drivers that are installed. SPDX-License-Identifier: MIT
+ *
+ * It happens in a second eta-player.exe (`--play-here <id>`): a driver that hangs or crashes takes that one with it, not the window. The window writes the
+ * commands eta-send knows (`play files`, `play pause`, ...) to its input and reads a line of JSON for each; eta-send's own player (its player.c) loads and
+ * decodes there too, so a song is the same as on a receiver. The device runs at the song's rate, or the song is skipped and the reason said: nothing converts.
+ * An output's id: Windows' own, or `asio:<name>`. The ASIO interface is declared here, as eta-sender's eta_direct.c does, with no file of Steinberg's SDK. ASIO is a
+ * registered trademark of Steinberg Media Technologies GmbH. */
+#define COBJMACROS
+#include "app.h"
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <avrt.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <stdarg.h>
+#include "../eta-sender/linux/eta-send/player.h"
+#include "device.h"
+
+static const wchar_t ASIO[] = L"asio:";
+enum { ASIO_N = 5 };
+
+static ULONGLONG awake_ms(void) { ULONGLONG t = 0; QueryUnbiasedInterruptTime(&t); return t / 10000; }   /* without the time the PC sleeps: that is no hung driver */
+
+/* ---- what there is ---- */
+
+bool out_is_asio(const wchar_t *id) { return !wcsncmp(id, ASIO, ASIO_N); }
+
+static bool name_of(IMMDevice *d, wchar_t *out, int cap)
+{
+    IPropertyStore *s;
+    PROPVARIANT v;
+    out[0] = 0;
+    if (FAILED(IMMDevice_OpenPropertyStore(d, STGM_READ, &s))) return false;
+    PropVariantInit(&v);
+    if (SUCCEEDED(IPropertyStore_GetValue(s, &PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) lstrcpynW(out, v.pwszVal, cap);
+    PropVariantClear(&v);
+    IPropertyStore_Release(s);
+    return out[0];
+}
+static IMMDeviceEnumerator *devices(void)
+{
+    IMMDeviceEnumerator *e;
+    return SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&e)) ? e : NULL;
+}
+/* An unplugged one has its name too. */
+static void name_by_id(const wchar_t *id, wchar_t *out, int cap)
+{
+    IMMDevice *d;
+    IMMDeviceEnumerator *e;
+    lstrcpynW(out, out_is_asio(id) ? id + ASIO_N : L"The output", cap);
+    if (out_is_asio(id) || !(e = devices())) return;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(e, id, &d))) { wchar_t n[200]; if (name_of(d, n, N(n))) lstrcpynW(out, n, cap); IMMDevice_Release(d); }
+    IMMDeviceEnumerator_Release(e);
+}
+static void add_out(outs *o, const wchar_t *id, const wchar_t *name, bool can)
+{
+    if (o->n == N(o->d) || wcsstr(name, L"(ETA)") || !wcscmp(name, L"ETA Direct")) return;   /* ETA's own lead to the receiver */
+    for (int i = 0; i < o->n; i++) if (!wcscmp(o->d[i].id, id)) return;   /* a driver with a 64-bit version comes first */
+    lstrcpynW(o->d[o->n].id, id, N(o->d[0].id));
+    lstrcpynW(o->d[o->n].name, name, N(o->d[0].name));
+    o->d[o->n++].can = can;
+}
+static DWORD WINAPI lister(void *arg)
+{
+    outs *o = arg;
+    IMMDeviceCollection *c;
+    IMMDevice *d;
+    UINT n = 0;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator *e = devices();
+    if (e && SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(e, eRender, DEVICE_STATE_ACTIVE, &c))) {
+        IMMDeviceCollection_GetCount(c, &n);
+        for (UINT i = 0; i < n; i++) {
+            wchar_t name[200], *id;
+            if (FAILED(IMMDeviceCollection_Item(c, i, &d))) continue;
+            if (name_of(d, name, N(name)) && SUCCEEDED(IMMDevice_GetId(d, &id))) { add_out(o, id, name, true); CoTaskMemFree(id); }
+            IMMDevice_Release(d);
+        }
+        IMMDeviceCollection_Release(c);
+    }
+    if (e) IMMDeviceEnumerator_Release(e);
+    for (int old = 0; old < 2; old++) {   /* ETA Player has 64 bits, and can't load a driver with 32 */
+        HKEY k;
+        wchar_t id[200];
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ASIO", 0, KEY_READ | (old ? KEY_WOW64_32KEY : KEY_WOW64_64KEY), &k)) continue;
+        wcscpy(id, ASIO);
+        for (DWORD i = 0, len = N(id) - ASIO_N; !RegEnumKeyExW(k, i, id + ASIO_N, &len, NULL, NULL, NULL, NULL); i++, len = N(id) - ASIO_N) add_out(o, id, id + ASIO_N, !old);
+        RegCloseKey(k);
+    }
+    CoUninitialize();
+    if (!PostMessageW(win, WM_APP_OUTS, 0, (LPARAM)o)) free(o);
+    return 0;
+}
+void out_list(void)
+{
+    outs *o = calloc(1, sizeof *o);
+    HANDLE t = o ? CreateThread(NULL, 0, lister, o, 0, NULL) : NULL;
+    if (t) CloseHandle(t); else free(o);
+}
+
+/* ---- the second process: what every output needs ---- */
+
+static CRITICAL_SECTION turn;   /* player_want and the player_read after it, with no command in between: the song could have another format by then */
+static wchar_t dev_id[200];
+static char dev[400];           /* its name */
+static char trouble[600];
+static volatile DWORD trouble_at;
+static volatile ULONGLONG beat;   /* the driver came back from its last call */
+static volatile bool quit;
+static HANDLE done;
+static struct {
+    eta_phys p;
+    uint32_t rate;
+    int32_t lead;               /* frames of silence first: many DACs are mute while they find a new rate */
+    uint32_t tail;              /* frames in the device's memory */
+    volatile uint64_t silent;   /* frames since the music ended */
+    volatile bool other;        /* the song due has another format */
+    uint8_t mark;
+} S;
+
+static void say(const char *fmt, ...)
+{
+    va_list a;
+    EnterCriticalSection(&turn);
+    va_start(a, fmt);
+    vsnprintf(trouble, sizeof trouble, fmt, a);
+    va_end(a);
+    for (char *c = trouble; *c; c++) if (*c == '"') *c = '\''; else if (*c == '\\') *c = '/'; else if ((unsigned char)*c < 32) *c = ' ';   /* it goes into JSON */
+    trouble_at = GetTickCount() | 1;
+    LeaveCriticalSection(&turn);
+}
+static void command(const char *cmd, char *reply, size_t cap)
+{
+    EnterCriticalSection(&turn);
+    player_command(cmd, &(player_who){ 0 }, reply, cap);
+    LeaveCriticalSection(&turn);
+}
+#define FAIL(...) do { char r_[200]; say(__VA_ARGS__); command("play stop", r_, sizeof r_); } while (0)   /* the output itself: no other song would play either */
+
+static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr(j, "\"dop\":true"); }
+static void begin(eta_phys p, uint32_t rate)
+{
+    S.p = p; S.rate = rate; S.silent = 0; S.other = false;
+    S.lead = (int32_t)(rate / 5);
+    S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
+}
+static void fill_in(uint8_t *b, uint32_t n)
+{
+    eta_phys p;
+    uint32_t r, k = 0;
+    if (S.lead > 0) { S.lead -= (int32_t)n; quiet(S.p, b, 0, n, &S.mark); return; }
+    EnterCriticalSection(&turn);
+    if (player_want(&p, &r) && p == S.p && r == S.rate) k = player_read(b, n);
+    S.other = player_want(&p, &r) && (p != S.p || r != S.rate);
+    LeaveCriticalSection(&turn);
+    quiet(S.p, b, k, n, &S.mark);
+    S.silent = k ? n - k : S.silent + n;
+}
+/* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
+static bool over(void) { return quit || (S.other && S.silent > S.tail) || S.silent > 5ull * S.rate; }
+static void started(void) { EnterCriticalSection(&turn); trouble[0] = 0; LeaveCriticalSection(&turn); }
+
+/* ---- WASAPI, exclusive ---- */
+
+static const GUID PCM = { 1, 0, 0x10, { 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71 } };   /* KSDATAFORMAT_SUBTYPE_PCM */
+typedef struct { IAudioClient *c; uint32_t rate; HRESULT hr; WAVEFORMATEXTENSIBLE w; } wasapi;
+
+static bool wasapi_takes(form f, void *with)
+{
+    wasapi *a = with;
+    if (FAILED(a->hr) && a->hr != AUDCLNT_E_UNSUPPORTED_FORMAT) return false;   /* the device is gone or in use: no format is to blame */
+    WORD frame = (WORD)(2 * f.bytes);
+    a->w = (WAVEFORMATEXTENSIBLE){ .Format = { WAVE_FORMAT_EXTENSIBLE, 2, a->rate, a->rate * frame, frame, (WORD)(8 * f.bytes), 22 },
+                                   .Samples.wValidBitsPerSample = (WORD)f.bits, .dwChannelMask = 3, .SubFormat = PCM };
+    a->hr = IAudioClient_IsFormatSupported(a->c, AUDCLNT_SHAREMODE_EXCLUSIVE, &a->w.Format, NULL);
+    if (a->hr != S_OK && f.bits == 16) {   /* some drivers know 16 bits only the old way */
+        a->w.Format.wFormatTag = WAVE_FORMAT_PCM;
+        a->w.Format.cbSize = 0;
+        a->hr = IAudioClient_IsFormatSupported(a->c, AUDCLNT_SHAREMODE_EXCLUSIVE, &a->w.Format, NULL);
+    }
+    if (a->hr == S_FALSE || a->hr == E_INVALIDARG) a->hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+    return a->hr == S_OK;
+}
+static void wasapi_fail(HRESULT hr)
+{
+    if (hr == AUDCLNT_E_DEVICE_IN_USE) FAIL("Another program uses %s. Close it, then press play.", dev);
+    else if (hr == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) FAIL("Windows doesn't let programs use %s directly. In its Properties, under Advanced, allow applications to take exclusive control.", dev);
+    else if (hr == AUDCLNT_E_DEVICE_INVALIDATED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) FAIL("%s isn't connected.", dev);
+    else FAIL("%s doesn't work (Windows' error 0x%08lx).", dev, (unsigned long)hr);
+}
+/* Plays until over() or a failure. false: it doesn't take this format. */
+static bool wasapi_play(void)
+{
+    IMMDeviceEnumerator *e = devices();
+    IMMDevice *d = NULL;
+    IAudioRenderClient *r = NULL;
+    wasapi a = { .rate = S.rate };
+    HANDLE ready = CreateEventW(NULL, FALSE, FALSE, NULL), fast = NULL;
+    uint8_t *b = NULL;
+    BYTE *to;
+    UINT32 n = 0;
+    DWORD state = 0, task = 0;
+    REFERENCE_TIME period = 500000, least;   /* 50 ms: a player needs no short delay */
+    form f = { 0, 0 };
+    bool takes = true, usual = false;
+    HRESULT hr = e ? IMMDeviceEnumerator_GetDevice(e, dev_id, &d) : E_FAIL;
+    if (SUCCEEDED(hr) && (FAILED(IMMDevice_GetState(d, &state)) || state != DEVICE_STATE_ACTIVE)) hr = AUDCLNT_E_DEVICE_INVALIDATED;
+    for (int tries = 0; SUCCEEDED(hr) && tries < 4; tries++) {   /* every Initialize that fails needs a new client */
+        if (a.c) { IAudioClient_Release(a.c); a.c = NULL; }
+        a.hr = S_OK;
+        if (FAILED(hr = IMMDevice_Activate(d, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&a.c))) break;
+        if (!pick_form(S.p, wasapi_takes, &a, &f)) { hr = a.hr; break; }
+        hr = IAudioClient_Initialize(a.c, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, period, period, &a.w.Format, NULL);
+        if (SUCCEEDED(hr)) break;
+        if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED && SUCCEEDED(IAudioClient_GetBufferSize(a.c, &n)) && tries < 3) { period = (REFERENCE_TIME)(1e7 * n / S.rate + 0.5); hr = S_OK; }
+        else if ((hr == AUDCLNT_E_INVALID_DEVICE_PERIOD || hr == AUDCLNT_E_BUFFER_SIZE_ERROR || hr == E_INVALIDARG || hr == E_OUTOFMEMORY) && !usual && tries < 3)
+            usual = SUCCEEDED(hr = IAudioClient_GetDevicePeriod(a.c, &period, &least));   /* 50 ms is too long for it: its own */
+    }
+    if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT) { takes = false; goto out; }
+    if (FAILED(hr) || FAILED(hr = IAudioClient_SetEventHandle(a.c, ready)) || FAILED(hr = IAudioClient_GetBufferSize(a.c, &n)) ||
+        FAILED(hr = IAudioClient_GetService(a.c, &IID_IAudioRenderClient, (void **)&r))) { wasapi_fail(hr); goto out; }
+    if (!(b = malloc((size_t)n * 8))) { FAIL("Not enough memory."); goto out; }
+    S.tail = 2 * n;
+    fast = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+    for (bool runs = false; !over();) {
+        beat = awake_ms();
+        if (runs && WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) {   /* unplugged, or the driver stands still */
+            hr = IMMDevice_GetState(d, &state);
+            if (FAILED(hr) || state != DEVICE_STATE_ACTIVE) wasapi_fail(AUDCLNT_E_DEVICE_INVALIDATED); else FAIL("%s stopped taking music.", dev);
+            break;
+        }
+        if (FAILED(hr = IAudioRenderClient_GetBuffer(r, n, &to))) { wasapi_fail(hr); break; }
+        fill_in(b, n);
+        eta_convert(S.p, form_wire(f), b, to, n);
+        if (FAILED(hr = IAudioRenderClient_ReleaseBuffer(r, n, 0)) || (!runs && FAILED(hr = IAudioClient_Start(a.c)))) { wasapi_fail(hr); break; }
+        if (!runs) started();
+        runs = true;
+    }
+    IAudioClient_Stop(a.c);
+    if (fast) AvRevertMmThreadCharacteristics(fast);
+out:
+    free(b);
+    if (r) IAudioRenderClient_Release(r);
+    if (a.c) IAudioClient_Release(a.c);
+    if (d) IMMDevice_Release(d);
+    if (e) IMMDeviceEnumerator_Release(e);
+    CloseHandle(ready);
+    return takes;
+}
+
+/* ---- ASIO: the interface, from its published description (long has 32 bits here) ---- */
+
+typedef struct { long hi, lo; } asio_64;
+typedef struct { long channel, input, active, group, type; char name[32]; } asio_channel;
+typedef struct { long input, channel; void *half[2]; } asio_buffer;
+typedef struct { void (*turn)(long half, long direct); void (*rate)(double rate); long (*ask)(long what, long value, void *message, double *more); void *(*turn_time)(void *time, long half, long direct); } asio_calls;
+typedef struct { long kind; char more[508]; } asio_format;   /* 0: PCM, 1: DSD */
+enum { ASIO_SET_FORMAT = 0x23111961, ASIO_DONE = 0x3f4847a0 };
+typedef struct asio asio;
+struct asio {
+    const struct {
+        HRESULT (STDMETHODCALLTYPE *QueryInterface)(asio *, REFIID, void **);
+        ULONG (STDMETHODCALLTYPE *AddRef)(asio *);
+        ULONG (STDMETHODCALLTYPE *Release)(asio *);
+        long (*init)(asio *, void *window);
+        void (*name)(asio *, char *);
+        long (*version)(asio *);
+        void (*error)(asio *, char *);
+        long (*start)(asio *);
+        long (*stop)(asio *);
+        long (*channels)(asio *, long *in, long *out);
+        long (*latencies)(asio *, long *in, long *out);
+        long (*sizes)(asio *, long *least, long *most, long *best, long *step);
+        long (*can_rate)(asio *, double);
+        long (*rate)(asio *, double *);
+        long (*set_rate)(asio *, double);
+        long (*clocks)(asio *, void *, long *);
+        long (*set_clock)(asio *, long);
+        long (*position)(asio *, asio_64 *, asio_64 *);
+        long (*channel)(asio *, asio_channel *);
+        long (*make)(asio *, asio_buffer *, long n, long frames, asio_calls *);
+        long (*drop)(asio *);
+        long (*panel)(asio *);
+        long (*future)(asio *, long what, void *);
+        long (*ready)(asio *);
+    } *v;
+};
+
+static struct { asio *a; asio_buffer b[2]; long type[2]; uint32_t n; uint8_t *mem; bool ready; volatile bool again; volatile LONG turns; } A;
+
+static void a_turn(long half, long direct)   /* on the driver's thread */
+{
+    (void)direct;
+    fill_in(A.mem, A.n);
+    for (int c = 0; c < 2; c++) asio_put(A.type[c], S.p, A.mem, c, A.b[c].half[half & 1], A.n);
+    if (A.ready) A.a->v->ready(A.a);
+    InterlockedIncrement(&A.turns);
+}
+static void *a_turn_time(void *time, long half, long direct) { (void)time; a_turn(half, direct); return NULL; }
+static void a_rate(double rate) { if (fabs(rate - (S.p == ETA_PHYS_DSD32 ? 32.0 : 1) * S.rate) > 1) A.again = true; }
+static long a_ask(long what, long value, void *message, double *more)
+{
+    (void)message; (void)more;
+    switch (what) {
+    case 1: return value >= 1 && value <= 6;   /* does it know this question? */
+    case 2: return 2;                          /* the version of ASIO */
+    case 3: case 4: case 5: A.again = true; return 1;   /* start anew: its settings changed */
+    case 6: return 1;                          /* other latencies: no matter */
+    }
+    return 0;
+}
+static bool asio_class(CLSID *id)
+{
+    wchar_t t[80], key[260];
+    DWORD n = sizeof t;
+    swprintf(key, N(key), L"SOFTWARE\\ASIO\\%ls", dev_id + ASIO_N);
+    return !RegGetValueW(HKEY_LOCAL_MACHINE, key, L"CLSID", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, t, &n) && SUCCEEDED(CLSIDFromString(t, id));
+}
+static void pump(DWORD ms)   /* drivers have windows of their own on this thread */
+{
+    MSG m;
+    MsgWaitForMultipleObjects(0, NULL, FALSE, ms, QS_ALLINPUT);
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    beat = awake_ms();
+}
+static bool asio_play(void)
+{
+    static ULONGLONG since;
+    static int often;
+    static asio_calls calls = { a_turn, a_rate, a_ask, a_turn_time };
+    CLSID id;
+    bool dsd = S.p == ETA_PHYS_DSD32, takes = true, made = false;
+    double rate = dsd ? 32.0 * S.rate : S.rate, now = 0;
+    long in = 0, out = 0, least, most, best = 0, step;
+    asio_format kind = { .kind = dsd };
+    memset(&A, 0, sizeof A);
+    if (!asio_class(&id) || FAILED(CoCreateInstance(&id, NULL, CLSCTX_INPROC_SERVER, &id, (void **)&A.a))) { FAIL("The ASIO driver %s isn't installed correctly.", dev); return true; }
+    if (!A.a->v->init(A.a, GetDesktopWindow())) {
+        char t[256] = "";
+        wchar_t w[256];
+        A.a->v->error(A.a, t);
+        t[255] = 0;
+        MultiByteToWideChar(CP_ACP, 0, t, -1, w, N(w));
+        char u[800];
+        FAIL("%s didn't start. Is the device connected, and free? %.300s", dev, utf8(w, u, sizeof u));
+        goto out;
+    }
+    if (A.a->v->channels(A.a, &in, &out) || out < 2) { FAIL("%s has no stereo output.", dev); goto out; }
+    bool set = A.a->v->future(A.a, ASIO_SET_FORMAT, &kind) == ASIO_DONE;   /* most drivers don't know the question: then it is PCM */
+    if (dsd && !set) { takes = false; goto out; }
+    long e = A.a->v->can_rate(A.a, rate);
+    if (!e) e = A.a->v->set_rate(A.a, rate);
+    if (e == -1000 || e == -999) { FAIL("%s isn't connected, or another program uses it.", dev); goto out; }   /* no other song would play either */
+    if (e) { takes = false; goto out; }
+    for (int i = 0; !A.a->v->rate(A.a, &now) && fabs(now - rate) > 1 && i < 20; i++) pump(50);   /* some take a moment */
+    if (fabs(now - rate) > 1) { takes = false; goto out; }
+    for (int c = 0; c < 2; c++) {
+        asio_channel ch = { .channel = c };
+        if (A.a->v->channel(A.a, &ch)) { FAIL("%s doesn't describe its outputs.", dev); goto out; }
+        if (!asio_takes(ch.type, S.p)) { takes = false; goto out; }
+        A.type[c] = ch.type;
+        A.b[c].channel = c;
+    }
+    if (A.a->v->sizes(A.a, &least, &most, &best, &step) || best < 1 || (dsd && best % 32)) { if (dsd) takes = false; else FAIL("%s gave no buffer size.", dev); goto out; }
+    A.n = (uint32_t)(dsd ? best / 32 : best);
+    S.tail = 3 * A.n;
+    if (!(A.mem = malloc((size_t)A.n * 8))) { FAIL("Not enough memory."); goto out; }
+    if (A.a->v->make(A.a, A.b, 2, best, &calls)) { FAIL("%s didn't take the music.", dev); goto out; }
+    made = true;
+    uint8_t mark = S.mark;
+    quiet(S.p, A.mem, 0, A.n, &mark);   /* it may play one half before it asks for the first: zeros would be a thump in DSD */
+    for (int h = 0; h < 2; h++) for (int c = 0; c < 2; c++) asio_put(A.type[c], S.p, A.mem, c, A.b[c].half[h], A.n);
+    A.ready = !A.a->v->ready(A.a);
+    if (A.a->v->start(A.a)) { FAIL("%s didn't start playing. Another program may use it.", dev); goto out; }
+    started();
+    LONG was = 0;
+    ULONGLONG moved = awake_ms();
+    while (!over() && !A.again) {
+        pump(10);
+        if (A.turns != was) { was = A.turns; moved = beat; }
+        else if (beat - moved > 3000) { FAIL("%s stopped taking music. Is the device still connected?", dev); break; }
+    }
+    if (A.again) {
+        often = awake_ms() - since < 5000 ? often + 1 : 0;
+        since = awake_ms();
+        if (often > 3) { often = 0; FAIL("%s keeps starting anew. Look at its own settings.", dev); }
+    }
+    A.a->v->stop(A.a);
+out:
+    if (made) A.a->v->drop(A.a);
+    A.a->v->Release(A.a);
+    free(A.mem);
+    return takes;
+}
+
+/* ---- the second process: its life ---- */
+
+static DWORD WINAPI answers(void *arg)
+{
+    (void)arg;
+    enum { MOST = 1 << 20 };   /* `play files` with 200 long paths */
+    static char line[MOST], r[8192], j[4096];
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD k, n = 0;
+    while (n < MOST - 1 && ReadFile(in, line + n, MOST - 1 - n, &k, NULL) && k) {
+        n += k;
+        if (line[n - 1] != '\n') continue;
+        line[n - 1] = 0;
+        n = 0;
+        if (!strcmp(line, "status")) {
+            EnterCriticalSection(&turn);
+            player_json(j, sizeof j);
+            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":%s}", awake_ms() - beat > 10000 ? "true" : "false", trouble, trouble[0] ? trouble_at : 0ul, j);
+            LeaveCriticalSection(&turn);
+        } else command(line, r, sizeof r - 1);
+        strcat(r, "\n");
+        if (!WriteFile(out, r, (DWORD)strlen(r), &k, NULL)) break;
+    }
+    quit = true;   /* the window is closed, or has another output */
+    WaitForSingleObject(done, 1500);
+    TerminateProcess(GetCurrentProcess(), 0);   /* also when the driver hangs */
+    return 0;
+}
+
+int out_process(const wchar_t *id)
+{
+    wchar_t name[200];
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   /* a driver that crashes: the window says it */
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);   /* as ASIO drivers want it */
+    InitializeCriticalSection(&turn);
+    lstrcpynW(dev_id, id, N(dev_id));
+    name_by_id(id, name, N(name));
+    utf8(name, dev, sizeof dev);
+    done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    beat = awake_ms();
+    player_init();
+    HANDLE t = CreateThread(NULL, 0, answers, NULL, 0, NULL);
+    if (!t) return 1;
+    bool by_asio = out_is_asio(id);
+    while (!quit) {
+        eta_phys p, p2;
+        uint32_t r, r2;
+        pump(0);
+        EnterCriticalSection(&turn);
+        bool due = player_want(&p, &r);
+        if (player_take_started()) trouble[0] = 0;
+        if (due && p == ETA_PHYS_DSD32 && !by_asio) { player_dop(); due = player_want(&p, &r); }   /* WASAPI has no DSD */
+        LeaveCriticalSection(&turn);
+        if (!due) { pump(20); continue; }
+        begin(p, r);
+        if (by_asio ? asio_play() : wasapi_play()) continue;
+        char why[500];
+        if (is_dop()) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
+        EnterCriticalSection(&turn);
+        if (player_want(&p2, &r2) && p2 == p && r2 == r) {   /* else the user went on meanwhile */
+            if (p == ETA_PHYS_DSD32) player_dop();
+            else { player_unplayable(why); say("%s. ETA Player doesn't convert, so the song was skipped.", why); }
+        }
+        LeaveCriticalSection(&turn);
+    }
+    SetEvent(done);
+    WaitForSingleObject(t, INFINITE);
+    return 0;
+}
+
+/* ---- the window's side ---- */
+
+bool out_here;
+wchar_t out_id[200], out_name[200];
+static CRITICAL_SECTION one;
+static HANDLE child, to_child, from_child;
+static char lost[600];
+static DWORD lost_at;
+
+static void drop(void)   /* locked. Its input ends, so it stops the music and ends itself */
+{
+    if (!child) return;
+    CloseHandle(to_child); CloseHandle(from_child); CloseHandle(child);
+    child = NULL;
+}
+static void lose(const char *what)   /* locked */
+{
+    char n[600];
+    TerminateProcess(child, 1);
+    drop();
+    snprintf(lost, sizeof lost, "%.300s: %s", utf8(out_name, n, sizeof n), what);
+    for (char *c = lost; *c; c++) if (*c == '"' || *c == '\\') *c = '\'';
+    lost_at = GetTickCount() | 1;
+}
+static bool launch(void)   /* locked */
+{
+    wchar_t exe[LONG_PATH], cmd[LONG_PATH + 300];
+    SECURITY_ATTRIBUTES mine = { sizeof mine, NULL, TRUE };
+    HANDLE in = NULL, out = NULL;
+    PROCESS_INFORMATION p;
+    lost[0] = 0;
+    GetModuleFileNameW(NULL, exe, N(exe));
+    swprintf(cmd, N(cmd), L"\"%ls\" --play-here \"%ls\"", exe, out_id);
+    if (!CreatePipe(&in, &to_child, &mine, 1 << 16)) return false;
+    if (!CreatePipe(&from_child, &out, &mine, 1 << 16)) { CloseHandle(in); CloseHandle(to_child); return false; }
+    SetHandleInformation(to_child, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(from_child, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW s = { .cb = sizeof s, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in, .hStdOutput = out };
+    bool ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &s, &p);
+    CloseHandle(in); CloseHandle(out);
+    if (!ok) { CloseHandle(to_child); CloseHandle(from_child); return false; }
+    CloseHandle(p.hThread);
+    child = p.hProcess;
+    return true;
+}
+/* One command and its answer. The driver isn't called on the thread that answers, so an answer that doesn't come means that the process is gone. */
+static bool talk(int ms, const char *cmd, char *out, size_t cap)   /* locked */
+{
+    DWORD k, there;
+    size_t n = 0;
+    if (!WriteFile(to_child, cmd, (DWORD)strlen(cmd), &k, NULL) || !WriteFile(to_child, "\n", 1, &k, NULL)) return false;
+    for (ULONGLONG end = awake_ms() + (ULONGLONG)ms; n + 1 < cap;) {
+        if (!PeekNamedPipe(from_child, NULL, 0, NULL, &there, NULL)) return false;
+        if (!there) { if (awake_ms() > end) return false; Sleep(2); continue; }
+        if (!ReadFile(from_child, out + n, (DWORD)(there < cap - 1 - n ? there : cap - 1 - n), &k, NULL)) return false;
+        n += k;
+        out[n] = 0;
+        if (out[n - 1] == '\n') return true;
+    }
+    return false;
+}
+int out_ask(int ms, const char *cmd, char *out, size_t cap)
+{
+    static char all[8192];
+    EnterCriticalSection(&one);
+    bool status = !strcmp(cmd, "status"), had = child != NULL;
+    if (!child && !strncmp(cmd, "play files ", 11) && !launch()) {
+        snprintf(out, cap, "{\"ok\":false,\"error\":\"ETA Player couldn't start its second process\"}");
+        LeaveCriticalSection(&one);
+        return 0;
+    }
+    if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
+    else if (child && status && jbool(all, "stuck")) lose("the driver doesn't answer. Unplug the device and plug it in again, then press play.");
+    if (child) snprintf(out, cap, "%s", all);
+    else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
+    else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
+    LeaveCriticalSection(&one);
+    return 0;
+}
+void out_close(void) { EnterCriticalSection(&one); drop(); lost[0] = 0; LeaveCriticalSection(&one); }
+void out_choose(const wchar_t *id)   /* NULL: a receiver. The music stops: the next output may be much louder */
+{
+    char r[1024];
+    if (!out_here && id) ask_within(1000, "play stop", r, sizeof r);   /* still to eta-send */
+    out_close();
+    lstrcpynW(out_id, id ? id : L"", N(out_id));
+    out_name[0] = 0;
+    if (id) name_by_id(id, out_name, N(out_name));
+    out_here = id != NULL;
+    set_setting_words(L"output", out_id);
+}
+void out_start(void)
+{
+    InitializeCriticalSection(&one);
+    setting_words(L"output", out_id, N(out_id));
+    out_here = out_id[0];
+    if (out_here) name_by_id(out_id, out_name, N(out_name));
+}

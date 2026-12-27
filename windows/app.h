@@ -1,5 +1,6 @@
 /* ETA Player for Windows: what its parts share. player.c has the window; send.c talks to eta-send; decode.c lets Windows decode; scan.c reads the library's
- * folders; covers.c shows them; panel.c is the receiver; small.c the small player; system.c the media keys and updates; access.c screen readers.
+ * folders; covers.c shows them; panel.c is the receiver; output.c plays on
+ * this PC's own outputs; small.c the small player; system.c the media keys and updates; access.c screen readers.
  * SPDX-License-Identifier: MIT */
 #ifndef APP_H
 #define APP_H
@@ -11,7 +12,7 @@
 #include <math.h>
 #include <wchar.h>
 
-enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS };
+enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE };
 /* What can be clicked: each part has its own hundred. */
 enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300 };
 enum { PRESS, MOVE, RELEASE };
@@ -59,6 +60,8 @@ int  pick_paths(bool folders, char ***out);          /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */
 void set_setting(const wchar_t *name, int v);
+void setting_words(const wchar_t *name, wchar_t *out, int cap);   /* L"": none */
+void set_setting_words(const wchar_t *name, const wchar_t *v);
 void seek_line(view *v, box b, int id);
 void seek_drag(int phase, box b, float x);
 double shown_at(void);                               /* the position, or where the line is dragged to */
@@ -82,6 +85,18 @@ bool jfind_obj(const char *arr, const char *key, const char *val, char *out, siz
 void run(const char *fmt, ...);
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
+
+/* ---- output.c ---- */
+typedef struct { int n; struct { wchar_t id[200], name[200]; bool can; } d[40]; } outs;   /* can: false for an ASIO driver with 32 bits */
+extern bool out_here;                                /* the music goes to this PC's output out_id, not to a receiver */
+extern wchar_t out_id[200], out_name[200];
+void out_start(void);
+void out_choose(const wchar_t *id);                  /* NULL: a receiver */
+void out_list(void);                                 /* WM_APP_OUTS brings the outs */
+int  out_ask(int ms, const char *cmd, char *out, size_t cap);   /* as ask_within, for `play ...` and `status` */
+void out_close(void);
+int  out_process(const wchar_t *id);                 /* what eta-player --play-here does */
+bool out_is_asio(const wchar_t *id);
 
 /* ---- decode.c ---- */
 bool is_mf(const char *path);                        /* decoded by Windows */
@@ -151,6 +166,8 @@ bool panel_wheel(float x, float y, float notches);
 bool panel_key(view *v, int id, int arg, int step);
 const wchar_t *panel_waiting(void);                  /* a computer that asks to pair, not told yet */
 const wchar_t *panel_says(void);
+void panel_outs(const outs *o);                      /* the menu of outputs */
+void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
 bool panel_updating(void);                           /* the receiver gets an update */
 extern char status_j[16384];

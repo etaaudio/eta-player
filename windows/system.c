@@ -276,7 +276,7 @@ void update_check(void)
     answer *a = busy ? NULL : calloc(1, sizeof *a);
     if (!a) return;
     strcpy(a->repo, "etaaudio/ETA");
-    strcpy(a->running, ETA_VERSION);
+    strcpy(a->running, PLAYER_VERSION);
     busy = on_thread(newest, a);
 }
 void rx_check(const char *system, const char *version)
@@ -363,10 +363,10 @@ void update_answer(LPARAM lp)
         else if ((INT_PTR)ShellExecuteW(win, L"open", a->file, NULL, NULL, SW_SHOWNORMAL) > 32) DestroyWindow(win);   /* the installer replaces this program */
         else say(L"Couldn't open the installer", L"Nothing was changed.", NULL);
     } else if (a->error[0]) say(L"Couldn't check for updates", a->error, NULL);
-    else if (!a->version[0]) say(L"ETA is up to date", F(L"You have version %hs.", ETA_VERSION), NULL);
-    else if (a->nothing) say(F(L"ETA %hs is available", a->version), F(L"It has no installer for Windows. You have version %hs.", ETA_VERSION), NULL);
+    else if (!a->version[0]) say(L"ETA is up to date", F(L"You have version %hs.", PLAYER_VERSION), NULL);
+    else if (a->nothing) say(F(L"ETA %hs is available", a->version), F(L"It has no installer for Windows. You have version %hs.", PLAYER_VERSION), NULL);
     else if (say(F(L"ETA %hs is available", a->version), F(L"%lsYou have version %hs.\n\nETA Player closes and the installer opens. Windows asks for permission, and the music stops for a moment. Pairing and settings stay.",
-                                                              a->test ? L"It is a test version. " : L"", ETA_VERSION), L"Install")) {
+                                                              a->test ? L"It is a test version. " : L"", PLAYER_VERSION), L"Install")) {
         if (!panel_updating()) { busy = on_thread(get, a); return; }
         say(L"The receiver is being updated", L"Wait until that is done, then update ETA.", NULL);
     }
