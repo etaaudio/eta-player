@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
     private struct Order { let what: String, album: Int, visit: Int, choice: Int }
     private struct Saved { let album: Int, had: Bool, doubt: String }
 
+    var online = true                                   // false: this ETA Meta has no search online
     @Published private(set) var state = State.off
     @Published private(set) var count = ""
     @Published private(set) var note = "" { didSet { if !note.isEmpty { AccessibilityNotification.Announcement(note).post() } } }
@@ -340,7 +341,7 @@ struct ArtView<Folders: View>: View {
     private func page(_ album: ArtPicker.Entry) -> some View {
         HStack(alignment: .top, spacing: 24) {
             large(album).frame(width: 220).padding(.leading, 28)
-            pictures.safeAreaInset(edge: .bottom, spacing: 0) { online.padding(.trailing, 28).padding(.top, 8) }
+            pictures.safeAreaInset(edge: .bottom, spacing: 0) { if a.online { online.padding(.trailing, 28).padding(.top, 8) } }
         }
         .bars {
             Button { a.leave() } label: { Label("All Albums", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(a.saving)
@@ -373,7 +374,7 @@ struct ArtView<Folders: View>: View {
     private var pictures: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) { ForEach(a.choices) { tile($0) } }.padding(3)
-            if a.choices.isEmpty, !a.looking, !a.searching { Text("No picture on this Mac. Search online, choose a file, or drop a picture here.").foregroundStyle(.secondary).frame(maxWidth: 300).multilineTextAlignment(.center).padding(.top, 40).frame(maxWidth: .infinity) }
+            if a.choices.isEmpty, !a.looking, !a.searching { Text("No picture on this Mac. \(a.online ? "Search online, choose" : "Choose") a file, or drop a picture here.").foregroundStyle(.secondary).frame(maxWidth: 300).multilineTextAlignment(.center).padding(.top, 40).frame(maxWidth: .infinity) }
         }
         .contentMargins(.trailing, 28, for: .scrollContent).frame(maxHeight: .infinity)
     }
