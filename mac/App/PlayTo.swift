@@ -48,7 +48,7 @@ struct HereCard: View {
                     Text("\(Int(volume)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
                 }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered, and not bit-perfect")
             }
-            if p.hereVolume >= 0, p.hereVolume < 0.995 { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
         }

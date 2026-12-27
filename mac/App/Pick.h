@@ -8,15 +8,16 @@
 typedef struct { double min, max; int channels, bits, bytes; bool is_float, mixable, big, high; } phys_form;
 
 /* The best one for the song, or -1. Never another rate or fewer bits. One that macOS can't mix first: the song goes through as it is. The others go through
- * macOS's 32-bit float, which holds 24 bits exactly, and there a wide one is better: nothing has to be made shorter at its end. */
+ * macOS's 32-bit float, which holds 24 bits exactly, and there a wide one is better: nothing has to be made shorter at its end.
+ * Last, float itself: a Mac's own speakers have nothing else. */
 static inline int pick_phys(const phys_form *f, int n, eta_phys p, uint32_t rate)
 {
     int best = -1, least = 0;
     if (p == ETA_PHYS_DSD32 || p == ETA_PHYS_F32) return -1;
     for (int i = 0; i < n; i++) {
-        if (f[i].is_float || f[i].channels < 2 || f[i].bits < song_bits(p) || f[i].min > rate + 0.5 || f[i].max < rate - 0.5) continue;
-        if (f[i].mixable ? song_bits(p) > 24 : f[i].big) continue;
-        int cost = 1000 * (f[i].channels - 2) + f[i].bits + (f[i].mixable ? f[i].bits < 24 ? 600 : 500 : 0);
+        if ((f[i].is_float && f[i].bytes != 4) || f[i].channels < 2 || f[i].bits < song_bits(p) || f[i].min > rate + 0.5 || f[i].max < rate - 0.5) continue;
+        if (f[i].mixable || f[i].is_float ? song_bits(p) > 24 : f[i].big) continue;
+        int cost = 1000 * (f[i].channels - 2) + f[i].bits + (f[i].is_float ? 700 : f[i].mixable ? f[i].bits < 24 ? 600 : 500 : 0);
         if (best < 0 || cost < least) { best = i; least = cost; }
     }
     return best;

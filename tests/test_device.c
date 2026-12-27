@@ -63,6 +63,10 @@ int main(void)
     assert(pick_phys(M, 8, ETA_PHYS_S16, 44100) == 4 && pick_phys(M, 8, ETA_PHYS_S24_3, 44100) == 3 && pick_phys(M, 3, ETA_PHYS_S16, 44100) == 1 && pick_phys(M, 1, ETA_PHYS_S16, 44100) == 0);
     assert(pick_phys(M, 8, ETA_PHYS_S24_3, 96000) == 6 && pick_phys(M, 6, ETA_PHYS_S24_3, 96000) == 5);
     assert(pick_phys(M, 8, ETA_PHYS_S32, 44100) == -1 && pick_phys(M, 1, ETA_PHYS_S24_3, 44100) == -1 && pick_phys(M, 8, ETA_PHYS_S16, 88200) == -1 && pick_phys(M, 8, ETA_PHYS_S16, 48000) == -1 && pick_phys(M, 8, ETA_PHYS_DSD32, 44100) == -1);
+    #define FLOATS(rate) { rate, rate, 2, 32, 4, true, true, false, false }
+    const phys_form own[] = { FLOATS(96000), FLOATS(88200), FLOATS(48000), FLOATS(44100), PHYS(44100, 2, 16, 2, true) };   /* a MacBook's speakers, and one more */
+    assert(pick_phys(own, 4, ETA_PHYS_S16, 44100) == 3 && pick_phys(own, 4, ETA_PHYS_S24_3, 96000) == 0 && pick_phys(own, 4, ETA_PHYS_S24_3, 192000) == -1 && pick_phys(own, 4, ETA_PHYS_S32, 44100) == -1);
+    assert(pick_phys(own, 5, ETA_PHYS_S16, 44100) == 4 && pick_phys(own, 5, ETA_PHYS_S24_3, 44100) == 3);
     assert(wire_type((phys_form){ .bytes = 4, .bits = 32, .is_float = true }) == A_FLOAT && wire_type((phys_form){ .bytes = 4, .bits = 24, .high = true }) == A_32 && wire_type((phys_form){ .bytes = 4, .bits = 24 }) == A_32_24 && !wire_type((phys_form){ .bytes = 2, .bits = 16, .big = true }));
     memset(out, 9, 16);
     put_frames(A_16, ETA_PHYS_S16, in, out, 8, 2, 2);

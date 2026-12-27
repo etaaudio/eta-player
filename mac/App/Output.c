@@ -25,6 +25,7 @@ static char trouble[600];
 static uint64_t trouble_at;
 static _Atomic uint64_t beat;   /* the device or its driver came back from its last call */
 static _Atomic bool quit, done;
+static _Atomic bool floats;     /* the device takes only float, as a Mac's own speakers do: what they make of it nobody says, so it isn't called bit-perfect */
 static _Atomic float volume = -1;   /* the device's own, 0 to 1; -1: it has none */
 
 static struct {
@@ -270,6 +271,7 @@ static bool set_format(void)
     if (i >= 0) { want = all[i].mFormat; want.mSampleRate = S.out; }
     free(f); free(all);
     if (i < 0) return false;
+    floats = want.mFormatFlags & kAudioFormatFlagIsFloat;
     get(D.stream, AT(kAudioStreamPropertyPhysicalFormat, ALL), &now, sizeof now);
     D.changed = true;
     if (memcmp(&now, &want, sizeof now) && set(D.stream, AT(kAudioStreamPropertyPhysicalFormat, ALL), &want, sizeof want)) return false;
@@ -398,7 +400,7 @@ static void *answers(void *arg)
             pthread_mutex_lock(&turn);
             player_json(j, sizeof j);
             snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s%s}", now_ms() > beat + 10000 ? "true" : "false",
-                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !changed() ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
+                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !floats && !changed() ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
             pthread_mutex_unlock(&turn);
         } else if (!strncmp(line, "play convert ", 13)) {
             bool on = !strcmp(line + 13, "on");
