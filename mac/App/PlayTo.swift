@@ -28,6 +28,7 @@ struct PlayTo: View {
 struct HereCard: View {
     @ObservedObject var p: Player
     @AppStorage("convert") private var convert = false
+    @AppStorage("volume") private var volume = 100.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -39,6 +40,14 @@ struct HereCard: View {
                     Text("Songs this device can't play get a sample rate and bit depth it has. All others stay bit-perfect.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small)
+            if convert {
+                let dsd = p.player?["dop"] as? Bool == true
+                HStack(spacing: 8) {
+                    Image(systemName: volume < 0.5 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundStyle(.secondary).frame(width: 22)
+                    Slider(value: Binding(get: { volume }, set: { volume = $0.rounded(); Task.detached { Here.shared.setVolume() } }), in: 0...100).controlSize(.small).accessibilityLabel("Volume")
+                    Text("\(Int(volume)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered, and not bit-perfect")
+            }
             if p.hereVolume >= 0, p.hereVolume < 0.995 { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)

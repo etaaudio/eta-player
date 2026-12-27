@@ -4,7 +4,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -510,6 +510,15 @@ static float receiver_rows(view *v, float x, float y, float w)
     return y + 6;
 }
 
+static box volume_box;
+static void set_volume(int v)
+{
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    if (v == setting(L"volume", 100)) return;
+    set_setting(L"volume", v);
+    run("play volume");   /* out_ask adds how loud */
+}
+
 /* Everything that scrolls. Returns where it ends. */
 static float inside(view *v, float x, float y, float w)
 {
@@ -538,6 +547,22 @@ static float inside(view *v, float x, float y, float w)
         text(v, at(x + 36, y + 21, w - 80, 17), L"For songs this device can't play", 12, REGULAR, LEFT, fg(0.6f));
         switch_box(v, x + w - 34, y + 10, conv);
         y += 50;
+        if (conv) {
+            int loud = setting(L"volume", 100);
+            float x0 = x + 36, w0 = w - 36 - 50, kx;
+            volume_box = at(x0, y, w0, 26);
+            kx = x0 + 9 + (w0 - 18) * (float)loud / 100;
+            spot *k = spot_add(v, volume_box, R_VOLUME, 0, ROLE_SLIDER, F(L"Volume: %d %%", loud));
+            k->off = jbool(s, "dop") || jnum_or(s, "dsd_rate", 0) > 0;   /* DSD can't be turned down */
+            float a = k->off ? 0.4f : 1;
+            icon(v, x + 14, y + 13, loud ? 0xE767 : 0xE74F, 15, fg(0.6f * a));
+            round_box(v, at(x0, y + 11, w0, 4), 2, fg(0.2f * a));
+            if (!k->off) round_box(v, at(x0, y + 11, kx - x0, 4), 2, kind_ink(READY));
+            circle(v, kx, y + 13, 9, grey(1, a));
+            ring(v, kx, y + 13, 9, 1, grey(0, 0.25f));
+            text(v, at(x + w - 50, y, 50, 26), F(L"%d %%", loud), 13, REGULAR, RIGHT, fg(0.6f * a));
+            y += 36;
+        }
         if (jbool(s, "dop")) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -835,6 +860,7 @@ void panel_drag(view *v, int phase, int id, int arg, float x)
         if (phase == RELEASE) send_size();
         redraw();
     }
+    if (id == R_VOLUME) { set_volume((int)(100 * (x - volume_box.x - 9) / (volume_box.w - 18) + 0.5f)); redraw(); }
     static float began;
     if (id == R_MODE) {   /* the knob under the mouse; let go, it takes the mode there */
         if (phase == PRESS) { began = x; slid = false; }
@@ -854,6 +880,7 @@ bool panel_wheel(float x, float y, float notches) { if (!panel_open || !in_box(w
 bool panel_key(view *v, int id, int arg, int by)
 {
     (void)v; (void)arg;
+    if (id == R_VOLUME) { set_volume(setting(L"volume", 100) + 5 * by); redraw(); return true; }
     if (id != R_SIZE || nsizes < 2) return false;
     int k = pop_pick;
     for (int i = 0; k < 0 && i < nsizes; i++) if (sizes[i].us == size_now) k = i;

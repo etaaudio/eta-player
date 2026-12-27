@@ -8,6 +8,7 @@
 static void put(uint8_t *b, eta_phys p, double v) { int n = (int)frame_bytes(p) / 2; int32_t y = (int32_t)lrint(v * (n == 2 ? 32768.0 : n == 3 ? 8388608.0 : 2147483648.0)); for (int k = 0; k < n; k++) b[k] = (uint8_t)((uint32_t)y >> 8 * k); }
 static double value(const uint8_t *b, eta_phys q) { int n = (int)frame_bytes(q) / 2; uint32_t u = 0; for (int k = 0; k < n; k++) u |= (uint32_t)b[k] << (32 - 8 * n + 8 * k); return (int32_t)u / 2147483648.0; }
 
+static double volume = 1;
 /* A tone (left: f, right: silence or the same) through it, in pieces of odd sizes. */
 static double *tone(eta_phys p, uint32_t in, eta_phys q, uint32_t out, double f, double level, uint32_t n)
 {
@@ -19,7 +20,7 @@ static double *tone(eta_phys p, uint32_t in, eta_phys q, uint32_t out, double f,
     for (uint32_t at = 0, k = 1; at < n; k = k * 7 % 509 + 1) {
         uint32_t m = k < n - at ? k : n - at, need = conv_need(&c, m), b = frame_bytes(p) / 2;
         for (uint32_t i = 0; i < need; i++, from++) { put(c.raw + 2 * b * i, p, level * sin(2 * PI * f * (double)from / in)); put(c.raw + 2 * b * i + b, p, 0); }
-        conv_run(&c, c.raw, need, o, m);
+        conv_run(&c, c.raw, need, o, m, volume);
         for (uint32_t i = 0; i < m; i++) y[at + i] = value(o + i * frame_bytes(q), q);
         at += m;
     }
@@ -54,6 +55,9 @@ int main(void)
     assert(best(88200, both, true, &q) == 44100 && best(192000, usb, true, &q) == 96000 && best(176400, usb, true, &q) == 88200 && best(352800, both, true, &q) == 44100);
     assert(best(44100, tv, true, &q) == 48000 && best(88200, tv, true, &q) == 96000 && best(176400, tv, true, &q) == 192000 && best(22050, both, true, &q) == 44100);
     assert(best(44100, both, false, &q) == 44100 && q == ETA_PHYS_S16 && !best(44100, old, true, &q));
+    const uint32_t gaps[] = { 44100, 48000, 96000, 0 }, wide[] = { 44100, 88200, 192000, 0 }, only48[] = { 48000, 96000, 0 };   /* above the output's highest: down, in its own kind */
+    assert(best(176400, gaps, true, &q) == 44100 && best(352800, wide, true, &q) == 88200 && best(384000, wide, true, &q) == 192000 && best(192000, gaps, true, &q) == 96000);
+    assert(best(705600, gaps, false, &q) == 44100 && q == ETA_PHYS_S16 && best(176400, only48, true, &q) == 96000);   /* the other kind if it has nothing else */
 
     const uint32_t R[][2] = { { 44100, 48000 }, { 48000, 44100 }, { 96000, 48000 }, { 192000, 44100 }, { 44100, 192000 }, { 384000, 44100 }, { 22050, 48000 } };
     for (size_t i = 0; i < sizeof R / sizeof *R; i++) {
@@ -94,7 +98,41 @@ int main(void)
     double *z = tone(ETA_PHYS_S16, 44100, ETA_PHYS_S16, 48000, 440, 0.99996, 48000);
     for (uint32_t i = 200; i < 48000; i++) assert(fabs(y[i] - 0.9999999 * sin(2 * PI * 440 * i / 48000)) < 1e-6 && fabs(z[i] - 0.99996 * sin(2 * PI * 440 * i / 48000)) < 1e-3);
     free(y); free(z);
+    /* the volume: how much, no overtones with 16 bits, every sample whole at 100 %, and no jump on the way */
+    assert(conv_gain(100) == 1 && conv_gain(0) == 0 && fabs(db(conv_gain(50)) + 30) < 1e-9);
+    volume = conv_gain(40);
+    y = tone(ETA_PHYS_S16, 44100, ETA_PHYS_S16, 44100, 1000, 0.01, n);
+    l = loud(y, n, 1000, 44100, &rest);
+    printf("     volume 40: %.2f dB, its third overtone %.0f dB\n", db(l / 0.01), db(loud(y, n, 3000, 44100, NULL) / l));
+    assert(fabs(db(l / 0.01) + 36) < 0.1 && db(loud(y, n, 3000, 44100, NULL) / l) < -35);
+    free(y);
+    volume = 0;
+    y = tone(ETA_PHYS_S24_3, 44100, ETA_PHYS_S16, 44100, 1000, 0.5, 9000);
+    for (uint32_t i = 1100; i < 9000; i++) assert(y[i] == 0);
+    free(y);
+    volume = 1;
+    const eta_phys P[][2] = { { ETA_PHYS_S16, ETA_PHYS_S24_3 }, { ETA_PHYS_S16, ETA_PHYS_S16 }, { ETA_PHYS_S24_3, ETA_PHYS_S24_3 } };
     conv c;
+    for (int i = 0; i < 3; i++) {
+        uint32_t f = frame_bytes(P[i][0]);
+        uint8_t in[CONV_PIECE * 6], out[CONV_PIECE * 6];
+        for (uint32_t k = 0; k < sizeof in; k++) in[k] = (uint8_t)(k * 167 + (k >> 5));
+        assert(conv_open(&c, P[i][0], 96000, P[i][1], 96000) && conv_need(&c, CONV_PIECE) == CONV_PIECE);
+        for (int turn = 0; turn < 12; turn++) conv_run(&c, in, CONV_PIECE, out, CONV_PIECE, turn < 6 ? 0.1 : 1);   /* turned down, and up again */
+        for (uint32_t k = 0; k < 2 * CONV_PIECE; k++) assert(value(in + k * f / 2, P[i][0]) == value(out + k * frame_bytes(P[i][1]) / 2, P[i][1]));
+        conv_close(&c);
+    }
+    uint8_t flat[CONV_PIECE * 6], out[CONV_PIECE * 6];
+    for (uint32_t k = 0; k < 2 * CONV_PIECE; k++) put(flat + 3 * k, ETA_PHYS_S24_3, 0.5);
+    assert(conv_open(&c, ETA_PHYS_S24_3, 48000, ETA_PHYS_S24_3, 48000));
+    conv_run(&c, flat, CONV_PIECE, out, CONV_PIECE, 1);
+    double was = 0.5, most = 0;
+    for (int turn = 0; turn < 3; turn++) { conv_run(&c, flat, CONV_PIECE, out, CONV_PIECE, 0); for (uint32_t k = 0; k < CONV_PIECE; k++) { double now = value(out + 6 * k, ETA_PHYS_S24_3); if (fabs(now - was) > most) most = fabs(now - was); was = now; } }
+    assert(most < 0.001 && was == 0);
+    conv_close(&c);
+    uint8_t dop[] = { 1, 2, 3, 4, 5, 6, 1, 2, 0xFA, 1, 2, 9, 1, 2, 0x05, 3, 4, 0x05, 5, 6, 0xFA, 7, 8, 0xFA, 5, 6, 0x05, 7, 8, 0x05 };
+    assert(conv_before_dop(dop, 5) == 2 && conv_before_dop(dop, 2) == 2 && conv_before_dop(dop + 12, 3) == 0);
+    puts("ok   convert: the volume, and at 100 % every sample as it was");
     assert(!conv_open(&c, ETA_PHYS_DSD32, 88200, ETA_PHYS_S24_3, 44100) && !conv_open(&c, ETA_PHYS_S16, 44101, ETA_PHYS_S24_3, 768000));
     puts("ok   convert: fewer bits with dither, silence stays silent, and the loudest stays whole");
 }

@@ -54,6 +54,7 @@ final class Here: @unchecked Sendable {
             let fresh = child == nil
             if fresh, !launch() { return "ETA Player couldn't start its second process" }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
+            if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if UserDefaults.standard.bool(forKey: "convert"), fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
@@ -62,6 +63,10 @@ final class Here: @unchecked Sendable {
 
     /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
     func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
+
+    /// With Convert and Dither on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
+    func setVolume() { one.withLock { _ = talk("play volume \(loud)") } }
+    private var loud: Int { UserDefaults.standard.object(forKey: "volume") == nil ? 100 : Int(UserDefaults.standard.double(forKey: "volume").rounded()) }
 
     struct State { var player: [String: Any]?, trouble = "", at = 0, volume = -1.0 }
     func state() -> State {

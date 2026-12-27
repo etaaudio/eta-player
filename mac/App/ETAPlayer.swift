@@ -121,7 +121,10 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
-        if let to = pl["to_rate"] as? Int, to > 0 { return "Converted to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz · not bit-perfect" }
+        if let to = pl["to_rate"] as? Int, to > 0 {
+            let loud = pl["loud"] as? Int ?? 100, turned = loud < 100 ? "Volume \(loud) % · " : ""
+            return turned + "\(to == r && loud < 100 ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz · not bit-perfect"
+        }
         if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (currentRow.map { tracks[$0].format } ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"

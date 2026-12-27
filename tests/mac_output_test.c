@@ -104,6 +104,35 @@ int main(int argc, char **argv)
     free(R.b);
     puts("ok   output: a song in another rate, whole");
 
+    /* with Convert and Dither: at full volume every sample of a song the device takes, turned down not, and never at full volume by itself */
+    char r[8000];
+    convert = true;
+    start(a);
+    free(R.b);
+    assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 44100) && ring_open());
+    shows();
+    assert(!changed());
+    uint32_t at = 0;
+    for (int k = 0; !over() && k < 1000000; k++) {
+        uint8_t x[1536];
+        while (feed()) {}
+        for (uint32_t i = 0, n = take(A_24, x, 6, 3, 256); i < n; i++) {
+            if (!at && !x[6 * i + 1] && !x[6 * i + 2] && !x[6 * i + 4] && !x[6 * i + 5]) continue;
+            if (at < 50000) assert(!x[6 * i] && !x[6 * i + 3] && !memcmp(x + 6 * i + 1, cd + 4 * at, 2) && !memcmp(x + 6 * i + 4, cd + 4 * at + 2, 2));
+            at++;
+        }
+    }
+    assert(at >= 50000);
+    loud = 40;
+    assert(changed());
+    conv_close(&C);
+    S.silent = 0; S.other = false;
+    assert(over());   /* a stream without the volume ends */
+    free(R.b);
+    convert = false; loud = 100; to_rate = 0;
+    command("play stop", r, sizeof r);
+    puts("ok   output: at full volume the converter keeps every sample");
+
     /* the whole second process, on a device that isn't there */
     snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
     assert(!system(cmd));

@@ -98,10 +98,12 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(Here().device == nil, "and so is going back to a receiver")
         h.choose(.init(id: "x", name: "My DAC"))
         h.convert(true)
+        UserDefaults.standard.set(40.0, forKey: "volume")
         try "".write(toFile: told, atomically: true, encoding: .utf8)
-        _ = h.play([URL(fileURLWithPath: a)], start: 0); _ = h.play([URL(fileURLWithPath: a)], start: 0); h.convert(false)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0); _ = h.play([URL(fileURLWithPath: a)], start: 0); h.setVolume(); h.convert(false)
+        UserDefaults.standard.removeObject(forKey: "volume")
         let words = try String(contentsOfFile: told, encoding: .utf8)
-        check(words == "play convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
+        check(words == "play volume 40\nplay convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay volume 40\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
         h.choose(nil)
         print("this Mac's outputs:", Here.all().map(\.name))
 
@@ -122,6 +124,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         r.tracks = [try made(kinds[0].0, "y.m4a")]
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": false, "to_rate": 44_100, "to_bits": 24, "loud": 40]]
+        check(r.quality == "Volume 40 % · Dithered to 24-bit / 44.1 kHz · not bit-perfect", "the volume is shown: \(r.quality ?? "")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": true]]
         check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
     }
