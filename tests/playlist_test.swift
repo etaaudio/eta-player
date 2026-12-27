@@ -4,7 +4,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
-        for k in ["output", "outputName", "convert", "rates", "volume"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
+        for k in ["output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
@@ -188,6 +188,16 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let first = try String(contentsOfFile: told, encoding: .utf8)
         check(first.hasPrefix("play only 96000\n"), "and said before the first song: \(first)")
         UserDefaults.standard.removeObject(forKey: "rates")
+        var f = Feed(); f.on = true; f.pick("strong"); f.keep("x")
+        check(Feed.of("x") == f && !Feed.of("y").on && f.command == "play feed 4.500 700 280", "crossfeed is remembered for its own output: \(f.command)")
+        f.mode = "mono"; check(f.command == "play feed 0.000 0 0", "mono"); f.mode = "resistor"; check(f.command == "play feed 120.000 0 0", "a resistor of 1 MΩ behind 1 Ω: \(f.command)")
+        h.choose(.init(id: "x", name: "My DAC"))
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0)
+        let fed = try String(contentsOfFile: told, encoding: .utf8)
+        check(fed.hasPrefix("play feed 4.500 700 280\n"), "and said before the first song: \(fed)")
+        UserDefaults.standard.removeObject(forKey: "crossfeed x")
+        check(Here.dsd([44100, 96000]) == [] && Here.dsd([176400]) == [64] && Here.dsd([192000, 384000]) == [64, 128], "DSD where DoP fits")
         h.choose(nil)
         print("this Mac's outputs:", Here.all().map { ($0.name, Here.rates($0.id)) })
 

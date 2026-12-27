@@ -89,7 +89,7 @@ int main(int argc, char **argv)
     /* what a device can't take: all of the song in another rate and with fewer bits, then silence */
     start(b);
     free(R.b);
-    assert(begin_as(ETA_PHYS_S24_3, 96000, ETA_PHYS_S16, 44100) && ring_open());
+    assert(begin_as(ETA_PHYS_S24_3, 96000, ETA_PHYS_S16, 44100, false) && ring_open());
     convert = true;
     uint32_t first = 0, last = 0, all = 0;
     for (int k = 0; !over() && k < 1000000; k++) {
@@ -104,12 +104,12 @@ int main(int argc, char **argv)
     free(R.b);
     puts("ok   output: a song in another rate, whole");
 
-    /* with Convert and Dither: at full volume every sample of a song the device takes, turned down not, and never at full volume by itself */
+    /* with Convert When Needed: at full volume every sample of a song the device takes, turned down not, and never at full volume by itself */
     char r[8000];
     convert = true;
     start(a);
     free(R.b);
-    assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 44100) && ring_open());
+    assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 44100, false) && ring_open());
     shows();
     assert(!changed());
     uint32_t at = 0;
@@ -132,6 +132,31 @@ int main(int argc, char **argv)
     convert = false; loud = 100; to_rate = 0;
     command("play stop", r, sizeof r);
     puts("ok   output: at full volume the converter keeps every sample");
+
+    /* DSD, with crossfeed: DoP from the first frame to the last, whose markers never miss a turn */
+    convert = true; only = 64; fed = true; cross = (conv_feed){ 6, 700, 280 };
+    start(a);
+    assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 176400, true) && ring_open());
+    shows();
+    assert(changed() && to_dsd == 64 && altered());
+    uint8_t was = 0;
+    for (int k = 0; !over() && k < 1000000; k++) {
+        uint8_t x[1536];
+        while (feed()) {}
+        for (uint32_t i = 0, n = take(A_24, x, 6, 3, 256); i < n; i++) {
+            assert((x[6 * i + 2] == 0x05 || x[6 * i + 2] == 0xFA) && x[6 * i + 5] == x[6 * i + 2] && (!was || x[6 * i + 2] == (uint8_t)~was));
+            was = x[6 * i + 2];
+        }
+    }
+    assert(was);
+    S.silent = 0; S.other = false;
+    assert(!over());
+    modulator = BAE_SDM_PRECISION;
+    assert(over());   /* the other modulator starts anew */
+    conv_close(&C); free(R.b);
+    convert = fed = false; only = 0; modulator = 0; to_rate = 0;
+    command("play stop", r, sizeof r);
+    puts("ok   output: a song as DSD, as DoP without a gap");
 
     /* a device that is only to get 48 kHz: what plays ends, and no other rate is asked for */
     assert(!barred(44100));

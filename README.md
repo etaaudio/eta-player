@@ -10,12 +10,12 @@
 
 **Install it from [ETA](https://github.com/etaaudio/ETA/releases/latest)**, which has the installer and everything else you need. This is the project of the app itself, for the Mac and for Windows.
 
-- **Your library as a row of covers,** by color, tempo, key, genre or format, with a search that forgives typos.
+- **Your library as a row of covers,** by color, tempo, key, genre, format, artist or decade, with a search that forgives typos.
 - **Four play modes:** Quick, Everyday, Smooth and Stored, which sends whole songs ahead.
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
 - **A small player,** and on the Mac a widget for the desktop.
 
-The pictures show the app on a Mac, with sample data; the color wheel is new in 2.0.6. Under the [MIT licence](LICENSE).
+The pictures show the app on a Mac, with sample data; the color wheel is new in 2.0.6. Under the [MIT licence](LICENSE); `windows/dsd.h` and `mac/App/Crossfeed.swift` are from [BAE Sender](https://github.com/etaaudio/bae-sender), under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
 
 ---
 

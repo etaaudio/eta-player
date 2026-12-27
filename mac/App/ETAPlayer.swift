@@ -144,8 +144,10 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
         if let to = pl["to_rate"] as? Int, to > 0 {
-            let loud = pl["loud"] as? Int ?? 100, turned = loud < 100 ? "Volume \(loud) % · " : ""
-            return turned + "\(to == r && loud < 100 ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
+            let made = (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
+            if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
+            return made + "\(to == r && (loud < 100 || cross) ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return playing?.format ?? bits }
@@ -434,6 +436,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
             if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
+        .overlay { if !folded { CrossfeedOver(receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -451,7 +454,7 @@ struct ContentView: View {
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
     var receiver: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return Grow(open: panel, still: still, away: { show(false) }, done: { folded = !panel }) {
+        return Grow(open: panel, still: still, away: { if !Crossfeed.shared.open { show(false) } }, done: { folded = !panel }) {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))

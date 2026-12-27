@@ -423,7 +423,10 @@ static void on_player(const char *j)
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading into RAM\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
-        swprintf(now_quality, N(now_quality), L"%ls%ls to %d-bit / %g kHz", loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", loud < 100 && jnum_or(pl, "to_rate", 0) == rate ? L"Dithered" : L"Converted",
+        bool cross = jbool(pl, "crossfeed");
+        const wchar_t *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
+        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%lsConverted to DSD%d \u00b7 DoP", v, c, (int)jnum_or(pl, "to_dsd", 0));
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls to %d-bit / %g kHz", v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
@@ -614,8 +617,8 @@ static void bar(view *v)
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
     segment(v, at(101, 12, 82, 28), P_LIBRARY, L"Library", browsing);
-    if (browsing) covers_order(v, 198, 9);
     float x = pill_right() - 132 - 12;
+    if (browsing) covers_order(v, 198, 9, x - 3 * 38 - 8);
     static const wchar_t *const NAMES[] = { L"More", L"Add files or folders", L"Search your music (Ctrl+F)" };
     int ids[] = { P_MORE, browsing ? P_FOLDERS : P_ADD, P_SEARCH };
     wchar_t codes[] = { 0xE712, browsing ? 0xE8B7 : 0xE710, 0xE721 };
@@ -1128,7 +1131,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     art = setting(L"art", 1);
     browsing = setting(L"library", 0);
     sort_by = (order)setting(L"order", BY_TEMPO);
-    if (sort_by < BY_COLOUR || sort_by > BY_KEY) sort_by = BY_TEMPO;
+    if (sort_by < BY_COLOUR || sort_by > BY_DATE) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
     out_start();
