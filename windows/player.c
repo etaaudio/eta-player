@@ -686,8 +686,8 @@ static void show(void)
 /* Inno Setup's uninstaller when ETA came from the installer, else the zip's uninstall.ps1 next to this exe. */
 static void uninstall(void)
 {
-    if (MessageBoxW(win, L"This removes Speakers (ETA), ETA Direct, eta-send and its logon task, this PC's settings and ETA Player. "
-                         L"The receiver keeps its own pairing list. Test signing stays on.\n\nUninstall ETA?",
+    if (MessageBoxW(win, F(L"This removes %lsETA Direct, eta-send and its logon task, this PC's settings and ETA Player. "
+                           L"The receiver keeps its own pairing list.%ls\n\nUninstall ETA?", has_driver() ? L"Speakers (ETA), " : L"", has_driver() ? L" Test signing stays on." : L""),
                     L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
     wchar_t p[LONG_PATH], exe[LONG_PATH], args[LONG_PATH + 80];
     const wchar_t *pd = _wgetenv(L"ProgramData");
@@ -1115,6 +1115,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     browsing = setting(L"library", 0);
     sort_by = (order)setting(L"order", BY_TEMPO);
     if (sort_by < BY_COLOUR || sort_by > BY_KEY) sort_by = BY_TEMPO;
+    half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
     out_start();
     int d = (int)GetDpiForSystem();

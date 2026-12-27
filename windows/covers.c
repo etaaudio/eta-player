@@ -155,7 +155,7 @@ static void drop(view *v, ink c, float x, float y, float r)
 
 static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format" };
 static float orders_x, order_held = -1;
-static order half = BY_TEMPO;   /* what Tempo stands for: another click on it changes between tempo and key */
+order half = BY_TEMPO;
 bool covers_order(view *v, float x, float y)
 {
     static glide_x gx, gw;
@@ -178,7 +178,7 @@ bool covers_order(view *v, float x, float y)
     }
     return true;
 }
-static void set_order(int o) { if (o == BY_TEMPO) o = half; sort_by = (order)o; set_setting(L"order", o); remember(); covers_sort(); }
+static void set_order(int o) { if (o == BY_TEMPO) o = half; sort_by = (order)o; set_setting(L"order", o); set_setting(L"half", half); remember(); covers_sort(); }
 
 /* ---- the row of covers ---- */
 
@@ -736,7 +736,11 @@ void covers_click(view *v, int id, int arg, bool twice)
     (void)v;
     const album *o = opened(), *a = o ? o : here();
     switch (id) {
-    case C_ORDER: if (arg == BY_TEMPO && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY; set_order(twice && arg >= BY_GENRE ? BY_BOTH : arg); break;
+    case C_ORDER:
+        if (twice && arg == BY_TEMPO) break;   /* its first click did it */
+        if (arg == BY_TEMPO && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
+        set_order(twice && arg >= BY_GENRE ? BY_BOTH : arg);
+        break;
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;

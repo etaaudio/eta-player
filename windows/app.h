@@ -30,6 +30,7 @@ extern double position, duration;
 extern wchar_t now_title[300], now_more[600], now_quality[300];
 extern HICON app_icon;
 extern order sort_by;
+extern order half;                                   /* tempo or key: what Tempo stands for; another click on it changes it */
 extern bool browsing;      /* the library in place of the playlist */
 
 double now_s(void);
@@ -181,6 +182,7 @@ void small_press(int id);
 /* ---- system.c ---- */
 void keys_start(void);
 void keys_tell(void);
+bool has_driver(void);
 void update_check(void);
 void update_answer(LPARAM lp);
 void rx_check(const char *system, const char *version);   /* a newer version of the receiver's system; panel.c shows what comes of it */

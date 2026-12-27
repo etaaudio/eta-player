@@ -16,6 +16,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
 | Copies without a cover join their album | yes | yes |
+| Discs in the order of their numbers | to do | yes |
+| Tempo or key is remembered after a restart | yes | yes |
 | Many files at once while reading folders | yes | to do |
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |

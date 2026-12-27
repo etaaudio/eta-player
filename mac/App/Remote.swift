@@ -216,9 +216,9 @@ import SwiftUI
             p.play(row: r)
         case (.library, _), (.cover, _): shelf.asked(k, w)
         case (.album, _):
-            guard let a = shelf.album(k.id) else { return }
+            guard let a = shelf.songs(k.id, at: k.at.flatMap { Int(exactly: $0) } ?? 0) else { return }
             pauseMusic(); left = nil
-            p.play(album: a.songs.map(\.url), from: k.at.flatMap { Int(exactly: $0) }.map { min(max($0, 0), a.songs.count - 1) } ?? 0)
+            p.play(album: a.all, from: a.from)
         case (.add, _):
             guard let a = shelf.album(k.id) else { return }
             p.add(urls: (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url })

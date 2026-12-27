@@ -168,6 +168,16 @@ static void test_same_cover(void)
     assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C") && !strcmp(s->a->artist, "Various Artists") && s->a->nversions == 1); shelf_free(s);
     s = ONE(NULL, { "box 10", "Box", "E|F", CD, .cover = 1 }, { "box 2", "Box", "C|D", CD, .cover = 1 }, { "box 1", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E|F")); shelf_free(s);
     s = ONE(NULL, { "a", "The Wall (Disc 1)", "A", CD, .cover = 1 }, { "b", "The Wall (Disc 2)", "B", CD, .cover = 1, .from = 2 }); assert(s->n == 1 && !strcmp(s->a->title, "The Wall")); shelf_free(s);
+    s = ONE(NULL, { "a", "The Wall (Disc One)", "A|B", CD, .cover = 1 }, { "b", "The Wall (Disc Three)", "E", CD, .cover = 1 }, { "c", "The Wall (Disc Two)", "C|D", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* by number, not A to Z */
+    s = ONE(NULL, { "b", "The Wall CD1", "A|B", CD, .cover = 1, .from = 5 }, { "a", "The Wall CD2", "C|D|E", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* though the track numbers and the folders say otherwise */
+    s = ONE(NULL, { "a", "Blue (Disc 1)", "So What|Freddie", CD, .cover = 1 }, { "b", "Blue (Disc 2)", "So What|Freddie|Take 2", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "So What|Freddie|So What|Freddie|Take 2")); shelf_free(s);   /* the same songs live, and more of them */
+    s = ONE(NULL, { "a", "Blue", "A", CD, .cover = 1 }, { "0", "Blue (Disc 2)", "B|C", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C")); shelf_free(s);
+    s = ONE(NULL, { "a", "Blue (Disc 1)", "A|B", CD, .cover = 1 }, { "b", "Blue (Disc 2)", "C|D|E", CD, .cover = 1 }, { "c", "Blue (Disc 2)", "C|D|E", DS, .cover = 1 }, { "d", "Blue (Disc 1)", "A|B", DS, .cover = 1 });   /* discs in two formats: two versions */
+    assert(s->n == 1 && s->a->nversions == 2 && s->a->versions[1] == 5 && s->a->songs[0]->f.bits == 1 && s->a->songs[5]->f.bits == 16 && !strcmp(songs(s->a), "A|B|C|D|E|A|B|C|D|E")); shelf_free(s);
+    s = ONE(NULL, { "box/cd 10", "Box", "E", CD, .cover = 1 }, { "box/cd 2", "Box", "C|D", CD, .cover = 1 }, { "box/cd 1", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* only the folders say it */
+    s = ONE(NULL, { "x/cd 2", "Box", "B|C", CD, .cover = 1 }, { "y/cd 1", "Box", "A", CD, .cover = 1, .from = 9 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C")); shelf_free(s);
+    s = ONE(NULL, { "x/Disc 2", "Box", "A|B", CD, .cover = 1 }, { "y", "Box", "M|N", CD, .cover = 1, .from = 13 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|M|N")); shelf_free(s);   /* the rest of disc 2, in a folder without a number */
+    s = ONE(NULL, { "x/Disc 2", "Box", "C|D", CD, .cover = 1 }, { "y", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D")); shelf_free(s);   /* the same track numbers: disc 1 */
     s = ONE(NULL, { "a", "Blue (Mono)", "A", CD, .cover = 1 }, { "b", "Blue (Stereo)", "A", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* not the same recording */
     s = ONE("/m/a", plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2 && !strncmp(s->a->songs[0]->path, "/m/b", 4)); shelf_free(s);   /* of two the one that can be read now */
 
@@ -376,6 +386,9 @@ static void test_release(void)
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
     r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "by hand"));
     assert(rel_repo("beta-os") && !rel_repo("lyte-os") && !rel_runs("") && !rel_runs("done") && rel_runs("writing"));
+    assert(rel_setup(SUMS, "1.2.0", false, sum, name) && rel_setup(SUMS, "1.2.0", true, sum, name) && !strcmp(name, "ETA-1.2.0-windows-setup.exe") && !rel_setup(SUMS, "1.2.1", true, sum, name));   /* one installer, as up to 2.0.3 */
+    static const char *const TWO = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-2.1.0-windows-setup-tester-driver.exe\nfedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  ETA-2.1.0-windows-setup.exe\n";
+    assert(rel_setup(TWO, "2.1.0", true, sum, name) && sum[0] == '0' && strstr(name, "-tester-driver.exe") && rel_setup(TWO, "2.1.0", false, sum, name) && sum[0] == 'f' && !strcmp(name, "ETA-2.1.0-windows-setup.exe"));
     assert(rel_sum(SUMS, "ETA-1.2.0-windows-setup.exe", sum, name) && !strncmp(sum, "fedcba98", 8) && !rel_sum(SUMS, "setup.exe", sum, name) && !rel_sum("12  x\n", "x", sum, name));
     printf("ok   library: which release to offer, and its checksum\n");
 }

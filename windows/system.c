@@ -195,6 +195,8 @@ static void refused(answer *a, int code, const wchar_t *why)
     else if (code) swprintf(a->error, N(a->error), L"GitHub refused to answer (%d). Try again later.", code); else swprintf(a->error, N(a->error), L"%ls", why);
 }
 
+/* Speakers (ETA), the beta driver, is on this PC: ETA's install.ps1 notes its certificate. */
+bool has_driver(void) { return !RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ETA", L"DriverCert", RRF_RT_REG_SZ, NULL, NULL, NULL); }
 static DWORD WINAPI newest(void *arg)
 {
     answer *a = arg;
@@ -209,10 +211,10 @@ static DWORD WINAPI newest(void *arg)
     swprintf(path, N(path), L"/%hs/releases.atom", a->repo);
     if ((c = fetch(HOST, path, &feed, 4 << 20, NULL, NULL, NULL, &why)) != 200) { refused(a, c, why); goto done; }
     if (!rel_pick(latest, feed, a->running, a->version, &a->test)) goto done;
-    if (!a->rx) snprintf(a->name, sizeof a->name, "ETA-%s-windows-setup.exe", a->version);
     swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, a->version);
     c = fetch(HOST, path, &sums, 1 << 20, NULL, NULL, NULL, &why);
-    a->nothing = c == 404 || (c == 200 && !rel_sum(sums, a->rx ? NULL : a->name, a->sum, a->name));
+    if (a->rx) a->nothing = c == 404 || (c == 200 && !rel_sum(sums, NULL, a->sum, a->name));
+    else a->nothing = c == 404 || (c == 200 && !rel_setup(sums, a->version, has_driver(), a->sum, a->name));
     if (c == 404 && a->rx) {   /* a release without SHA256SUMS */
         swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, a->version);
         c = fetch(L"api.github.com", path, &api, 4 << 20, NULL, NULL, NULL, &why);
