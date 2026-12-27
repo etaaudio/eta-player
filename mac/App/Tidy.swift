@@ -622,6 +622,7 @@ struct TidyView: View {
             .controlSize(.large)
             Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
             Text("Your Mac saves the key in your keychain and sends it only to Discogs.").font(.callout).foregroundStyle(.secondary)
+            DiscogsNotice()
         }
         .frame(maxWidth: 460, alignment: .leading)
         .onAppear { inKey = true }.onDisappear { typed = "" }
