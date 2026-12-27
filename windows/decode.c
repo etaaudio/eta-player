@@ -180,7 +180,8 @@ static DWORD WINAPI decoder(void *arg)
     return 0;
 }
 
-typedef struct { char *cmd; wchar_t *first; } play_job;
+typedef struct { char *cmd; wchar_t *first; LONG turn, at; } play_job;
+static volatile LONG first_gen;   /* moves on when another song is to play first */
 
 /* `play files`, once the first track exists. eta-send waits for the next one's file (the decoder
  * thread makes it), so playing starts after one track's decode, not two. */
@@ -188,9 +189,9 @@ static DWORD WINAPI play_thread(void *arg)
 {
     play_job *j = arg;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    ensure_decoded(j->first, NULL, 0);
+    ensure_decoded(j->first, &first_gen, j->at);
     free(j->first);
-    run_now(j->cmd);
+    run_turn(j->cmd, j->turn);
     free(j);
     return 0;
 }
@@ -212,8 +213,14 @@ void play_files(const char *const *paths, int n, int start)
     }
     j->cmd = c;
     j->first = _wcsdup(wide(paths[start], w, N(w)));
+    static uint64_t last;
+    uint64_t this = j->first ? fnv(j->first) : 0;
+    if (this != last) InterlockedIncrement(&first_gen);
+    last = this;
+    j->at = first_gen;
+    j->turn = turn_take();
     HANDLE t = j->first ? CreateThread(NULL, 0, play_thread, j, 0, NULL) : NULL;
-    if (t) CloseHandle(t); else { free(j->first); free(j); free(c); }
+    if (t) CloseHandle(t); else { turn_done(j->turn); free(j->first); free(j); free(c); }
 }
 
 void decode_start(void)

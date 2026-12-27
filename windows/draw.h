@@ -23,6 +23,8 @@
 #include <dwrite.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include "library.h"
 
 #define N(a) (sizeof(a) / sizeof *(a))
 typedef D2D1_COLOR_F ink;
@@ -89,13 +91,22 @@ void icon(view *v, float x, float y, wchar_t code, float size, ink c);   /* its 
 typedef struct picture picture;
 picture *cover(const char *song, double changed, bool large, bool *none);
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
+bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it is: the sum of its file, or 0 for none; false: not read yet */
+bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (eta_glow_second), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
-bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for look_of; for a thread */
+extern const wchar_t *const COVER_FILES[5];                      /* cover.jpg and so on, beside the songs */
+#define NO_COVER_FILES 125911584000000000u                       /* `beside`: this and the dates of the COVER_FILES in the song's folder, all added up; 0: not known */
+bool cover_look(const char *song, double changed, uint64_t beside, uint8_t px[24 * 24 * 4]);   /* shrunk, for look_of, and its sample is kept; for a thread */
+/* Samples: the small covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off. */
+bool sample_there(const char *song, double changed, uint64_t beside);   /* made with these files beside it; or none are kept here: nothing to make */
+void samples_tidy(const shelf *s);                               /* removes those of songs that aren't in it */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
 void lean_fill(view *v, lean l, ink c);
 void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
+#define GLOW_ROOM 0.15f                                               /* on each side, for a square of 1 */
+void lean_glow(view *v, lean l, bool turned, ink c);                  /* a blurred square; l: with that room around it. turned: as far as covers turn, always the same */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */
 void covers_start(HWND tell_wnd, UINT msg);
 #endif

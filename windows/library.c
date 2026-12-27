@@ -123,8 +123,10 @@ static song *make(const char *path, double changed, const char *const v[6], cons
     s->changed = changed; s->seconds = t->seconds; s->bpm = t->bpm; s->year = t->year; s->day = t->day; s->track = t->track; s->heard = heard; s->key = key; s->f = t->f; s->refs = 1;
     return s;
 }
-song *song_new(const char *path, double changed, const tags *t, bool heard)
+song *song_new(const char *path, double changed, const tags *all, bool heard)
 {
+    tags own = *all, *t = &own;
+    if (t->original) { int d = eta_first_out(t); t->year = d / 10000; t->day = d % 10000; }   /* from here on the library knows only this date */
 #define S(x) ((x) ? (x) : "")
     return make(path, changed, (const char *const[]){ S(t->title), S(t->artist), S(t->album), S(t->album_artist), S(t->genre), S(t->composer) }, t, heard, UNHEARD);
 #undef S
@@ -136,7 +138,7 @@ song *song_heard(const song *s, double bpm, int key)
 }
 song *song_dated(const song *s, int year, int day)
 {
-    tags t = { .year = s->year ? s->year : year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
+    tags t = { .year = year ? year : s->year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
     return make(s->path, s->changed, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard, s->key);
 }
 song *song_ref(song *s) { __atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED); return s; }
@@ -173,9 +175,14 @@ void keep_remove(keep *k, const char *f)
     for (int i = 0; i < k->nfolders; i++) if (strcmp(k->folders[i], f)) k->folders[j++] = k->folders[i]; else free(k->folders[i]);
     k->nfolders = j;
 }
+#ifdef _WIN32
+static bool same_folder(const char *a, const char *b) { return !_stricmp(a, b); }   /* \\NAS\music, \\nas\music */
+#else
+static bool same_folder(const char *a, const char *b) { return !strcmp(a, b); }
+#endif
 bool keep_add(keep *k, const char *f)
 {
-    for (int i = 0; i < k->nfolders; i++) if (!strcmp(k->folders[i], f) || path_inside(f, k->folders[i])) return false;
+    for (int i = 0; i < k->nfolders; i++) if (same_folder(k->folders[i], f) || path_inside(f, k->folders[i])) return false;
     for (int i = k->nfolders; i-- > 0;) if (path_inside(k->folders[i], f)) { free(k->folders[i]); memmove(k->folders + i, k->folders + i + 1, (size_t)(--k->nfolders - i) * sizeof(char *)); }   /* now part of the new one */
     if (!(k->folders = realloc(k->folders, (size_t)(k->nfolders + 1) * sizeof(char *))) || !(k->folders[k->nfolders++] = strdup(f))) abort();
     return true;
@@ -261,6 +268,24 @@ bool keep_load(keep *k, FILE *f)
 
 static void bare(const char *s, char *out, size_t cap) { size_t n = 0; for (; *s && n + 1 < cap; s++) if (isalnum((unsigned char)*s) || (*s & 0x80)) out[n++] = (char)tolower((unsigned char)*s); out[n] = 0; }
 
+/* ---- small covers kept on this computer ---- */
+
+uint64_t sum_of(const void *p, size_t n, uint64_t s)
+{
+    if (!s) s = 14695981039346656037u;
+    for (const uint8_t *b = p; n--; b++) s = (s ^ *b) * 1099511628211u;
+    return s;
+}
+void sample_name(const char *song, double changed, char out[SAMPLE_NAME]) { snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0))); }
+bool sample_ours(const char *n, bool *unfinished)   /* 0123456789abcdef.cover, or 0123456789abcdef-01234567.new */
+{
+    static const char HEX[] = "0123456789abcdef";
+    if (strspn(n, HEX) != 16) return false;
+    n += 16;
+    *unfinished = *n == '-';
+    return *unfinished ? strspn(n + 1, HEX) == 8 && !strcmp(n + 9, ".new") : !strcmp(n, ".cover");
+}
+
 /* ---- albums ---- */
 
 /* The number in "(Disc Two)", "CD 2" or "disc_02 (live)": where the disc begins, with or without a bracket before it. */
@@ -275,7 +300,7 @@ static int disc_number(const char *p)
     return a == 'o' ? 1 : a == 'f' ? 4 : a != 't' ? 0 : b == 'w' ? 2 : 3;
 }
 /* Which disc a song is on, by its album's title or else its folder's name. 0: neither says. */
-static int disc_of(const song *s)
+int disc_of(const song *s)
 {
     int n = disc_number(s->album + eta_without_disc(s->album));
     if (n) return n;
@@ -324,8 +349,9 @@ static void fill(album *a, struct block **m)
         const song *t = a->songs[i];
         one &= !strcmp(t->artist, s->artist);
         if (t->bpm) { all[nb++] = t->bpm; if (!t->heard) tagged[nt++] = t->bpm; }
-        if (t->year && (!a->year || t->year < a->year)) { a->year = t->year; a->day = 0; }
-        if (t->year && t->year == a->year && t->day > 0 && (!a->day || t->day < a->day)) a->day = t->day;
+        if (t->year < 1000) continue;   /* none, or "90" in an index from before */
+        if (!a->year || t->year < a->year) { a->year = t->year; a->day = 0; }
+        if (t->year == a->year && t->day > 0 && (!a->day || t->day < a->day)) a->day = t->day;
     }
     int cut = slash(s->path);
     snprintf(w, sizeof w, "%.*s", cut > 0 ? cut : 0, s->path);

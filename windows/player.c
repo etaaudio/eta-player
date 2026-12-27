@@ -10,7 +10,7 @@
 #define CLASS L"ETAPlayer"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define RUN_VALUE L"ETA Player"
-enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_FOLDERS, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR };
+enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_FOLDERS, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR, P_ALBUM, P_STOP };
 enum { BAR = 52, BELOW = 98 };   /* the bar's height, and the player's with the space around it */
 
 HWND win;
@@ -28,12 +28,16 @@ static HWND tips;
 static HICON icon_small;
 static UINT taskbar_created;
 static int cap_tracks, anchor_row = -1, queue[200], nqueue;   /* queue: the rows eta-send's queue came from; -1: removed */
+static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
+static double stopped_at = -9, stop_until;
+static bool awaited;   /* a song was asked for, and no status since says what became of it */
 static int loading;
 static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
 static bool holding, ticking, over_pill, tag_on;
 static float down_x, down_y;
-static bool moved, twice;
+static bool moved;
+bool twice;
 
 /* ---- small things ---- */
 
@@ -242,6 +246,7 @@ static void remove_rows(bool (*gone)(int row, const void *arg), const void *arg)
     }
     for (int i = 0; i < nqueue; i++) if (queue[i] >= 0) queue[i] = to[queue[i]];
     if (now_row >= 0) now_row = to[now_row];
+    if (stopped_row >= 0) stopped_row = to[stopped_row];
     free(to);
     bool some = n < ntracks;
     ntracks = n;
@@ -266,6 +271,7 @@ void play_row(int row)
     int n = 0, start = 0;
     for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
     nqueue = n;
+    awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
     play_files(p, n, start);
 }
@@ -298,10 +304,30 @@ void play_album(const album *a, int song_)
     play_row(at_ + song_ - from);
 }
 static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i]) return i; return -1; }
+/* The Stop button is there while a song is loaded, playing or paused, or on its way. It also stays between two queues: the bar must not jump. */
+static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
+bool can_stop(void) { return playing || awaited || now_s() < stop_until; }
+static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
+static void on_player(const char *j);
+void stop_music(void)
+{
+    if (!can_stop()) return;   /* it ended while the button was held down */
+    if (now_row >= 0 && !awaited) stopped_row = now_row;   /* else the song that was about to play */
+    awaited = false;
+    stopped_at = now_s(); stop_until = 0;
+    run("play stop");
+    on_player(NULL);   /* at once, not with the next status: a click on Pause would play */
+    redraw();
+}
+const wchar_t *stop_name(void)   /* a receiver is free already when a song is paused, and this PC's sound may take it when it stops */
+{
+    if (!out_here) return L"Stop";
+    return F(L"Stop and release %.120ls", out_name[0] && wcscmp(out_name, L"The output") ? out_name : L"the device");
+}
 void play_pause(void)
 {
     if (playing) { run("play toggle"); return; }
-    int r = browsing ? -1 : first_picked();
+    int r = stopped_row >= 0 || browsing ? stopped_row : first_picked();
     for (int i = 0; r < 0 && i < ntracks; i++) if (playable(tracks[i])) r = i;
     if (r >= 0) play_row(r);
 }
@@ -316,7 +342,10 @@ static void added_here(added *a)
     loading--;
     for (int i = 0; i < a->n && albums < 2; i++) { album_id(a->s[i], other, sizeof other); if (!albums || strcmp(id, other)) { albums++; strcpy(id, other); } }
     if (!a->n) message(a->folders ? L"ETA Player found no music it can play in this folder." : L"ETA Player can't play this file.");
-    else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
+    else if (a->dropped == ON_PLAYLIST && a->folders) {   /* the songs join it as they were dropped; then the folders that have any join the library, in the background */
+        add_songs(a->s, a->n);
+        for (int i = 0; i < a->ndirs; i++) for (int k = 0; k < a->n; k++) if (path_inside(a->s[k]->path, a->dirs[i])) { library_add(a->dirs[i]); break; }
+    } else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
         for (int i = 0; i < a->ndirs; i++) library_add(a->dirs[i]);
         if (albums == 1 && !a->files) { covers_open(id); browse(true); } else { add_songs(a->s, a->n); browse(false); }
     } else { add_songs(a->s, a->n); if (a->dropped) browse(false); }
@@ -365,7 +394,7 @@ static void add(bool folders)
 {
     char **p = NULL;
     int n = pick_paths(folders, &p);
-    if (n) { loading++; add_paths(p, n, false); redraw(); } else free(p);
+    if (n) { loading++; add_paths(p, n, folders ? ON_PLAYLIST : 0); redraw(); } else free(p);
 }
 static void dropped(HDROP d)
 {
@@ -377,7 +406,7 @@ static void dropped(HDROP d)
     DragFinish(d);
     SetForegroundWindow(win);
     if (k == 1 && rx_file(p[0])) { free(p[0]); k = 0; }
-    if (k) { loading++; add_paths(p, k, true); } else free(p);
+    if (k) { loading++; add_paths(p, k, browsing ? ON_LIBRARY : ON_PLAYLIST); } else free(p);
 }
 
 /* ---- what plays ---- */
@@ -390,12 +419,19 @@ static void on_player(const char *j)
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
-    playing = pl[0] == '{';
+    if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
+        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = !strcmp(jraw(pl, "state", k, sizeof k), "paused"); }
+        return;
+    }
+    awaited = false;
+    playing = pl[0] == '{' && !stopping();
     int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
     if (idx >= 0 && idx < nqueue) row = queue[idx];
     else if (playing && !nqueue) {   /* it played on while ETA Player was closed: by the file's name */
         jraw(pl, "track", t, sizeof t);
-        for (int i = 0; t[0] && row < 0 && i < ntracks; i++) { const char *f = strrchr(tracks[i]->path, '\\'); f = f ? f + 1 : tracks[i]->path; if (!strncmp(f, t, strlen(t)) && (!f[strlen(t)] || f[strlen(t)] == '.')) row = i; }
+        int many = 0;   /* 01.flac may be in several albums: then it isn't known */
+        for (int i = 0; t[0] && i < ntracks; i++) { const char *f = strrchr(tracks[i]->path, '\\'); f = f ? f + 1 : tracks[i]->path; if (!strncmp(f, t, strlen(t)) && (!f[strlen(t)] || f[strlen(t)] == '.') && (!many || strcmp(tracks[i]->path, tracks[row]->path))) { row = i; many++; } }
+        if (many > 1) row = -1;
     }
     jraw(pl, "state", k, sizeof k);
     bool pausing = !strcmp(k, "pausing");   /* the receiver doesn't answer, and plays the songs it has stored */
@@ -410,6 +446,7 @@ static void on_player(const char *j)
     }
     now_row = row;
     position = playing ? jnum_or(pl, "position_s", 0) : 0;
+    if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : 0;
     if (held >= 0 && !holding && now_s() > held_until) held = -1;
     const song *s = row >= 0 ? tracks[row] : NULL;
@@ -435,7 +472,7 @@ static void on_player(const char *j)
     /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
     int last = nqueue ? queue[nqueue - 1] : -1;
     if (j && !playing && was_playing && was_index == nqueue - 1 && last >= 0 && was_long > 0 && was_at > was_long - 3)   /* not when it was stopped */
-        for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); break; }
+        for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
     was_at = position; was_long = duration; was_index = idx; was_playing = runs;
     keys_tell();
 }
@@ -570,9 +607,10 @@ static void playlist(view *v, box b)
     clip_pop(v);
 }
 
-static void capsule(view *v)
+static void capsule(view *v)   /* it grows to the right when Stop comes, and is in the middle then: the other buttons stay where they are */
 {
-    float w = fminf(v->w - 56, 860), x = (v->w - w) / 2, y = v->h_ - 82;
+    static glide_x grown;
+    float g = 40 * glide_place(&grown, can_stop(), 0.25), w = fminf(v->w - 56, 860 + g), x = (v->w - fminf(v->w - 56, 900)) / 2, y = v->h_ - 82;
     box b = at(x, y, w, 66);
     shadow(v, b, 33, 16, 6, dark ? 0.4f : 0.2f);
     round_box(v, b, 33, solid(dark ? 0.1f : 0.12f));
@@ -583,7 +621,11 @@ static void capsule(view *v)
     click_button(v, at(x, m - 17, 34, 34), P_PREV, 0, L"Previous"); icon(v, x + 17, m, 0xE892, 18, fg(1));
     click_button(v, at(x + 40, m - 20, 40, 40), P_PLAY, 0, playing && !paused ? L"Pause" : L"Play"); icon(v, x + 60, m, playing && !paused ? 0xE769 : 0xF5B0, 24, fg(1));
     click_button(v, at(x + 86, m - 17, 34, 34), P_NEXT, 0, L"Next"); icon(v, x + 103, m, 0xE893, 18, fg(1));
-    x += 134;
+    if (g > 6) {
+        if (can_stop()) click_button(v, at(x + 126, m - 17, g - 6, 34), P_STOP, 0, stop_name());
+        icon(v, x + 123 + g / 2, m, 0xE71A, 16, fg(g / 40));
+    }
+    x += 134 + g;
     const song *s = now_row >= 0 ? tracks[now_row] : NULL;
     if (art) {
         spot *q = spot_add(v, at(x, m - 20, 40, 40), P_COVER, 0, ROLE_BUTTON, L"Small Player");
@@ -598,6 +640,12 @@ static void capsule(view *v)
     float side = fminf(fmaxf(text_width(t, 12, REGULAR), text_width(now_quality, 12, REGULAR)) + 2, (r - x) * 0.55f);
     text(v, at(r - side, y + 8, side, 17), t, 12, REGULAR, RIGHT, fg(0.6f));
     text(v, at(r - side, y + 25, side, 17), now_quality, 12, REGULAR, RIGHT, fg(0.6f));
+    if (covers_has_playing()) {
+        float tw = fminf(fmaxf(text_width(now_title, 14, SEMIBOLD), text_width(now_more, 13, REGULAR)), r - side - x - 12);
+        spot *q = spot_add(v, at(x - 6, y + 5, tw + 12, 40), P_ALBUM, 0, ROLE_BUTTON, L"Show the album that plays");
+        wcscpy(q->tip, q->name);
+        if (is_hot(v, P_ALBUM, 0)) round_box(v, q->b, 8, fg(is_down(v, P_ALBUM, 0) ? 0.2f : 0.11f));
+    }
     text(v, at(x, y + 7, r - side - x - 12, 19), now_title, 14, SEMIBOLD, LEFT, fg(1));
     text(v, at(x, y + 25, r - side - x - 12, 18), now_more, 13, REGULAR, LEFT, fg(1));
     seek_line(v, at(x, y + 45, r - x, 14), P_SEEK);
@@ -616,7 +664,7 @@ static void bar(view *v)
     spot_add(v, at(0, 0, v->w, BAR), P_BAR, 0, ROLE_AREA, L"");
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
-    segment(v, at(101, 12, 82, 28), P_LIBRARY, L"Library", browsing);
+    segment(v, at(101, 12, 82, 28), P_LIBRARY, browsing && covers_album() ? L"Album" : L"Library", browsing);
     float x = pill_right() - 132 - 12;
     if (browsing) covers_order(v, 198, 9, x - 3 * 38 - 8);
     static const wchar_t *const NAMES[] = { L"More", L"Add files or folders", L"Search your music (Ctrl+F)" };
@@ -721,10 +769,9 @@ static void uninstall(void)
 static void more(void)
 {
     bool kept = tray_wanted();
-    const wchar_t *const t[] = { L"Stop", L"Show Album Art", L"Small Player\tCtrl+Shift+M", NULL, L"Keep in Notification Area (Start with Windows)", L"Check for Updates\u2026", L"Uninstall ETA\u2026", NULL, L"Exit" };
-    const int ids[] = { playing ? 1 : 0, art ? -2 : 2, 3, 0, kept ? -4 : 4, 5, 6, 0, 7 };
+    const wchar_t *const t[] = { L"Show Album Art", L"Small Player\tCtrl+Shift+M", NULL, L"Keep in Notification Area (Start with Windows)", L"Check for Updates\u2026", L"Uninstall ETA\u2026", NULL, L"Exit" };
+    const int ids[] = { art ? -2 : 2, 3, 0, kept ? -4 : 4, 5, 6, 0, 7 };
     switch (menu(win, t, ids, N(ids))) {
-    case 1: run("play stop"); break;
     case 2: art = !art; set_setting(L"art", art); redraw(); break;
     case 3: small_show(true); break;
     case 4: set_tray(!kept); break;
@@ -762,6 +809,7 @@ static void pick_row(int i)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (i < 0 || i >= ntracks) return;
+    if (stopped_row >= 0) stopped_row = i;
     if (shift && anchor_row >= 0) { int a = anchor_row < i ? anchor_row : i, z = anchor_row < i ? i : anchor_row; for (int k = 0; k < ntracks; k++) picked[k] = k >= a && k <= z; }
     else if (ctrl) { picked[i] = !picked[i]; anchor_row = i; }
     else { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; }
@@ -770,7 +818,7 @@ static void pick_row(int i)
 static void row_menu(int i)
 {
     if (i < 0 || i >= ntracks) return;
-    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; redraw(); }
+    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; if (stopped_row >= 0) stopped_row = i; redraw(); }
     const wchar_t *const t[] = { L"Play", L"Remove from Playlist\tDel" };
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r == 1) play_row(i); else if (r == 2) remove_rows(gone_picked, NULL);
@@ -784,7 +832,7 @@ void press_id(view *v, int id, int arg, bool again)
     if (id >= ID_COVERS) { covers_click(v, id, arg, again); return; }
     switch (id) {
     case P_LIST: browse(false); break;
-    case P_LIBRARY: browse(true); break;
+    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from the playlist closes nothing */
     case P_SEARCH: search_open(!finding); break;
     case P_ADD: add_menu(); break;
     case P_FOLDERS: folders(); break;
@@ -793,7 +841,9 @@ void press_id(view *v, int id, int arg, bool again)
     case P_PREV: run("play prev"); break;
     case P_PLAY: case P_TOP_PLAY: play_pause(); break;
     case P_NEXT: run("play next"); break;
+    case P_STOP: stop_music(); break;
     case P_COVER: small_show(true); break;
+    case P_ALBUM: if (covers_has_playing()) { browse(true); covers_show_playing(); if (V.ring) { V.focus_id = P_ALBUM; V.focus_arg = 0; } } break;   /* the keyboard stays there: another Enter would play the album from its start */
     case P_ROW: if (again) play_row(arg); break;
     case P_ROW_MORE: row_menu(arg); break;
     case P_ARTIST: if (ntracks) {
@@ -820,9 +870,10 @@ static void drag(view *v, int phase, float x, float y)
 static void tip(const spot *s)
 {
     static int was_id, was_arg;
+    static wchar_t said[N(s->tip)];
     int id = s && s->tip[0] ? s->id : 0, arg = id ? s->arg : 0;
-    if (id == was_id && arg == was_arg) return;
-    was_id = id; was_arg = arg;
+    if (id == was_id && arg == was_arg && !wcscmp(said, id ? s->tip : L"")) return;   /* Play turns into Pause at the same place */
+    was_id = id; was_arg = arg; wcscpy(said, id ? s->tip : L"");
     TTTOOLINFOW t = { .cbSize = sizeof t, .hwnd = win, .uId = 1, .lpszText = (wchar_t *)(id ? s->tip : L"") };
     if (id) { float k = V.dpi / 96; t.rect = (RECT){ (LONG)(s->b.x * k), (LONG)(s->b.y * k), (LONG)((s->b.x + s->b.w) * k), (LONG)((s->b.y + s->b.h) * k) }; }
     SendMessageW(tips, TTM_POP, 0, 0);
@@ -830,6 +881,7 @@ static void tip(const spot *s)
     SendMessageW(tips, TTM_UPDATETIPTEXTW, 0, (LPARAM)&t);
 }
 
+static bool on_bar(int id) { return id == P_STOP || id == P_COVER || id == P_ALBUM || id == P_SEEK; }   /* what moves there */
 static void mouse(UINT msg, LPARAM lp)
 {
     view *v = &V;
@@ -840,7 +892,9 @@ static void mouse(UINT msg, LPARAM lp)
     switch (msg) {
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
+        static int first;
         twice = msg == WM_LBUTTONDBLCLK;
+        if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
         v->ring = false;
         if (GetFocus() != win && !(finding && s && s->id >= ID_COVERS && s->id < ID_PANEL)) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL;   /* a click elsewhere closes it, and still does what it is for */
@@ -849,7 +903,7 @@ static void mouse(UINT msg, LPARAM lp)
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
-        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); }
+        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else if (stopped_row >= 0) stopped_row = arg; }
         else if (id) drag(v, PRESS, x, y);
         redraw();
         break;
@@ -899,6 +953,7 @@ bool tab_key(view *v, WPARAM key)
     if (key == VK_TAB) {
         int i = -1, step = GetKeyState(VK_SHIFT) < 0 ? -1 : 1;
         for (int k = 0; k < v->nspots; k++) if (v->spots[k].id == v->focus_id && v->spots[k].arg == v->focus_arg) i = k;
+        if (i < 0 && v->focus_id == P_STOP) for (int k = 0; k < v->nspots; k++) if (v->spots[k].id == P_NEXT) i = k + (step < 0);   /* it went: on from where it was */
         if (i < 0 && step < 0) i = v->nspots;
         for (int n = 0; n < v->nspots; n++) {
             i = (i + step + v->nspots) % v->nspots;
@@ -908,13 +963,14 @@ bool tab_key(view *v, WPARAM key)
         return true;
     }
     spot *s = v->ring && v->focus_id ? find(v, v->focus_id, v->focus_arg) : NULL;
-    if (!s) return false;
+    if (!s) return v->ring && v->focus_id == P_STOP && key == VK_RETURN;   /* it went: another Enter plays nothing */
     if (key == VK_ESCAPE) { v->ring = false; v->focus_id = 0; redraw(); return true; }
+    int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
+    if (s->role == ROLE_RADIO && (key == VK_LEFT || key == VK_RIGHT) && covers_turn(v, s->id, step)) return true;
     if (s->role == ROLE_SLIDER) {
-        int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
         if (!step) return false;
         if (s->id == P_SEEK || s->id >= ID_SMALL) { if (playing && duration > 0) seek(fmin(fmax(shown_at() + 10 * step, 0), duration)); return true; }
-        return covers_turn(s->id, step) || panel_key(v, s->id, s->arg, step);
+        return covers_turn(v, s->id, step) || panel_key(v, s->id, s->arg, step);
     }
     if (key == VK_RETURN || key == VK_SPACE) { press_id(v, s->id, s->arg, false); return true; }
     return false;
@@ -1023,6 +1079,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == 1) { ticking = false; redraw(); }
         if (wp == 2) { tag_on = over_pill; redraw(); }
         if (wp == 3) covers_wheel(-1, -1, 0);   /* the wheel came to rest */
+        if (wp == 4) redraw();   /* Stop may go */
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_RBUTTONUP: mouse(msg, lp); return 0;
     case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; holding = false; redraw(); } return 0;
@@ -1037,7 +1094,10 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_MOUSEWHEEL) { scroll -= d * 90; redraw(); }
         return 0;
     }
-    case WM_KEYDOWN: if (key(wp)) return 0; break;
+    case WM_KEYDOWN:
+        if ((wp == VK_RETURN || wp == VK_SPACE) && lp & 1 << 30) return 0;   /* held down: Stop, and then Play */
+        if (key(wp)) return 0;
+        break;
     case WM_COMMAND: if (HIWORD(wp) == EN_CHANGE && (HWND)lp == edit) search_text(); return 0;
     case WM_CTLCOLOREDIT: {
         static HBRUSH b;
@@ -1076,8 +1136,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_APP_NETS: panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
-        if (!playing) return 0;
-        if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) run("play stop");
+        if (!playing && !(wp == 2 && can_stop())) return 0;
+        if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
         else if (wp == 0 && paused) run("play resume"); else if (wp == 1 && !paused) run("play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;

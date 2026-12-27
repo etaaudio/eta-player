@@ -55,6 +55,8 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         ck("GitHub's description", described("sha256:\(sum)")?.url.absoluteString == "https://github.com/\(repo)/releases/download/v1.2.0/beta-os-1.2.0.update")
         ck("no checksum there, or no file", described(nil) == nil && described("sha256:") == nil && described("sha256:\(sum)", "x.img") == nil)
         ck("not a description", Releases.described(Data("[1]".utf8), repo: repo, version: s, file: Releases.update) == nil)
+        let now = Date(); ck("not waiting", Releases.waiting(now) == nil)
+        _ = Releases.refused(429, reset: nil, after: "120"); ck("GitHub isn't asked before the time it names", Releases.waiting(now + 100)?.contains("Try again after ") == true && Releases.waiting(now + 130) == nil)
         ck("refused", Releases.refused(403, reset: "1798250000").contains("Try again after ") && Releases.refused(500, reset: nil) == "GitHub sent an error (500). Try again later.")
         func row(_ what: String, _ st: [String: Any] = [:], _ f: Releases.Found? = nil, getting: String? = nil, error: String? = nil, started: Bool = false, want: String) {
             let r = CheckUpdate.row(["rx_system": "beta-os", "rx_version": "1.2.0-beta.2"].merging(st) { $1 }, found: f, checking: false, getting: getting, error: error, started: started)

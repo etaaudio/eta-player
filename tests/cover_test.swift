@@ -19,14 +19,13 @@ import AppKit
         // The picture inside a DSF file: a back cover, then the front one, described in Latin-1 and in UTF-16.
         func be(_ n: Int) -> [UInt8] { (0..<4).map { UInt8(n >> (24 - 8 * $0) & 255) } }
         func frame(_ id: String, _ b: [UInt8]) -> [UInt8] { Array(id.utf8) + be(b.count) + [0, 0] + b }
-        func dsf(_ frames: [UInt8]) -> SongTags {
+        func dsf(_ frames: [UInt8]) -> SongTags { let u = FileManager.default.temporaryDirectory.appendingPathComponent("eta-cover-test-\(getpid()).dsf"); defer { try? FileManager.default.removeItem(at: u) }; write(frames, u); return SongTags(u, picture: true)! }
+        func write(_ frames: [UInt8], _ u: URL) {
             let n = frames.count, size = [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }
             let parts: [[UInt8]] = [Array("DSD ".utf8), [UInt8](repeating: 0, count: 16), [80, 0, 0, 0, 0, 0, 0, 0], Array("fmt ".utf8),   // as one sum, older Swift gave up type-checking it
                                     [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1], [UInt8](repeating: 0, count: 19), Array("ID3".utf8), [3, 0, 0], size, frames]
             let file = Array(parts.joined())
-            let u = FileManager.default.temporaryDirectory.appendingPathComponent("eta-cover-test-\(getpid()).dsf")
-            try! Data(file).write(to: u); defer { try? FileManager.default.removeItem(at: u) }
-            return SongTags(u, picture: true)!
+            try! Data(file).write(to: u)
         }
         let mime = Array("image/png".utf8) + [0]
         let back = frame("APIC", [0] + mime + [4] + Array("Back".utf8) + [0, 7, 7]), front = frame("APIC", [1] + mime + [3, 0xff, 0xfe, 65, 0, 0, 0, 9, 0, 9])
@@ -48,6 +47,49 @@ import AppKit
         let normal = await cover(600), huge = await cover(8000)
         ck("a normal cover is shown, small", normal?.size == NSSize(width: 160, height: 160))
         ck("one of 64 million pixels counts as none", huge == nil)
+        // The library's covers are kept on this Mac: shown while the NAS is off, and anew when the cover is another.
+        Cover.samples = FileManager.default.temporaryDirectory.appendingPathComponent("eta-samples-\(getpid())"); let nas = Cover.samples.appendingPathExtension("nas")
+        defer { for d in [Cover.samples, nas] { try? FileManager.default.removeItem(at: d) } }
+        try! FileManager.default.createDirectory(at: nas, withIntermediateDirectories: true)
+        let c = CGContext(data: nil, width: 600, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, file = nas.appendingPathComponent("cover.png")
+        let d = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil)!; CGImageDestinationAddImage(d, c.makeImage()!, nil); precondition(CGImageDestinationFinalize(d))
+        let song = nas.appendingPathComponent("song.wav"), old = URL(string: "#0.1,0.5", relativeTo: song)!.absoluteURL, new = URL(string: "#0.7,0.5", relativeTo: song)!.absoluteURL
+        func files() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: Cover.samples.path).count) ?? 0 }
+        let first = await Cover.of(old), plain = await Cover.of(song); ck("a library's cover is kept, another song's isn't", first != nil && plain != nil && files() == 1)
+        try! FileManager.default.removeItem(at: file); Cover.kept.removeAllObjects()
+        let off = await Cover.of(old), other = await Cover.of(new); ck("it shows without the NAS, and only for the cover it was", off?.size == NSSize(width: 160, height: 160) && other == nil && files() == 1)
+        func picture(_ side: Int, _ type: String) -> Data {
+            let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, o = NSMutableData()
+            let d = CGImageDestinationCreateWithData(o, type as CFString, 1, nil)!; CGImageDestinationAddImage(d, c.makeImage()!, nil); precondition(CGImageDestinationFinalize(d)); return o as Data
+        }
+        // Its drive is away at first, then back; one that has none isn't looked for again.
+        let far = nas.appendingPathExtension("far"), there = far.appendingPathComponent("song.wav"), before = await Cover.of(there); try! FileManager.default.createDirectory(at: far, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: far) }
+        try! picture(90, "public.png").write(to: far.appendingPathComponent("cover.png")); let after = await Cover.of(there); ck("no cover isn't final while the drive is away", before == nil && after?.size.width == 90)
+        let bare = nas.appendingPathComponent("bare.wav"), nothing = await Cover.of(bare); try! picture(90, "public.png").write(to: file); let still = await Cover.of(bare); ck("but it is, where there is none", nothing == nil && still == nil); try! FileManager.default.removeItem(at: file)
+        // Another cover is saved, and undone. The list reads each before the library has seen it, so still under the address of the one before.
+        func save(_ side: Int) { try! picture(side, "public.png").write(to: file) }
+        try? FileManager.default.removeItem(at: Cover.samples)
+        save(100); let a = URL(string: "#0.2,0.5", relativeTo: song)!.absoluteURL, b = URL(string: "#0.3,0.5", relativeTo: song)!.absoluteURL
+        func wide(_ u: URL) async -> CGFloat? { Cover.kept.removeAllObjects(); return await Cover.of(u)?.size.width }
+        let one = await wide(a); save(50); Cover.forget(a); let two = (await wide(a), await wide(b)); save(100); Cover.forget(b); let three = (await wide(b), await wide(a)); save(50); Cover.forget(a); let four = (await wide(a), await wide(b))
+        ck("a cover saved, undone and saved again: \(one ?? 0) \(two) \(three) \(four)", one == 100 && two == (50, 50) && three == (100, 100) && four == (50, 50))
+        ck("no wrong one is kept for the next start", files() == 0)
+        let next = URL(string: "other.wav#0.2,0.5", relativeTo: song)!.absoluteURL; _ = await Cover.of(next); ck("other albums keep theirs", files() == 1)
+        Cover.forget(); _ = await Cover.of(next); ck("after an undo of anything, none is kept", files() == 0)
+
+        // The picture in a song goes before cover.jpg, but not before one chosen in Album Art that couldn't be put into the song.
+        let mark = Data("ETA chosen cover".utf8), jpeg = picture(80, "public.jpeg"), png = picture(80, "public.png"), at = png.startIndex + 33
+        var text = Data([0, 0, 0, 24]) + Data("tEXtComment\0".utf8) + mark
+        let crc = text.dropFirst(4).reduce(~UInt32(0)) { c, b in (0..<8).reduce(c ^ UInt32(b)) { x, _ in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 } } ^ ~0
+        text += Data([24, 16, 8, 0].map { UInt8(crc >> $0 & 255) })
+        let dsd = nas.appendingPathComponent("song.dsf"); write(frame("APIC", [0] + mime + [3, 0] + [UInt8](picture(40, "public.png"))), dsd)   // 40 wide in the song, 80 beside it
+        var jpegChosen = Data(jpeg.prefix(2)); jpegChosen += Data([0xFF, 0xFE, 0, 18]); jpegChosen += mark; jpegChosen += jpeg.dropFirst(2)
+        var pngChosen = Data(png[..<at]); pngChosen += text; pngChosen += png[at...]
+        for (name, usual, chosen) in [("cover.jpg", jpeg, jpegChosen), ("cover.png", png, pngChosen)] {
+            let f = nas.appendingPathComponent(name); defer { try? FileManager.default.removeItem(at: f) }
+            for (data, side) in [(usual, 40), (chosen, 80), (Data(chosen.prefix(20)), 40)] { try! data.write(to: f); let i = await Cover.large(dsd); ck("\(name), \(data.count) bytes: the one \(side) wide", i?.size.width == CGFloat(side)) }
+        }
         print(bad == 0 ? "ok   a cover's colour" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
 }

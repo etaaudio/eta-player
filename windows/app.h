@@ -32,6 +32,7 @@ extern HICON app_icon;
 extern order sort_by;
 extern order half;                                   /* tempo or key: what Tempo stands for; another click on it changes it */
 extern bool browsing;      /* the library in place of the playlist */
+extern bool twice;         /* the mouse button that is down, or just was: the second click of a double-click */
 
 double now_s(void);
 ink fg(float a);           /* the text's colour: 1, 0.6 for what is less important */
@@ -52,6 +53,9 @@ void switch_box(view *v, float x, float y, bool on);                       /* 34
 void scroll_bar(view *v, box b, float *top, float all, int id);            /* limits *top; all: how tall everything is */
 void scroll_drag(box b, float *top, float all, float y);
 void play_pause(void);
+void stop_music(void);
+bool can_stop(void);
+const wchar_t *stop_name(void);
 void play_row(int row);
 void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
@@ -84,6 +88,11 @@ char *jraw(const char *j, const char *key, char *out, size_t cap);
 bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
+LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
+void run_turn(char *cmd, LONG n);                   /* on this thread, when it is its turn, or not at all; cmd is freed */
+void turn_done(LONG n);
+bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
+bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
@@ -122,9 +131,10 @@ song *read_song(const char *path, double changed);
 double changed_at(const char *path);
 typedef struct { shelf *s; char **folders; int nfolders, nmissing; } news;   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
-typedef struct { song **s; int n; bool folders, files, dropped; int from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
+typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
 void added_free(added *a);
-void add_paths(char **paths, int n, bool dropped);   /* files and folders, on a thread; takes them over */
+enum { ON_PLAYLIST = 1, ON_LIBRARY };
+void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
 void library_start(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
@@ -148,9 +158,12 @@ void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
-bool covers_turn(int id, int step);                  /* the arrow keys on a slider: false if it isn't the colour wheel */
+bool covers_turn(view *v, int id, int step);         /* the arrow keys on the colour wheel and the switch for the order; false: it is neither */
 void covers_open(const char *id);                    /* one album by itself; NULL: the covers */
+bool covers_album(void);                             /* is one open? */
 bool covers_artist(const char *name);
+bool covers_has_playing(void);                       /* is the song that plays in the library? */
+void covers_show_playing(void);                      /* its album by itself, with the song in view */
 void covers_sort(void);
 ink covers_floor(void);
 void search_open(bool on);

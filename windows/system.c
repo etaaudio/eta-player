@@ -145,7 +145,7 @@ static int fetch(const wchar_t *host, const wchar_t *path, char **out, size_t mo
     char *buf = NULL, *part = malloc(65536);
     BCRYPT_ALG_HANDLE alg = NULL;
     BCRYPT_HASH_HANDLE hash = NULL;
-    HINTERNET s = WinHttpOpen(L"ETA", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0), h = s ? WinHttpConnect(s, host, 443, 0) : NULL;
+    HINTERNET s = WinHttpOpen(L"ETA-Player/" PLAYER_VERSION " (https://github.com/etaaudio/ETA)", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0), h = s ? WinHttpConnect(s, host, 443, 0) : NULL;
     HINTERNET r = h ? WinHttpOpenRequest(h, to ? L"HEAD" : L"GET", path, NULL, NULL, NULL, WINHTTP_FLAG_SECURE) : NULL;
     *why = L"GitHub isn't answering. Try again later.";
     if (!r || !part) goto end;

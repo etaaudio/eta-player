@@ -120,6 +120,17 @@ bool jnext(const char **p, const char *end, char *out, size_t cap)
 
 /* ---- commands, on their own thread so a busy eta-send never stalls the window ---- */
 
+/* Each play and each stop gets a number on the window's thread, for its own thread may be late: a song is decoded first, and a disk or a driver may be slow. They are carried out one at a
+ * time. A play that isn't the newest any more does nothing, and neither does a stop when something newer was carried out. */
+static volatile LONG asked, done;
+static _Thread_local LONG mine;   /* 0: a command without a number */
+static SRWLOCK one_by_one = SRWLOCK_INIT;
+
+LONG turn_take(void) { return InterlockedIncrement(&asked); }
+void turn_done(LONG n) { for (LONG was; (was = done) < n && InterlockedCompareExchange(&done, n, was) != was;) ; }
+bool on_its_way(void) { return done != asked; }
+bool outdated(void) { return mine && mine != asked; }
+
 void run_now(char *cmd)
 {
     char r[1024];   /* `play files` is long, but its reply is short */
@@ -127,7 +138,8 @@ void run_now(char *cmd)
     e[0] = 0;
     if (ask(cmd, r, sizeof r)) wcscpy(e, L"eta-send isn't running. It starts when you sign in to Windows. To start it now, run \"ETA sender\" in Task Scheduler.");
     else if (!jbool(r, "ok") && !jstr(r, "error", e, N(e))[0]) wcscpy(e, L"failed");
-    if (e[0]) {
+    if (!wcscmp(e, L"nothing is playing")) e[0] = 0;   /* it was stopped or ended just now: the window shows it with the next status */
+    if (e[0] && !outdated()) {
         cmd[strcspn(cmd, "\t")] = 0;   /* `play files 3` without its paths */
         if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, name, N(name))) wcscpy(name, L"command");
         swprintf(w, N(w), L"%ls: %ls", name, e);
@@ -136,12 +148,23 @@ void run_now(char *cmd)
     }
     free(cmd);
 }
+void run_turn(char *cmd, LONG n)
+{
+    AcquireSRWLockExclusive(&one_by_one);
+    mine = n;
+    if (n > done && (n == asked || !strcmp(cmd, "play stop"))) run_now(cmd); else free(cmd);
+    turn_done(n);
+    ReleaseSRWLockExclusive(&one_by_one);
+}
 static DWORD WINAPI run_thread(void *arg) { run_now(arg); return 0; }
+static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n); return 0; }
 
 static void run_owned(char *cmd)
 {
-    HANDLE t = cmd ? CreateThread(NULL, 0, run_thread, cmd, 0, NULL) : NULL;
-    if (t) CloseHandle(t); else free(cmd);
+    LONG n = cmd && !strcmp(cmd, "play stop") ? turn_take() : 0;
+    HANDLE t = cmd ? CreateThread(NULL, 0, n ? stop_thread : run_thread, n ? (void *)(LONG_PTR)n : cmd, 0, NULL) : NULL;
+    if (t) CloseHandle(t); else turn_done(n);
+    if (n || !t) free(cmd);
 }
 
 void run(const char *fmt, ...)
@@ -158,11 +181,14 @@ static DWORD WINAPI poller(void *arg)
 {
     (void)arg;
     static char last[16384];   /* the status last posted: an unchanged one isn't redrawn */
+    LONG at = 0;
     for (unsigned tick = 0;; tick++) {
+        LONG now = done;   /* after each play and stop the window waits for one, also when it is as before */
         char *s = malloc(16384);
         if (s && ask("status", s, 16384)) { free(s); s = NULL; }   /* NULL: eta-send isn't running */
-        if (s && !strcmp(s, last)) free(s);
+        if (s && !strcmp(s, last) && now == at) free(s);
         else {
+            at = now;
             snprintf(last, sizeof last, "%s", s ? s : "");
             if (!PostMessageW(win, WM_APP_STATUS, 0, (LPARAM)s)) free(s);
         }

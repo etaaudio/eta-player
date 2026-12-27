@@ -639,7 +639,7 @@ void out_rates(void)   /* an ASIO driver isn't loaded for it, the window must no
     if (t) CloseHandle(t); else free(id);
 }
 static CRITICAL_SECTION one;
-static HANDLE child, to_child, from_child;
+static HANDLE child, to_child, from_child, leaving;   /* leaving: it was stopped, and lets go of the device */
 static char lost[600];
 static DWORD lost_at;
 
@@ -647,6 +647,12 @@ static void drop(void)   /* locked. Its input ends, so it stops the music and en
 {
     if (!child) return;
     CloseHandle(to_child); CloseHandle(from_child); CloseHandle(child);
+    child = NULL;
+}
+static void let_go(void)   /* locked. Stopped: other programs may have the device at once, and a driver keeps nothing. launch() waits for that: the next song would find the device in use */
+{
+    CloseHandle(to_child); CloseHandle(from_child);
+    leaving = child;
     child = NULL;
 }
 static void lose(const char *what)   /* locked */
@@ -665,6 +671,7 @@ static bool launch(void)   /* locked */
     HANDLE in = NULL, out = NULL;
     PROCESS_INFORMATION p;
     lost[0] = 0;
+    if (leaving) { if (WaitForSingleObject(leaving, 2500) != WAIT_OBJECT_0) TerminateProcess(leaving, 1); CloseHandle(leaving); leaving = NULL; }
     GetModuleFileNameW(NULL, exe, N(exe));
     swprintf(cmd, N(cmd), L"\"%ls\" --play-here \"%ls\"", exe, out_id);
     if (!CreatePipe(&in, &to_child, &mine, 1 << 16)) return false;
@@ -707,25 +714,28 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     }
     char turn_to[40];
     if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }   /* each command has its own thread: the one that comes last says what is set by then */
-    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15))) had = true;   /* it hears of it when it starts */
+    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
     if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
-    if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
+    if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */
+    else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the device isn't responding. Unplug it and plug it in again. Then press play.");
     if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
     if (child) snprintf(out, cap, "%s", all);
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
+    if (child && !strcmp(cmd, "play stop")) { let_go(); snprintf(out, cap, "{\"ok\":true}"); }   /* also when the last song has just ended */
     LeaveCriticalSection(&one);
     return 0;
 }
-void out_close(void) { EnterCriticalSection(&one); drop(); lost[0] = 0; LeaveCriticalSection(&one); }
+void out_close(void) { turn_done(turn_take()); EnterCriticalSection(&one); drop(); lost[0] = 0; LeaveCriticalSection(&one); }
 void out_choose(const wchar_t *id)   /* NULL: a receiver. The music stops: the next output may be much louder */
 {
     char r[1024];
+    turn_done(turn_take());   /* a song on its way doesn't start on it */
     if (!out_here && id) ask_within(1000, "play stop", r, sizeof r);   /* still to eta-send */
     out_close();
     lstrcpynW(out_id, id ? id : L"", N(out_id));

@@ -72,6 +72,19 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     }
 }
 
+/// What was dropped on the playlist: its songs, in the order of the drop, and its folders with and without any. The folders by their real path, as the library names them.
+func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
+    var songs: [URL] = [], folders: [URL] = [], empty: [URL] = []
+    for u in urls {
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), dir.boolValue else { songs += audioFiles([u]); continue }
+        let d = realpath(u.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? u, new = audioFiles([d])
+        songs += new
+        if new.isEmpty { empty.append(d) } else { folders.append(d) }
+    }
+    return (songs, folders, empty)
+}
+
 // MARK: - Model
 
 @MainActor final class Player: ObservableObject {
@@ -83,16 +96,19 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     @Published var loading = 0
     private var unread: [String] = []   // the saved playlist's files that are not in tracks yet
     private var restoring: Task<Void, Never>?
-    private var queueRows: [Int] = []   // etad's queue index -> row in tracks
+    private var queue: [Track] = []   // the songs etad has, in its order
     private var timer: Timer?
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
-    private var asked = 0, starting = false   // songs asked for so far; the last one is on its way to etad
-    var send = Etad.play   // the test has its own
+    private var asked = 0   // songs asked for so far
+    @Published private var starting: Track?   // the last one, on its way to etad
+    private(set) var stopped: Track?   // Stop was pressed during this song: Play starts it again,
+    var picked = false            // unless another row was selected since a song was started
+    var send = Etad.play, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
     private var troubleAt = 0
-    private var moving: Task<Void, Never>?   // to another output: a song waits for it
+    private var moving: Task<Void, Never>?   // to another output, a stop, or a song being handed over: the next one waits for it
 
     init() {
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
@@ -103,19 +119,26 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     }
 
     var player: [String: Any]? { status["player"] as? [String: Any] }
+    @Published private var opening = -1   // the album whose songs are being read, by `asked`
+    var busy: Bool { player != nil || starting != nil || opening == asked }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
     var currentRow: Int? {
+        guard let t = playing else { return nil }
+        return tracks.firstIndex { $0.id == t.id }
+    }
+    /// The song that plays, also when it was taken off the playlist meanwhile.
+    var playing: Track? {
         guard let pl = player else { return nil }
-        if let i = pl["index"] as? Int, i >= 1, i <= queueRows.count { return tracks.indices.contains(queueRows[i - 1]) ? queueRows[i - 1] : nil }
-        return tracks.firstIndex { $0.url.lastPathComponent == pl["track"] as? String }   // etad played on while ETA Player was closed: by the file's name
+        if let i = pl["index"] as? Int, i >= 1, i <= queue.count { return queue[i - 1] }
+        let named = tracks.filter { $0.url.lastPathComponent == pl["track"] as? String }   // etad played on while ETA Player was closed: by the file's name
+        return named.count == 1 ? named[0] : nil   // "01.flac" may be any album's
     }
 
     /// The song that plays and up to nine after it, as etad has them. For the widget (WidgetFeed.swift).
     var coming: [Track] {
-        guard let r = currentRow else { return [] }
-        let after = queueRows.firstIndex(of: r).map { queueRows[($0 + 1)...].prefix(9) } ?? []
-        return ([r] + after).filter(tracks.indices.contains).map { tracks[$0] }
+        guard let t = playing else { return [] }
+        return [t] + (queue.firstIndex { $0.id == t.id }.map { queue[($0 + 1)...].prefix(9) } ?? [])
     }
 
     /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. Only the format for a Mac's own speakers (`plain`) and what is converted or turned down. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
@@ -128,26 +151,27 @@ func audioFiles(_ urls: [URL]) -> [URL] {
             return made + "\(to == r && (loud < 100 || cross) ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
-        if plain { return currentRow.map { tracks[$0].format } ?? bits }
-        if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (currentRow.map { tracks[$0].format } ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
+        if plain { return playing?.format ?? bits }
+        if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (playing?.format ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"
                        : "Bit-perfect · " + bits
     }
 
-    func poll() {
+    @discardableResult func poll() -> Task<Void, Never>? {
         // Each status redraws the whole window, track table included: once a second (the clock shows
         // seconds), and not at all while nothing is loaded and no window of ours can be seen.
-        guard watched || player != nil || NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return }
+        guard watched || busy || NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
         ticks += 1
-        let slow = ticks % 2 == 1   // pairing and network lists: every 2 s
-        Task.detached {
-            var s = Etad.ask("status")
+        let mine = asked, ask = ask, moving = moving, slow = ticks % 2 == 1   // pairing and network lists: every 2 s
+        return Task.detached {
+            await moving?.value   // before a stop is done it would still say "playing"
+            var s = ask("status")
             let out = Here.shared.device, h = out == nil ? nil : Here.shared.state()
             if let h { s["player"] = h.player }   // nil takes away etad's own
-            let p = slow ? Etad.ask("peers") : nil, i = slow ? Etad.ask("interfaces") : nil
+            let p = slow ? ask("peers") : nil, i = slow ? ask("interfaces") : nil
             await MainActor.run { [s] in
-                guard self.here == out else { return }   // another output was chosen meanwhile
+                guard self.here == out, self.asked == mine else { return }   // another output or song was chosen meanwhile, or none
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
                     if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble } }
@@ -164,18 +188,21 @@ func audioFiles(_ urls: [URL]) -> [URL] {
 
     /// etad gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than etad takes.
     private func goOn(after was: [String: Any]?) {
-        guard player == nil, let was, was["state"] as? String == "playing", let i = was["index"] as? Int, i > 0, i == queueRows.count, let last = queueRows.last,
+        guard player == nil, starting == nil, stopped == nil, let was, was["state"] as? String == "playing", let i = was["index"] as? Int, i > 0, i == queue.count, let last = tracks.firstIndex(where: { $0.id == queue[i - 1].id }),
               let at = was["position_s"] as? Double, let long = was["duration_s"] as? Double, long > 0, at > long - 3,   // not when it was stopped
               let next = tracks.indices.first(where: { $0 > last && tracks[$0].playable }) else { return }
         play(row: next)
     }
 
     /// A socket command; shows the error if it fails.
-    func run(_ cmd: String) {
-        Task.detached {
-            let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : Etad.ask(cmd)
+    func run(_ cmd: String) { _ = sent(cmd) }
+    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
+        Task.detached { [ask] in
+            await after?.value
+            let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
             await MainActor.run {
-                if r["ok"] as? Bool != true { self.message = "\(cmd): \(r["error"] as? String ?? "failed")" }
+                let e = r["error"] as? String ?? "failed"
+                if r["ok"] as? Bool != true, cmd != "play stop" || !e.hasPrefix("nothing is playing") { self.message = "\(cmd): \(e)" }
                 self.ticks = 0
                 self.poll()
             }
@@ -212,10 +239,24 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         }
     }
 
+    /// Dropped on the playlist: all songs join it. Then `library` gets the folders they came from: the songs don't wait for it.
+    func add(dropped urls: [URL], library: @escaping @MainActor ([URL]) -> Void) {
+        loading += 1
+        Task.detached {
+            let (songs, folders, empty) = dropped(urls), new = songs.map(Track.init)
+            await MainActor.run {
+                self.tracks += new
+                self.loading -= 1
+                self.save()
+                if !folders.isEmpty { library(folders) } else if !empty.isEmpty { self.message = Self.noMusic }
+            }
+        }
+    }
+    static let noMusic = "ETA Player found no music it can play in this folder."
+
     func remove(_ ids: Set<Track.ID>) {
         if ids.isEmpty { return }
         tracks.removeAll { ids.contains($0.id) }
-        queueRows = []   // the playing queue no longer maps to rows
         save()
     }
 
@@ -240,36 +281,51 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        queueRows = rows
-        asked += 1; starting = true
+        let songs = rows.map { tracks[$0] }
+        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; status["player"] = pl } }   // until then the old song plays, from the old queue
+        asked += 1; starting = tracks[row]; stopped = nil; picked = false
         let mine = asked, send = send, here = here, moving = moving
         Task.detached {
             await moving?.value
             if here != nil {   // it opens them itself: it is this user's
-                guard await MainActor.run(body: { self.asked == mine }) else { return }
-                let e = Here.shared.play(urls, start: start)
+                guard let t = await self.sending(mine, { Here.shared.play(urls, start: start) }) else { return }
+                let e = await t.value
                 if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }
-                return await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
+                return await self.done(mine, e, started)
             }
             let files = Etad.opened(urls)
-            guard await MainActor.run(body: { self.asked == mine }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
-            let e = send(files, start)
+            guard let t = await self.sending(mine, { send(files, start) }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
+            let e = await t.value
             if e == nil, at > 0 { _ = Etad.ask("play seek \(at)") }
-            await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
+            await self.done(mine, e, started)
         }
+    }
+    /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
+    private func sending(_ mine: Int, _ job: @escaping @Sendable () -> String?) -> Task<String?, Never>? {
+        guard asked == mine else { return nil }
+        let t = Task.detached { job() }
+        moving = Task { _ = await t.value }
+        return t
+    }
+    /// `starting` ends when the status shows the song, so that Stop doesn't flicker.
+    private func done(_ mine: Int, _ e: String?, _ started: @MainActor () -> Void) async {
+        if let e { message = e; if asked == mine, player == nil { stopped = starting } } else { started() }
+        await poll()?.value
+        if asked == mine { starting = nil }
     }
 
     /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
     func play(album: [URL], from: Int) {
         if let at = tracks.indices.first(where: { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) }) { return play(row: at + from) }
-        loading += 1
+        loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
+        let mine = asked
         Task.detached {
             let new = sideBySide(album, Track.init)
             await MainActor.run {
                 self.loading -= 1
                 self.tracks += new
                 self.save()
-                self.play(row: self.tracks.count - new.count + from)
+                if self.asked == mine { self.opening = -1; self.play(row: self.tracks.count - new.count + from) }
             }
         }
     }
@@ -277,7 +333,7 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     /// The music stops first: the next output may be much louder.
     func playTo(_ d: Here.Device?) {
         let before = here
-        here = d; hereVolume = -1; status["player"] = nil; asked += 1; starting = false
+        here = d; hereVolume = -1; status["player"] = nil; asked += 1; starting = nil
         let last = moving
         moving = Task.detached {
             await last?.value
@@ -287,12 +343,27 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         }
     }
 
+    /// An output of this Mac is other programs' again. A song on its way doesn't start.
+    func stop() {
+        stopped = starting ?? playing ?? stopped
+        status["player"] = nil; asked += 1; starting = nil
+        moving = sent("play stop", after: moving)   // the next song waits for it
+    }
+
     func playPause(selected: Int?) {
-        if player != nil { run("play toggle") } else if !starting { play(row: selected ?? tracks.firstIndex { $0.playable } ?? 0) }
+        if player != nil { run("play toggle") } else if !busy { play(row: next(selected)) }
+    }
+    /// What Play starts when nothing plays. The selected row may be the one a double-click began with, songs ago.
+    func next(_ selected: Int?) -> Int {
+        let again = tracks.firstIndex { $0.id == stopped?.id }
+        return (again == nil || picked ? selected : nil) ?? again ?? tracks.firstIndex { $0.playable } ?? 0
     }
 }
 
 // MARK: - Views
+
+/// The second click of a double-click, on what the first one put there. (Only a mouse's event has a count.)
+@MainActor var secondClick: Bool { NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) && $0.clickCount > 1 } ?? false }
 
 /// The app, or its second process, which has the sound of one of this Mac's outputs (Output.c).
 @main enum Start {
@@ -357,6 +428,9 @@ struct ContentView: View {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }
         .onChange(of: p.player == nil || p.paused ? nil : Set(p.tracks.map(\.url.path)), initial: true) { library.playing = $1 }   // the covers of other albums are looked at later
+        .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
+        .onChange(of: sel) { p.picked = true }
+        .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
         .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; SmallPlayer.shared.p = p; WidgetFeed.shared.p = p }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
     }
@@ -384,7 +458,7 @@ struct ContentView: View {
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
         LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, search: finding ? nil : { finding = true })
-            .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: nil).padding(.horizontal, 28).padding(.bottom, 16) }
+            .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: nil, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
@@ -411,11 +485,13 @@ struct ContentView: View {
         withAnimation(still ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: growTime)) { room = on ? 1 : 0 }
     }
 
-    var current: Track? { p.currentRow.flatMap { p.tracks.indices.contains($0) ? p.tracks[$0] : nil } }
+    var current: Track? { p.playing }
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Picker("Show", selection: $browsing) { Text("Playlist").tag(false); Text("Library").tag(true) }.pickerStyle(.segmented).labelsHidden()
+            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0 } })) {   // a click on Album, the open one, leads back to the covers; not the second of a double-click on Library
+                Text("Playlist").tag(false); Text(browsing && library.opened != nil ? "Album" : "Library").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
         }
         if browsing, !library.inAlbum {
             if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
@@ -429,11 +505,10 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(folders: library.folders) { library.scan() })) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library, ground: AnyView(Ground(p: p))))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
-                Button("Stop") { p.run("play stop") }.disabled(p.player == nil)
                 Toggle("Show Album Art", isOn: $art)
                 Button("Small Player") { SmallPlayer.shared.show() }
             } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden).popover(isPresented: $phone) { RemoteView(r: .shared) }
@@ -490,6 +565,12 @@ struct ContentView: View {
     /// A click on empty space: from the playlist or an open album to the library's covers.
     func toCovers() { withAnimation(browsing && !still ? .easeOut(duration: 0.2) : nil) { library.opened = nil }; browsing = true }
 
+    /// From the song that plays to its album in the library; nil if it isn't there.
+    var toPlaying: (() -> Void)? {
+        guard let song = current?.url.path, library.album(with: song) != nil else { return nil }
+        return { if library.show(song: song) { browsing = true } }
+    }
+
     /// One song. An album alone has numbers, a mixed list the covers and the albums.
     func row(_ i: Int, _ t: Track, mixed: Bool) -> some View {
         let now = t.id == current?.id
@@ -529,10 +610,10 @@ struct ContentView: View {
             }
         }
         .listStyle(.inset).scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow).padding(.horizontal, 28).padding(.bottom, 16) }
+        .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
         .contextMenu(forSelectionType: Track.ID.self) { actions($0) } primaryAction: { play($0) }   // double-click
         .onDeleteCommand { p.remove(sel) }
-        .dropDestination(for: URL.self) { u, _ in drop(u); return true } isTargeted: { dropping = $0 }
+        .dropDestination(for: URL.self) { u, _ in dropOnPlaylist(u); return true } isTargeted: { dropping = $0 }
         .overlay {
             if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
                 ContentUnavailableView("Drop music here", systemImage: "music.note.list",
@@ -542,7 +623,13 @@ struct ContentView: View {
         .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }
     }
 
-    /// Files join the playlist. Folders join the library: one album shows there, several are a playlist too.
+    /// Dropped on the playlist, or chosen with Add Music: all of it joins the playlist, which stays in view. Folders join the library too, which reads them in the background.
+    func dropOnPlaylist(_ urls: [URL]) {
+        if urls.contains(where: { $0.isFileURL && $0.pathExtension.lowercased() == "update" }) { return drop(urls) }   // for the receiver
+        p.add(dropped: urls.filter(\.isFileURL)) { library.add($0) }
+    }
+
+    /// Dropped on the library: files join the playlist. Folders join the library: one album shows there, several are a playlist too.
     func drop(_ urls: [URL]) {
         let urls = urls.filter(\.isFileURL)
         if let u = urls.first(where: { $0.pathExtension.lowercased() == "update" }) { updateFile = u; updating = true; return }
@@ -558,7 +645,7 @@ struct ContentView: View {
                 return (t, ids)
             }.value
             p.loading -= 1
-            guard !new.isEmpty else { p.message = "ETA Player found no music it can play in this folder."; return }
+            guard !new.isEmpty else { p.message = Player.noMusic; return }
             library.add(dirs)
             if albums.count == 1, files.isEmpty { library.show(albums.first!); browsing = true } else { p.tracks += new; p.save(); browsing = false }
         }
@@ -568,7 +655,7 @@ struct ContentView: View {
         let o = NSOpenPanel()
         o.allowsMultipleSelection = true
         o.canChooseDirectories = true
-        if o.runModal() == .OK { p.add(urls: o.urls) }
+        if o.runModal() == .OK { dropOnPlaylist(o.urls) }
     }
 }
 
@@ -611,6 +698,7 @@ struct InstallBanner: View {
 struct CoverView: View {
     let url: URL?, side: CGFloat
     @State private var image: NSImage?
+    @State private var turn = 0   // one more when covers have changed
 
     var body: some View {
         ZStack {
@@ -621,12 +709,14 @@ struct CoverView: View {
         }
         .frame(width: side, height: side).clipped()   // square corners: album art is square
         .accessibilityHidden(true)
-        .task(id: url) { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
     }
 }
 
 /// The player's glass: clear, with light on its edge. Solid where there is no glass.
-struct Floating: ViewModifier {
+struct Floating<S: InsettableShape>: ViewModifier {
+    let shape: S
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var plain
 
@@ -634,15 +724,17 @@ struct Floating: ViewModifier {
         let dark = scheme == .dark
         Group {
             if #available(macOS 26, *), !plain {
-                content.background(.white.opacity(dark ? 0.04 : 0.18), in: Capsule()).glassEffect(.regular.interactive(), in: .capsule)
+                content.background(.white.opacity(dark ? 0.04 : 0.18), in: shape).glassEffect(.regular.interactive(), in: shape)
             } else {
-                content.background(dark ? Color(white: 0.2) : .white, in: Capsule())
+                content.background(dark ? Color(white: 0.2) : .white, in: shape)
             }
         }
-        .overlay { Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
         .shadow(color: .black.opacity(dark ? 0.4 : 0.2), radius: 16, y: 6)
     }
 }
+
+extension Floating where S == Capsule { init() { shape = Capsule() } }
 
 /// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one.
 struct Bar: ViewModifier {
@@ -774,6 +866,7 @@ struct Wash: View {
     private static let eta = 0.72
     private static var last: Double? = eta   // a new one starts with the colour that shows
     @State private var hue: Double? = Wash.last
+    @State private var turn = 0   // as in CoverView
     @Environment(\.accessibilityReduceTransparency) private var plain
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
@@ -784,7 +877,8 @@ struct Wash: View {
             if plain { Color(white: dark ? 0.09 : 0.9) } else { Color(hue: hue ?? 0, saturation: hue == nil ? 0 : dark ? 0.75 : 0.34, brightness: dark ? 0.31 : 0.92) }
         }
         .ignoresSafeArea().accessibilityHidden(true)
-        .task(id: url) {
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") {
             var found: Double? = Self.eta
             if let url, await Cover.of(url) != nil { found = await Cover.hue(url) }
             Self.last = found
@@ -793,12 +887,21 @@ struct Wash: View {
     }
 }
 
+/// The same for a window of its own, such as Tidy Up Library: always the colour the player has.
+struct Ground: View {
+    @ObservedObject var p: Player
+    @AppStorage("albumArt") private var art = true
+    var body: some View { Wash(url: art ? p.playing?.url : nil) }
+}
+
 /// The player, floating over the songs: its buttons, what plays, and where it is.
 struct NowPlaying: View {
     @ObservedObject var p: Player
     let track: Track?, selected: Int?
+    var show: (() -> Void)?   // the way to its album
     @State private var scrub: Double?
     @AppStorage("albumArt") private var art = true
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         let pl = p.player
@@ -810,14 +913,14 @@ struct NowPlaying: View {
                     (pl != nil && !p.paused ? Label("Pause", systemImage: "pause.fill") : Label("Play", systemImage: "play.fill")).font(.system(size: 24)).frame(width: 26)
                 }.keyboardShortcut(.space, modifiers: []).help("Play or pause")
                 Button { p.run("play next") } label: { Label("Next", systemImage: "forward.fill") }.help("Next")
+                if p.busy {   // last, and the bar grows: the other buttons stay where they are
+                    Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill") }.help(p.here.map { "Stop and release \($0.name)" } ?? "Stop").transition(.scale.combined(with: .opacity))
+                }
             }.font(.system(size: 18)).labelStyle(.iconOnly).buttonStyle(.plain)
-            if art { Button { SmallPlayer.shared.show() } label: { CoverView(url: track?.url, side: 40) }.buttonStyle(.plain).help("Small player").accessibilityLabel("Small Player") }
+            if art { Button { if !secondClick { SmallPlayer.shared.show() } } label: { CoverView(url: track?.url, side: 40) }.buttonStyle(.plain).help("Small player").accessibilityLabel("Small Player") }
             VStack(spacing: 1) {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(track?.title ?? pl?["track"] as? String ?? "Not Playing").fontWeight(.semibold)
-                        Text([track?.artist, track?.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")).font(.callout)
-                    }
+                    if let show { Button(action: show) { names.contentShape(Rectangle()) }.buttonStyle(.plain).help("Show the album that plays") } else { names }
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 0) {
                         Text("\(mmss(scrub ?? pos)) / \(mmss(dur))").monospacedDigit()
@@ -833,7 +936,15 @@ struct NowPlaying: View {
                 }.disabled(pl == nil || dur <= 0)
             }
         }
-        .padding(.leading, 26).padding(.trailing, 30).frame(height: 66).frame(maxWidth: 860).modifier(Floating())
+        .padding(.leading, 26).padding(.trailing, 30).frame(height: 66).frame(maxWidth: p.busy ? 894 : 860).modifier(Floating())
+        .frame(maxWidth: 894, alignment: .leading).animation(still ? nil : .snappy(duration: 0.25), value: p.busy)   // it grows to the right by the Stop button
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(track?.title ?? p.player?["track"] as? String ?? "Not Playing").fontWeight(.semibold)
+            Text([track?.artist, track?.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")).font(.callout)
+        }
     }
 }
 

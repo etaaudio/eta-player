@@ -8,9 +8,11 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 |---|---|---|
 | Library as a row of covers | yes | yes |
 | Order by color, tempo, genre, format, artist | yes | yes |
+| Decade, an order of its own: by when an album first came out, to the day where the tags have it | yes | yes |
+| The genre, format, letter or decade you are in, large above the covers, and the sections' names along the bar | yes | yes |
+| An original date in the tags wins over that of a later edition | yes | yes |
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
-| Double-click on Artist: by date of release, to the day where the tags have it | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
@@ -24,6 +26,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
 | Playlist | yes | yes |
+| A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -33,9 +36,14 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed's window with the stage, the resistor and settings of one's own | yes | to do |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
+| A Stop button in the player, which releases the output | yes | yes |
 | Small player | yes | yes |
+| The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
+| Small covers of the library are kept on this computer, so that they show at once | yes | yes |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | to do |
+| Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | to do |
 | Updates for ETA Player and the receiver | yes | yes |

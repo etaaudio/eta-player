@@ -169,6 +169,21 @@ int main(int argc, char **argv)
     command("play stop", r, sizeof r);
     puts("ok   output: 48 kHz only");
 
+    /* Stop: the stream ends once its rest is heard, a pause's only after 5 s */
+    start(a);
+    S.tail = R.frames;
+    command("play pause", r, sizeof r);
+    for (int k = 0; k < 4; k++) { while (feed()) {} R.out = R.in; }
+    assert(S.silent > S.tail && !over());
+    command("play stop", r, sizeof r);
+    freed = true;
+    assert(over());
+    S.silent = 0;
+    assert(!over());
+    freed = false;
+    free(R.b);
+    puts("ok   output: Stop frees the device sooner than a pause");
+
     /* the whole second process, on a device that isn't there */
     snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
     assert(!system(cmd));

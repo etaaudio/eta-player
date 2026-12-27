@@ -3,6 +3,8 @@
  * LibraryCore.h, for both players. Text is UTF-8. SPDX-License-Identifier: MIT */
 #ifndef LIBRARY_H
 #define LIBRARY_H
+#include <stdbool.h>
+#include <stdint.h>
 #include "LibraryCore.h"
 
 typedef eta_sound sound;
@@ -19,14 +21,14 @@ typedef struct { look l; bool has; uint8_t small[THUMB]; } sight;   /* has: smal
 typedef struct {
     char *path, *title, *artist, *album, *album_artist, *genre, *composer, *text;   /* never NULL; text: what a search looks through */
     double changed, seconds, bpm;   /* bpm 0: not known */
-    int year, day, track, refs;     /* day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
+    int year, day, track, refs;     /* the date it first came out, if its file knows that, else its own. day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
     int key;                        /* the musical key, heard: 0 is C major, 11 B major, 12 C minor, 23 B minor; or NO_KEY, UNHEARD */
     bool heard;                     /* the tempo was listened for, not in a tag */
     sound f;
 } song;
 enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1 };
 song *song_new(const char *path, double changed, const tags *t, bool heard);
-song *song_dated(const song *s, int year, int day);      /* a copy with the day of its release */
+song *song_dated(const song *s, int year, int day);      /* a copy with another date of release, as song_new found it; year 0: it keeps its own */
 song *song_heard(const song *s, double bpm, int key);   /* a copy that was listened to; a tempo from a tag stays */
 song *song_ref(song *s);
 void song_drop(song *s);
@@ -68,6 +70,7 @@ void shelf_free(shelf *s);
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);
+int disc_of(const song *s);   /* 0: not known */
 
 typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY, BY_ARTIST = ETA_BY_ARTIST, BY_DATE = ETA_BY_DATE } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
@@ -93,6 +96,11 @@ strip strip_make(album *const *row, int n, order o);
 void strip_free(strip *s);
 double strip_place(const strip *s, double x);   /* 2.5: between the third and the fourth album */
 int strip_album(const strip *s, double x);
+/* A small cover kept on this computer: its file's name, from the song's path and date, so a changed song has another. */
+enum { SAMPLE_NAME = 23 };
+void sample_name(const char *song, double changed, char out[SAMPLE_NAME]);
+bool sample_ours(const char *name, bool *unfinished);   /* made by us; unfinished: under the name it had while it was written */
+uint64_t sum_of(const void *p, size_t n, uint64_t before);   /* FNV-1a; before: 0, or the sum of what comes before */
 /* Beats a minute from mono sound at 22050 Hz, 0: no clear beat. Half or double what a listener would tap can happen. */
 double tempo_of(const float *x, int n);
 #endif
