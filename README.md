@@ -4,6 +4,10 @@
 
 ![The library in ETA Player: Miles Davis albums as a row of covers](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-library.png)
 
+<p align="center"><img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-search.png" alt="The search with the color wheel on blue, and the blue covers below it" width="74%"> <img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-small.png" alt="The small player: the cover, the song, and the buttons" width="24%"></p>
+
+![The playlist, with the receiver panel open: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
+
 **Install it from [ETA](https://github.com/etaaudio/ETA/releases/latest)**, which has the installer and everything else you need. This is the project of the app itself, for the Mac and for Windows.
 
 - **Your library as a row of covers,** by color, tempo, key, genre or format, with a search that forgives typos.
@@ -11,7 +15,7 @@
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
 - **A small player,** and on the Mac a widget for the desktop.
 
-The picture uses sample data. Under the [MIT licence](LICENSE).
+The pictures show version 2.0.5 on a Mac, with sample data; the color wheel comes in the next version. Under the [MIT licence](LICENSE).
 
 ---
 
