@@ -625,7 +625,7 @@ static void sort_row(album **row, int n, order o)
 static const struct { const char *name, *key, *note; } FIELDS[] = {
     [F_COLOUR] = { "Color", "color:", "Blue covers first, then blue in names" }, [F_GENRE] = { "Genre", "genre:", "Jazz, electronic and others you have" },
     [F_YEAR] = { "Year", "year:", "A decade, or a year such as 1959" }, [F_TEMPO] = { "Tempo", "bpm:", "Slow to fast, or beats a minute" },
-    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist" }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD or a type such as FLAC" },
+    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist" }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD, 44.1 kHz or a type such as FLAC" },
     [F_COMPOSER] = { "Composer", "composer:", "Albums with a composer's music" }, [F_ALBUM] = { "Album", "album:", "Only in album names" },
     [F_TITLE] = { "Title", "title:", "Only in song titles" } };
 
@@ -870,13 +870,18 @@ static int artist_hints(const char *q, const shelf *all, order o, hint *out, int
 
 int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
 {
-    size_t at = 0, last = 0;
+    size_t at = 0, last = 0, before = 0;
     int n = 0;
     char open[1100], head[400], cut[400], w[400];
-    while (q[at]) { last = at; at += word_at(q + at); }
+    while (q[at]) { before = last; last = at; at += word_at(q + at); }
     if (at && space(q[at - 1])) last = at;
     unquote(q + last, at - last, cut, sizeof cut);
     plain_text(cut, open, sizeof open);
+    if (last < at && before < last && open[0] && !strncmp("khz", open, strlen(open))) {   /* "44.1 kHz" is one word */
+        char rate[400], *end;
+        unquote(q + before, last - before, rate, sizeof rate);
+        if (isdigit((unsigned char)rate[0]) && (strtod(rate, &end), !*end)) { snprintf(w, sizeof w, "%.380s%.10s", rate, open); strcpy(open, w); last = before; }
+    }
     snprintf(head, sizeof head, "%.*s", (int)last, q);
     int f = field_of(open);
     if (f < 0) {
@@ -891,7 +896,7 @@ int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
             snprintf(h->label, sizeof h->label, "%s", FIELDS[i].name); snprintf(h->note, sizeof h->note, "%s", FIELDS[i].note);
             snprintf(h->query, sizeof h->query, "%.300s%s", head, FIELDS[i].key);
         }
-        if ((l >= 3 || !strcmp(open, "cd")) && !strchr(open, ':')) {   /* "flac" finds names; the formats are a click away */
+        if (eta_sound_typed(open) && !strchr(open, ':')) {   /* "flac" finds names; the formats are a click away */
             snprintf(w, sizeof w, "%.280sformat:%.90s", head, open);
             hint more[8];
             int m = search_hints(w, all, o, more, 5);
@@ -916,13 +921,13 @@ int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
         case F_COMPOSER: for (int j = 0; j < a->n; j++) if (!j || strcmp(a->songs[j]->composer, a->songs[j - 1]->composer)) count_name(&t, &mem, i, a->songs[j]->composer); break;
         case F_FORMAT:
             for (int j = 0; j < a->n; j++) {
-                if (!eta_sound_fits(a->songs[j]->f, t.v)) continue;
-                eta_sound_quality(a->songs[j]->f, b, sizeof b);
-                for (int k = 0; k < 2; k++, strcpy(b, a->songs[j]->f.kind)) {
-                    char x[60], y[100];
-                    bare(b, x, sizeof x); bare(t.v, y, sizeof y);
+                for (int k = 0; k < 3; k++) {
+                    char *unit;
+                    if (k == 0) eta_sound_quality(a->songs[j]->f, b, sizeof b); else if (k == 1) eta_sound_rate(a->songs[j]->f, b, sizeof b); else snprintf(b, sizeof b, "%s", a->songs[j]->f.kind);
+                    if (!isfinite(eta_sound_rank(b)) || !eta_sound_suggests(b, t.v)) continue;
                     snprintf(c, sizeof c, "%s", b); for (char *p = c; *p; p++) *p = (char)tolower((unsigned char)*p);
-                    if (isfinite(eta_sound_rank(b)) && !strncmp(x, y, strlen(y))) count(&t, &mem, i, x, b, c);
+                    if ((unit = strstr(c, " khz"))) *unit = 0;
+                    count(&t, &mem, i, b, b, c);
                 }
             }
             break;
