@@ -30,6 +30,7 @@ static UINT taskbar_created;
 static int cap_tracks, anchor_row = -1, queue[200], nqueue;   /* queue: the rows eta-send's queue came from; -1: removed */
 static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
 static double stopped_at = -9, stop_until;
+static bool awaited;   /* a song was asked for, and no status since says what became of it */
 static int loading;
 static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
@@ -270,7 +271,7 @@ void play_row(int row)
     int n = 0, start = 0;
     for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
     nqueue = n;
-    stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
+    awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
     play_files(p, n, start);
 }
@@ -303,15 +304,16 @@ void play_album(const album *a, int song_)
     play_row(at_ + song_ - from);
 }
 static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i]) return i; return -1; }
-/* The Stop button is there while a song is loaded, playing or paused. It also stays between two queues: the bar must not jump. */
+/* The Stop button is there while a song is loaded, playing or paused, or on its way. It also stays between two queues: the bar must not jump. */
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
-bool can_stop(void) { return playing || now_s() < stop_until; }
+bool can_stop(void) { return playing || awaited || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
 static void on_player(const char *j);
 void stop_music(void)
 {
     if (!can_stop()) return;   /* it ended while the button was held down */
-    if (now_row >= 0) stopped_row = now_row;   /* else between two queues: the song that was about to play */
+    if (now_row >= 0 && !awaited) stopped_row = now_row;   /* else the song that was about to play */
+    awaited = false;
     stopped_at = now_s(); stop_until = 0;
     run("play stop");
     on_player(NULL);   /* at once, not with the next status: a click on Pause would play */
@@ -417,8 +419,12 @@ static void on_player(const char *j)
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
+    if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
+        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = !strcmp(jraw(pl, "state", k, sizeof k), "paused"); }
+        return;
+    }
+    awaited = false;
     playing = pl[0] == '{' && !stopping();
-    if (playing) stopped_row = -1;
     int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
     if (idx >= 0 && idx < nqueue) row = queue[idx];
     else if (playing && !nqueue) {   /* it played on while ETA Player was closed: by the file's name */
@@ -440,6 +446,7 @@ static void on_player(const char *j)
     }
     now_row = row;
     position = playing ? jnum_or(pl, "position_s", 0) : 0;
+    if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : 0;
     if (held >= 0 && !holding && now_s() > held_until) held = -1;
     const song *s = row >= 0 ? tracks[row] : NULL;
@@ -1128,7 +1135,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_APP_NETS: panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
-        if (!playing) return 0;
+        if (!playing && !(wp == 2 && can_stop())) return 0;
         if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
         else if (wp == 0 && paused) run("play resume"); else if (wp == 1 && !paused) run("play pause");
         else if (wp == 100) seek((double)lp / 1000);

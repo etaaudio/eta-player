@@ -720,7 +720,8 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
-    if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
+    if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */
+    else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the driver doesn't answer. Unplug the device and plug it in again, then press play.");
     if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
     if (child) snprintf(out, cap, "%s", all);
@@ -730,10 +731,11 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     LeaveCriticalSection(&one);
     return 0;
 }
-void out_close(void) { EnterCriticalSection(&one); drop(); lost[0] = 0; LeaveCriticalSection(&one); }
+void out_close(void) { turn_done(turn_take()); EnterCriticalSection(&one); drop(); lost[0] = 0; LeaveCriticalSection(&one); }
 void out_choose(const wchar_t *id)   /* NULL: a receiver. The music stops: the next output may be much louder */
 {
     char r[1024];
+    turn_done(turn_take());   /* a song on its way doesn't start on it */
     if (!out_here && id) ask_within(1000, "play stop", r, sizeof r);   /* still to eta-send */
     out_close();
     lstrcpynW(out_id, id ? id : L"", N(out_id));

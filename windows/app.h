@@ -88,6 +88,11 @@ char *jraw(const char *j, const char *key, char *out, size_t cap);
 bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
+LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
+void run_turn(char *cmd, LONG n);                   /* on this thread, when it is its turn, or not at all; cmd is freed */
+void turn_done(LONG n);
+bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
+bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
