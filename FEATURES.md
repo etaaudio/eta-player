@@ -27,7 +27,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
 | Volume for such an output, with dither | yes | yes |
-| 48 kHz only, for each such output; screens start that way | yes | yes |
+| A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | Small player | yes | yes |
 | Media keys | yes | yes |

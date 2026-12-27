@@ -29,7 +29,8 @@ struct HereCard: View {
     @ObservedObject var p: Player
     @AppStorage("convert") private var convert = true
     @AppStorage("volume") private var volume = 100.0
-    @State private var only48 = false
+    @State private var rate = 0
+    @State private var rates: [Int] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -50,16 +51,19 @@ struct HereCard: View {
                 }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered")
             }
             HStack {
-                Text("Sample Rates")
+                Text("Sample Rate")
                 Spacer(minLength: 8)
-                Picker("", selection: Binding(get: { only48 }, set: { on in only48 = on; Task.detached { Here.shared.only48(on) } })) { Text("All").tag(false); Text("48 kHz only").tag(true) }.labelsHidden().fixedSize()
-            }.help("No sound with some songs? Choose 48 kHz only.")
+                Picker("Sample Rate", selection: Binding(get: { rate }, set: { r in rate = r; if r > 0, !convert { convert = true; Task.detached { Here.shared.convert(true) } }; Task.detached { Here.shared.rate(r) } })) {
+                    Text("Automatic").tag(0)
+                    ForEach(rates, id: \.self) { Text("\(String(format: "%g", Double($0) / 1000)) kHz").tag($0) }
+                }.labelsHidden().fixedSize()
+            }.help("Automatic: each song's own, if this device has it. No sound with some songs? Try 48 kHz.")
             if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .task(id: p.here?.id) { if let id = p.here?.id { only48 = await Task.detached { Here.only48(id) }.value } }
+        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { (rates, rate) = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
     }
 }
 

@@ -4,7 +4,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
-        for k in ["output", "outputName", "convert", "only48", "volume"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
+        for k in ["output", "outputName", "convert", "rates", "volume"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
@@ -105,16 +105,16 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         UserDefaults.standard.removeObject(forKey: "volume")
         let words = try String(contentsOfFile: told, encoding: .utf8)
         check(words == "play volume 40\nplay convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay volume 40\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
-        h.only48(true)
-        check(Here.only48("x") && !Here.only48("y"), "48 kHz only is remembered for its own output")
+        h.rate(96000)
+        check(Here.rate("x") == 96000 && Here.rate("y") == 0, "a sample rate is remembered for its own output")
         h.choose(.init(id: "x", name: "My DAC"))
         try "".write(toFile: told, atomically: true, encoding: .utf8)
         _ = h.play([URL(fileURLWithPath: a)], start: 0)
         let first = try String(contentsOfFile: told, encoding: .utf8)
-        check(first.hasPrefix("play only 48000\n"), "and said before the first song: \(first)")
-        UserDefaults.standard.removeObject(forKey: "only48")
+        check(first.hasPrefix("play only 96000\n"), "and said before the first song: \(first)")
+        UserDefaults.standard.removeObject(forKey: "rates")
         h.choose(nil)
-        print("this Mac's outputs:", Here.all().map(\.name))
+        print("this Mac's outputs:", Here.all().map { ($0.name, Here.rates($0.id)) })
 
         // What isn't bit-perfect plays too, and is called what it is.
         func made(_ how: String, _ name: String) throws -> Track {

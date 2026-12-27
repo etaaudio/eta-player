@@ -8,18 +8,20 @@
 
 enum { CONV_PIECE = 512 };   /* frames made at a time */
 
+enum { CONV_RATES = 11 };
+static const uint32_t CONV_RATE[CONV_RATES] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000 };
 static inline int conv_base(uint32_t r) { return r % 11025 == 0 ? 44 : r % 48000 == 0 ? 48 : 0; }
 /* What to ask the output for, the best first: the i-th try. The song's own rate, then a multiple of it, then the next higher one. For a song above all the output
  * has: the highest of its own kind (44.1 or 48 kHz and what is made of them), and only then of the other. Each with 24 bits first, then 16. false: no more.
  * ponytail: an output that says 18 or 20 bits gets 16; give conv a depth of its own if someone has one. */
 static inline bool conv_try(uint32_t song, int i, eta_phys *q, uint32_t *rate)
 {
-    static const uint32_t R[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000 };
+    const uint32_t *R = CONV_RATE;
     double c[12];
     uint32_t r[12];
     int n = 0;
     r[n] = song; c[n++] = 0;
-    for (size_t k = 0; k < sizeof R / sizeof *R; k++) {
+    for (size_t k = 0; k < CONV_RATES; k++) {
         if (R[k] == song) continue;
         double cost = R[k] > song ? (R[k] % song ? 2e6 : 1e6) + R[k] : (conv_base(song) == conv_base(R[k]) ? 4e6 : 6e6) - R[k];
         int at = n++;

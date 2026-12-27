@@ -42,7 +42,7 @@ static struct {
 static conv C;                  /* C.h: it converts */
 static _Atomic bool convert;   /* the user wants to hear what the device can't take as it is, */
 static _Atomic int loud = 100;   /* and at this volume */
-static _Atomic uint32_t only;   /* 48000: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it that way. 0: whatever it says */
+static _Atomic uint32_t only;   /* the user's sample rate: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it with 48000. 0: the song's own, if it can be */
 static bool barred(uint32_t rate) { return only && rate != only; }
 static _Atomic uint32_t to_rate; static _Atomic int to_bits;   /* for the window; 0: nothing is converted */
 static _Atomic bool whole;     /* C.whole: at full volume it is as it was */
