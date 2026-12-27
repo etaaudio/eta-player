@@ -108,7 +108,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
     private var troubleAt = 0
-    private var moving: Task<Void, Never>?   // to another output: a song waits for it
+    private var moving: Task<Void, Never>?   // to another output, a stop, or a song being handed over: the next one waits for it
 
     init() {
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
@@ -158,7 +158,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @discardableResult func poll() -> Task<Void, Never>? {
         // Each status redraws the whole window, track table included: once a second (the clock shows
         // seconds), and not at all while nothing is loaded and no window of ours can be seen.
-        guard watched || player != nil || NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
+        guard watched || busy || NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
         ticks += 1
         let mine = asked, ask = ask, moving = moving, slow = ticks % 2 == 1   // pairing and network lists: every 2 s
         return Task.detached {
@@ -193,8 +193,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// A socket command; shows the error if it fails.
     func run(_ cmd: String) { _ = sent(cmd) }
-    private func sent(_ cmd: String) -> Task<Void, Never> {
+    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
+            await after?.value
             let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
             await MainActor.run {
                 let e = r["error"] as? String ?? "failed"
@@ -284,21 +285,28 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         Task.detached {
             await moving?.value
             if here != nil {   // it opens them itself: it is this user's
-                guard await MainActor.run(body: { self.asked == mine }) else { return }
-                let e = Here.shared.play(urls, start: start)
+                guard let t = await self.sending(mine, { Here.shared.play(urls, start: start) }) else { return }
+                let e = await t.value
                 if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }
                 return await self.done(mine, e, started)
             }
             let files = Etad.opened(urls)
-            guard await MainActor.run(body: { self.asked == mine }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
-            let e = send(files, start)
+            guard let t = await self.sending(mine, { send(files, start) }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
+            let e = await t.value
             if e == nil, at > 0 { _ = Etad.ask("play seek \(at)") }
             await self.done(mine, e, started)
         }
     }
+    /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
+    private func sending(_ mine: Int, _ job: @escaping @Sendable () -> String?) -> Task<String?, Never>? {
+        guard asked == mine else { return nil }
+        let t = Task.detached { job() }
+        moving = Task { _ = await t.value }
+        return t
+    }
     /// `starting` ends when the status shows the song, so that Stop doesn't flicker.
     private func done(_ mine: Int, _ e: String?, _ started: @MainActor () -> Void) async {
-        if let e { message = e } else { started() }
+        if let e { message = e; if asked == mine, player == nil { stopped = starting } } else { started() }
         await poll()?.value
         if asked == mine { starting = nil }
     }
@@ -306,14 +314,15 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
     func play(album: [URL], from: Int) {
         if let at = tracks.indices.first(where: { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) }) { return play(row: at + from) }
-        loading += 1
+        loading += 1; asked += 1; starting = nil   // the last click counts, also if its files are slow
+        let mine = asked
         Task.detached {
             let new = sideBySide(album, Track.init)
             await MainActor.run {
                 self.loading -= 1
                 self.tracks += new
                 self.save()
-                self.play(row: self.tracks.count - new.count + from)
+                if self.asked == mine { self.play(row: self.tracks.count - new.count + from) }
             }
         }
     }
@@ -333,9 +342,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// An output of this Mac is other programs' again. A song on its way doesn't start.
     func stop() {
-        stopped = starting ?? playing
+        stopped = starting ?? playing ?? stopped
         status["player"] = nil; asked += 1; starting = nil
-        moving = sent("play stop")   // the next song waits for it
+        moving = sent("play stop", after: moving)   // the next song waits for it
     }
 
     func playPause(selected: Int?) {

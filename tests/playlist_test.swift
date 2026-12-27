@@ -140,6 +140,33 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         now(2); await z.poll()?.value
         try await sends(5, "without Stop the next one follows"); check(began.last == 3, "the right one")
 
+        // Quick clicks while the service or the NAS is slow: the last one counts. The service here is one with a state.
+        final class Slow: @unchecked Sendable {
+            let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false
+            func ask(_ c: String) -> [String: Any] {
+                if c == "play stop" { let d = l.withLock { stops.isEmpty ? 0 : stops.removeFirst() }; usleep(UInt32(d * 1e6)); l.withLock { log.append("stop"); at = -1 } }
+                return l.withLock { c == "status" && at >= 0 ? ["ok": true, "player": ["state": "playing", "index": at + 1, "position_s": 1.0, "duration_s": 99.0]] : ["ok": true] }
+            }
+            func send(_ f: [(name: String, fd: Int32)], _ i: Int) -> String? { f.forEach { close($0.fd) }; usleep(UInt32(sending * 1e6)); return l.withLock { if fails { return "no" }; log.append("start \(i)"); at = i; return nil } }
+        }
+        func clicked() async throws -> (Player, Slow) {
+            UserDefaults.standard.removeObject(forKey: "playlist"); let p = Player(), s = Slow(); p.watched = true; p.send = { s.send($0, $1) }; p.ask = { s.ask($0) }
+            try await Task.sleep(nanoseconds: 100_000_000); p.tracks = (0..<4).map { _ in add2() }; return (p, s)
+        }
+        func add2() -> Track { var t = Track(URL(fileURLWithPath: a)); t.playable = true; return t }
+        func pause(_ s: Double) async throws { try await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.2); p.stop(); try await pause(0.8)
+            check(s.log == ["start 2", "stop"] && !p.busy && p.next(nil) == 2, "Stop while a song is handed over stops it: \(s.log)") }
+        do { let (p, s) = try await clicked(); p.play(row: 1); try await pause(0.3); s.stops = [0.5, 0]; p.stop(); p.play(row: 2); p.stop(); p.play(row: 3); try await pause(1)
+            check(s.log.last == "start 3" && s.at == 3, "a slow stop doesn't end the song after the next one: \(s.log)"); p.stop(); p.stop(); check(p.next(nil) == 3, "Stop twice forgets nothing") }
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); p.stop(); s.fails = true; p.playPause(selected: nil); try await pause(0.4)
+            check(!p.busy && p.next(nil) == 2, "a Play that failed starts the same song again") }
+        do { let (p, s) = try await clicked(), pipe = dir.appendingPathComponent("album.wav"); mkfifo(pipe.path, 0o600); p.play(album: [pipe], from: 0); p.stop(); p.message = nil
+            await Task.detached { release(pipe.path) }.value; try await wait("an album from the NAS is read") { p.loading == 0 }
+            check(p.message == nil && !p.busy && s.log == ["stop"], "it doesn't start after a Stop") }   // it can't be played: play(row:) would say so
+        do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }
+        UserDefaults.standard.removeObject(forKey: "playlist")
+
         let t0 = Date(), same = sideBySide(Array(0..<64)) { i -> Int in usleep(50_000); return i }
         check(same == Array(0..<64) && -t0.timeIntervalSinceNow < 1.5, "64 slow answers take the time of a few, in order")
         check(Etad.opened([URL(fileURLWithPath: a), dir.appendingPathComponent("none.wav")]).map { $0.fd >= 0 } == [true, false], "a missing file keeps its place")
