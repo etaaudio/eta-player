@@ -390,7 +390,7 @@ static void test_release(void)
     w = rel_says(&r, "beta-os", "1.2.3", "sending", "1.3.0", 42, ""); assert(strstr(w.title, "1.3.0") && strstr(w.title, " 42%") && !w.button && w.busy);
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
-    r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "by hand"));
+    r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
     assert(rel_repo("beta-os") && !rel_repo("lyte-os") && !rel_runs("") && !rel_runs("done") && rel_runs("writing"));
     assert(rel_setup(SUMS, "1.2.0", false, sum, name) && rel_setup(SUMS, "1.2.0", true, sum, name) && !strcmp(name, "ETA-1.2.0-windows-setup.exe") && !rel_setup(SUMS, "1.2.1", true, sum, name));   /* one installer, as up to 2.0.3 */
     static const char *const TWO = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-2.1.0-windows-setup-tester-driver.exe\nfedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  ETA-2.1.0-windows-setup.exe\n";

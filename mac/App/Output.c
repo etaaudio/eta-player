@@ -240,10 +240,10 @@ static bool take_device(void)
     give_back();
     D.d = d;
     pid_t who = -1, me = getpid();
-    if (!get(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) && who != -1 && who != me) { FAIL("Another program uses %s. Close it, then press play.", dev); return false; }
+    if (!get(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) && who != -1 && who != me) { FAIL("Another app is using %s. Close it, then press play.", dev); return false; }
     who = me;
     if (set(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) || get(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) || who != me) {
-        FAIL("macOS doesn't let ETA Player use %s by itself.", dev);
+        FAIL("macOS doesn't let ETA Player take full control of %s. Choose another device under Play To.", dev);
         return false;
     }
     D.hog = true;
@@ -343,22 +343,22 @@ static bool play(void)
     get(D.stream, AT(kAudioStreamPropertyLatency, ALL), &in_stream, sizeof in_stream);
     AudioDeviceIOProcID io = NULL;
     pthread_t t;
-    if (!ring_open()) { FAIL("There isn't enough memory to play."); return true; }
+    if (!ring_open()) { FAIL("There isn't enough memory to play this song."); return true; }
     S.tail = R.frames + late + 2 * buffer + safe + in_stream + in_filter();
     while (feed()) {}
-    if (pthread_create(&t, NULL, feeder, NULL)) { free(R.b); FAIL("ETA Player couldn't start a thread."); return true; }
+    if (pthread_create(&t, NULL, feeder, NULL)) { free(R.b); FAIL("ETA Player couldn't start playing. Quit ETA Player, then open it again."); return true; }
     OSStatus e = AudioDeviceCreateIOProcID(D.d, callback, NULL, &io);
     if (!e) { only_output(io); beat = now_ms(); e = AudioDeviceStart(D.d, io); }
     if (e && convert && !S.mark && !only) only = 48000;   /* it said that it takes this rate, and doesn't start: once more with the one that nearly all take. Until another output is chosen or the window closes */
-    else if (e == kAudioHardwareNotRunningError) FAIL("%s doesn't start. Turn it off and on again, or unplug it for a moment, then press play.", dev);
-    else if (e) FAIL("%s doesn't work (macOS's error %d).", dev, (int)e);
+    else if (e == kAudioHardwareNotRunningError) FAIL("%s didn't start. Turn it off and on, or unplug it and plug it in again. Then press play.", dev);
+    else if (e) FAIL("%s doesn't work (macOS error %d).", dev, (int)e);
     else { pthread_mutex_lock(&turn); trouble[0] = 0; shows(); pthread_mutex_unlock(&turn); }
     for (int k = 0; !e && !over(); k++) {
         if (k % 25 == 0) {
             UInt32 alive = 0;
             Float64 rate = 0;
             if (get(D.d, AT(kAudioDevicePropertyDeviceIsAlive, ALL), &alive, sizeof alive) || !alive) { FAIL("%s isn't connected.", dev); break; }
-            if (!get(D.d, AT(kAudioDevicePropertyNominalSampleRate, ALL), &rate, sizeof rate) && rate != S.out) { FAIL("Another program changed the sample rate of %s. Press play to go on.", dev); break; }
+            if (!get(D.d, AT(kAudioDevicePropertyNominalSampleRate, ALL), &rate, sizeof rate) && rate != S.out) { FAIL("Another app changed the sample rate of %s. Press play to continue.", dev); break; }
             read_volume();
         }
         rest(20);
@@ -478,14 +478,14 @@ int out_process(const char *uid)
         if (by_c && song_bits(p) > 24 && converted(p, r)) continue;
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
-        else if (dop) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
-        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s is set to %g kHz only", dev, only / 1000.0);
-        else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
+        else if (dop) snprintf(why, sizeof why, "%s can't play DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s can only play %g kHz now", dev, only / 1000.0);
+        else snprintf(why, sizeof why, "%s can't play %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
         pthread_mutex_lock(&turn);
         bool still = player_want(&p2, &r2) && p2 == p && r2 == r;   /* else the user went on meanwhile */
         if (still) player_unplayable(why);
         pthread_mutex_unlock(&turn);
-        if (still) say("%s. The song was skipped.%s", why, dop ? "" : convert ? " It couldn't be converted either." : " To play it, turn on Convert When Needed under Play To.");
+        if (still) say("%s. The song was skipped.%s", why, dop ? "" : convert ? " ETA Player couldn't convert it either." : " To play it, turn on Convert When Needed under Play To.");
     }
     give_back();
     done = true;

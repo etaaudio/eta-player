@@ -164,10 +164,10 @@ static int fetch(const wchar_t *host, const wchar_t *path, char **out, size_t mo
         DWORD got = 0, put = 0;
         if (!WinHttpReadData(r, part, 65536, &got)) goto end;   /* cut off */
         if (!got) break;
-        if (len + got > most) { *why = L"The file is far too large."; goto end; }
+        if (len + got > most) { *why = L"The file is too large to be an update."; goto end; }
         if (f) {
             BCryptHashData(hash, (PUCHAR)part, got, 0);
-            if (!WriteFile(f, part, got, &put, NULL) || put != got) { *why = L"The file couldn't be saved on this PC."; goto end; }
+            if (!WriteFile(f, part, got, &put, NULL) || put != got) { *why = L"Couldn't save the file on this PC."; goto end; }
         } else {
             char *b = realloc(buf, len + got + 1);
             if (!b) goto end;
@@ -191,8 +191,8 @@ end:
 }
 static void refused(answer *a, int code, const wchar_t *why)
 {
-    if (code == 403 || code == 429) wcscpy(a->error, L"GitHub is busy for your internet connection. Try again later.");
-    else if (code) swprintf(a->error, N(a->error), L"GitHub refused to answer (%d). Try again later.", code); else swprintf(a->error, N(a->error), L"%ls", why);
+    if (code == 403 || code == 429) wcscpy(a->error, L"GitHub got too many requests from your internet connection. Try again later.");
+    else if (code) swprintf(a->error, N(a->error), L"GitHub sent an error (%d). Try again later.", code); else swprintf(a->error, N(a->error), L"%ls", why);
 }
 
 /* Speakers (ETA), the beta driver, is on this PC: ETA's install.ps1 notes its certificate. */
@@ -231,7 +231,7 @@ static void give(answer *a, const char *command, const char *path)
 {
     char c[3 * LONG_PATH + 40], r[1024];
     snprintf(c, sizeof c, "%s %s", command, path);
-    if (ask_within(60000, c, r, sizeof r)) wcscpy(a->error, L"ETA's service isn't running.");
+    if (ask_within(60000, c, r, sizeof r)) wcscpy(a->error, L"ETA's background service isn't running.");
     else if (!jbool(r, "ok") && !jstr(r, "error", a->error, N(a->error))[0]) wcscpy(a->error, L"The update failed.");
     else if (a->kind == LOOK) jraw(r, "version", a->version, sizeof a->version);
 }
@@ -257,11 +257,11 @@ static DWORD WINAPI get(void *arg)
     swprintf(dir + n, N(dir) - n, L"ETA %ls", id);
     swprintf(a->file, N(a->file), L"%ls\\%hs", dir, a->name);
     HANDLE f = n && CreateDirectoryW(dir, NULL) ? CreateFileW(a->file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) : INVALID_HANDLE_VALUE;
-    if (f == INVALID_HANDLE_VALUE) { wcscpy(a->error, L"The file couldn't be saved on this PC."); goto done; }
+    if (f == INVALID_HANDLE_VALUE) { wcscpy(a->error, L"Couldn't save the file on this PC."); goto done; }
     swprintf(path, N(path), L"/%hs/releases/download/v%hs/%hs", a->repo, a->version, a->name);
     int c = fetch(HOST, path, NULL, MOST, f, sum, NULL, &why);
     CloseHandle(f);
-    if (c != 200) { if (c) swprintf(a->error, N(a->error), L"GitHub didn't give the file (%d). Try again later.", c); else wcscpy(a->error, why); }
+    if (c != 200) { if (c) swprintf(a->error, N(a->error), L"Couldn't download the file (GitHub error %d). Try again later.", c); else wcscpy(a->error, why); }
     else {
         for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", sum[i]);
         if (strcmp(hex, a->sum)) wcscpy(a->error, L"The download is damaged. Try again.");
@@ -342,7 +342,7 @@ static void rx_answer(answer *a)
         r->getting = false;
         utf8(a->error, r->error, sizeof r->error);
         if (!a->error[0]) { r->started = true; r->found = REL_NONE; }
-    } else if (a->error[0]) say(L"The receiver can't be updated with this file", a->error, NULL);
+    } else if (a->error[0]) say(L"This file can't update the receiver", a->error, NULL);
     else if (a->kind == START) { *r = (rel_rx){ .started = true }; panel_show(true); }
     else {
         char system[60], now[40], v[40];
@@ -351,7 +351,7 @@ static void rx_answer(answer *a)
         jraw(status_j, "rx_version", now, sizeof now);
         jstr(status_j, "receiver", name, N(name));
         strcpy(v, a->version);
-        if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops, and the receiver restarts. It takes about a minute. If the new version doesn't work, the old one comes back by itself.",
+        if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
                                                                        wide(rel_system(system), os, N(os)), now, v), L"Stop Music and Update")) { a->kind = START; on_thread(dropped_file, a); return; }
     }
     free(a);
@@ -361,16 +361,16 @@ void update_answer(LPARAM lp)
     answer *a = (answer *)lp;
     if (a->rx) { rx_answer(a); return; }
     if (a->kind == GET) {
-        if (a->error[0]) say(L"Couldn't get the update", a->error, NULL);
+        if (a->error[0]) say(L"Couldn't download the update", a->error, NULL);
         else if ((INT_PTR)ShellExecuteW(win, L"open", a->file, NULL, NULL, SW_SHOWNORMAL) > 32) DestroyWindow(win);   /* the installer replaces this program */
         else say(L"Couldn't open the installer", L"Nothing was changed.", NULL);
     } else if (a->error[0]) say(L"Couldn't check for updates", a->error, NULL);
     else if (!a->version[0]) say(L"ETA is up to date", F(L"You have version %hs.", PLAYER_VERSION), NULL);
-    else if (a->nothing) say(F(L"ETA %hs is available", a->version), F(L"It has no installer for Windows. You have version %hs.", PLAYER_VERSION), NULL);
-    else if (say(F(L"ETA %hs is available", a->version), F(L"%lsYou have version %hs.\n\nETA Player closes and the installer opens. Windows asks for permission, and the music stops for a moment. Pairing and settings stay.",
-                                                              a->test ? L"It is a test version. " : L"", PLAYER_VERSION), L"Install")) {
+    else if (a->nothing) say(F(L"ETA %hs is available", a->version), F(L"There is no installer for Windows. You have version %hs.", PLAYER_VERSION), NULL);
+    else if (say(F(L"ETA %hs is available", a->version), F(L"%lsYou have version %hs.\n\nETA Player closes and the installer opens. Windows asks for your permission. The music stops for a moment. Your pairing and settings stay.",
+                                                              a->test ? L"This is a test version. " : L"", PLAYER_VERSION), L"Install")) {
         if (!panel_updating()) { busy = on_thread(get, a); return; }
-        say(L"The receiver is being updated", L"Wait until that is done, then update ETA.", NULL);
+        say(L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
     }
     free(a);
     busy = false;

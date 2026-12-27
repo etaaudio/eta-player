@@ -234,7 +234,7 @@ static void listen_for_keys(const shelf *s)
             continue;
         }
         todo[i] = 0; left--;
-        swprintf(t, N(t), L"Listening for keys, %d of %d", many - left, many); doing(t);
+        swprintf(t, N(t), L"Finding musical keys, %d of %d", many - left, many); doing(t);
         said = true;
         for (int j = 0; j < 3 && !stop; j++) {
             const song *g = unheard(&s->a[i], j);
@@ -301,7 +301,7 @@ static void look_through(int what)
         if (is) eta_look(px, 2, &e);
         keep_look(&K, s->a[i].id, is ? (look){ e.hue, e.light, true } : (look){ -1, 0, false }, is ? e.small : NULL);
         unsaved = some = true;
-        if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
+        if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Finding cover colors, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
     }
     if (some) publish();
     if (unsaved) save();
@@ -312,7 +312,7 @@ static void look_through(int what)
         for (int j = 0; j < s->a[i].n && j < 3 && !stop; j++) {
             const song *g = s->a[i].songs[j];
             if (g->heard || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-            swprintf(t, N(t), L"Listening for tempo, %d of %d", i + 1, s->n); doing(t);
+            swprintf(t, N(t), L"Finding tempos, %d of %d", i + 1, s->n); doing(t);
             hear(g);
             unsaved = some = true;
         }

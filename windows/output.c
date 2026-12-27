@@ -258,10 +258,10 @@ static bool wasapi_takes(form f, void *with)
 }
 static void wasapi_fail(HRESULT hr)
 {
-    if (hr == AUDCLNT_E_DEVICE_IN_USE) FAIL("Another program uses %s. Close it, then press play.", dev);
-    else if (hr == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) FAIL("Windows doesn't let programs use %s directly. In its Properties, under Advanced, allow applications to take exclusive control.", dev);
+    if (hr == AUDCLNT_E_DEVICE_IN_USE) FAIL("Another app is using %s. Close it, then press play.", dev);
+    else if (hr == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) FAIL("Windows doesn't let apps take control of %s. Open its Properties in Windows. Under Advanced, allow applications to take exclusive control.", dev);
     else if (hr == AUDCLNT_E_DEVICE_INVALIDATED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) FAIL("%s isn't connected.", dev);
-    else FAIL("%s doesn't work (Windows' error 0x%08lx).", dev, (unsigned long)hr);
+    else FAIL("%s doesn't work (Windows error 0x%08lx).", dev, (unsigned long)hr);
 }
 /* Plays until over() or a failure. false: it doesn't take this format. */
 static bool wasapi_play(void)
@@ -301,7 +301,7 @@ static bool wasapi_play(void)
         beat = awake_ms();
         if (runs && WaitForSingleObject(ready, 2000) != WAIT_OBJECT_0) {   /* unplugged, or the driver stands still */
             hr = IMMDevice_GetState(d, &state);
-            if (FAILED(hr) || state != DEVICE_STATE_ACTIVE) wasapi_fail(AUDCLNT_E_DEVICE_INVALIDATED); else FAIL("%s stopped taking music.", dev);
+            if (FAILED(hr) || state != DEVICE_STATE_ACTIVE) wasapi_fail(AUDCLNT_E_DEVICE_INVALIDATED); else FAIL("%s stopped playing.", dev);
             break;
         }
         if (FAILED(hr = IAudioRenderClient_GetBuffer(r, n, &to))) { wasapi_fail(hr); break; }
@@ -417,7 +417,7 @@ static bool asio_play(void)
         t[255] = 0;
         MultiByteToWideChar(CP_ACP, 0, t, -1, w, N(w));
         char u[800];
-        FAIL("%s didn't start. Is the device connected, and free? %.300s", dev, utf8(w, u, sizeof u));
+        FAIL("%s didn't start. Check that it is connected and that no other app is using it. %.300s", dev, utf8(w, u, sizeof u));
         goto out;
     }
     if (A.a->v->channels(A.a, &in, &out) || out < 2) { FAIL("%s has no stereo output.", dev); goto out; }
@@ -426,40 +426,40 @@ static bool asio_play(void)
     if (!dsd) { uint32_t has = 0; for (int i = 0; i < CONV_RATES; i++) has |= (uint32_t)!A.a->v->can_rate(A.a, CONV_RATE[i]) << i; rates = has; }
     long e = A.a->v->can_rate(A.a, rate);
     if (!e) e = A.a->v->set_rate(A.a, rate);
-    if (e == -1000 || e == -999) { FAIL("%s isn't connected, or another program uses it.", dev); goto out; }   /* no other song would play either */
+    if (e == -1000 || e == -999) { FAIL("%s isn't connected, or another app is using it.", dev); goto out; }   /* no other song would play either */
     if (e) { takes = false; refused = S.out; goto out; }
     for (int i = 0; !A.a->v->rate(A.a, &now) && fabs(now - rate) > 1 && i < 20; i++) pump(50);   /* some take a moment */
     if (fabs(now - rate) > 1) { takes = false; refused = S.out; goto out; }
     for (int c = 0; c < 2; c++) {
         asio_channel ch = { .channel = c };
-        if (A.a->v->channel(A.a, &ch)) { FAIL("%s doesn't describe its outputs.", dev); goto out; }
+        if (A.a->v->channel(A.a, &ch)) { FAIL("%s didn't say which outputs it has.", dev); goto out; }
         if (!asio_takes(ch.type, S.q)) { takes = false; goto out; }
         A.type[c] = ch.type;
         A.b[c].channel = c;
     }
-    if (A.a->v->sizes(A.a, &least, &most, &best, &step) || best < 1 || (dsd && best % 32)) { if (dsd) takes = false; else FAIL("%s gave no buffer size.", dev); goto out; }
+    if (A.a->v->sizes(A.a, &least, &most, &best, &step) || best < 1 || (dsd && best % 32)) { if (dsd) takes = false; else FAIL("%s didn't give a buffer size.", dev); goto out; }
     A.n = (uint32_t)(dsd ? best / 32 : best);
     S.tail = 3 * A.n + in_filter();
     if (!(A.mem = malloc((size_t)A.n * 8))) { FAIL("Not enough memory."); goto out; }
-    if (A.a->v->make(A.a, A.b, 2, best, &calls)) { FAIL("%s didn't take the music.", dev); goto out; }
+    if (A.a->v->make(A.a, A.b, 2, best, &calls)) { FAIL("%s didn't accept the music.", dev); goto out; }
     made = true;
     uint8_t mark = S.mark;
     quiet(S.q, A.mem, 0, A.n, &mark);   /* it may play one half before it asks for the first: zeros would be a thump in DSD */
     for (int h = 0; h < 2; h++) for (int c = 0; c < 2; c++) asio_put(A.type[c], S.q, A.mem, c, A.b[c].half[h], A.n);
     A.ready = !A.a->v->ready(A.a);
-    if (A.a->v->start(A.a)) { FAIL("%s didn't start playing. Another program may use it.", dev); goto out; }
+    if (A.a->v->start(A.a)) { FAIL("%s didn't start playing. Another app may be using it.", dev); goto out; }
     started();
     LONG was = 0;
     ULONGLONG moved = awake_ms();
     while (!over() && !A.again) {
         pump(10);
         if (A.turns != was) { was = A.turns; moved = beat; }
-        else if (beat - moved > 3000) { FAIL("%s stopped taking music. Is the device still connected?", dev); break; }
+        else if (beat - moved > 3000) { FAIL("%s stopped playing. Check that it is still connected.", dev); break; }
     }
     if (A.again) {
         often = awake_ms() - since < 5000 ? often + 1 : 0;
         since = awake_ms();
-        if (often > 3) { often = 0; FAIL("%s keeps starting anew. Look at its own settings.", dev); }
+        if (often > 3) { often = 0; FAIL("%s keeps restarting. Check its settings.", dev); }
     }
     A.a->v->stop(A.a);
 out:
@@ -577,13 +577,13 @@ int out_process(const wchar_t *id)
         if (by_c && song_bits(p) > 24 && converted(p, r, by_asio)) continue;
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
-        else if (dop) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
-        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s is set to %g kHz only", dev, only / 1000.0);
-        else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
+        else if (dop) snprintf(why, sizeof why, "%s can't play DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s can only play %g kHz now", dev, only / 1000.0);
+        else snprintf(why, sizeof why, "%s can't play %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
         EnterCriticalSection(&turn);
         if (player_want(&p2, &r2) && p2 == p && r2 == r) {   /* else the user went on meanwhile */
             if (p == ETA_PHYS_DSD32) player_dop();
-            else { player_unplayable(why); say("%s. The song was skipped.%s", why, dop ? "" : convert ? " It couldn't be converted either." : " To play it, turn on Convert When Needed under Play To."); }
+            else { player_unplayable(why); say("%s. The song was skipped.%s", why, dop ? "" : convert ? " ETA Player couldn't convert it either." : " To play it, turn on Convert When Needed under Play To."); }
         }
         LeaveCriticalSection(&turn);
     }
@@ -708,7 +708,7 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     EnterCriticalSection(&one);
     bool status = !strcmp(cmd, "status"), had = child != NULL;
     if (!child && !strncmp(cmd, "play files ", 11) && !launch()) {
-        snprintf(out, cap, "{\"ok\":false,\"error\":\"ETA Player couldn't start its second process\"}");
+        snprintf(out, cap, "{\"ok\":false,\"error\":\"ETA Player couldn't start playing. Quit ETA Player, then open it again.\"}");
         LeaveCriticalSection(&one);
         return 0;
     }
@@ -721,8 +721,8 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
     if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */
-    else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
-    else if (child && status && jbool(all, "stuck")) lose("the driver doesn't answer. Unplug the device and plug it in again, then press play.");
+    else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
+    else if (child && status && jbool(all, "stuck")) lose("the device isn't responding. Unplug it and plug it in again. Then press play.");
     if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
     if (child) snprintf(out, cap, "%s", all);
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);

@@ -59,7 +59,7 @@ final class SystemParts: ObservableObject {
     func uninstall() {
         let a = NSAlert()
         a.messageText = "Uninstall ETA?"
-        a.informativeText = "This removes the ETA output, its background service, the eta and eta-tui commands, this Mac's pairing and ETA Player. The receiver keeps its own pairing list. BAE, if installed, stays."
+        a.informativeText = "This removes ETA Player, the ETA output, the background service, the eta and eta-tui commands, and this Mac's pairing. Your receiver keeps its list of paired computers. If you have BAE, it stays."
         a.addButton(withTitle: "Uninstall")
         a.addButton(withTitle: "Cancel")
         a.buttons[0].hasDestructiveAction = true

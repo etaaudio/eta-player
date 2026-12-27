@@ -11,9 +11,9 @@ enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
-    { L"Unpack", L"Take music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"MP3s that are there twice move out of the way", L"tidyDoubles" },
-    { L"Merge", L"Albums split over several folders become one", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names and numbers", L"tidyFix" },
-    { L"Sort", L"Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks Discogs and MusicBrainz for the missing ones", L"tidyCovers" } };
+    { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
+    { L"Merge", L"Puts albums split over several folders together", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names and numbers", L"tidyFix" },
+    { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks Discogs and MusicBrainz for missing covers", L"tidyCovers" } };
 typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
 typedef struct { char **f; int n; uint8_t *body; size_t size; } answer;
 typedef enum { IDLE, LOOKING, REVIEW, DOING } state;
@@ -129,7 +129,7 @@ static void next_step(bool skip)
     items_free();
     if (step == SORT && part < 2 && !skip) part++;
     else { part = done_n = 0; while (++step < STEPS && !on[step]) wcscpy(result[step], L"Skipped"); }
-    if (step == STEPS) { finish(L"Finished", L"Nothing runs until you press Start"); return; }
+    if (step == STEPS) { finish(L"Finished", L"Nothing changes until you press Start"); return; }
     wcscpy(head, STEP[step].name); wcscpy(count, L"Reading the folder");
     if (!keep_note) note[0] = 0;
     keep_note = false;
@@ -203,9 +203,9 @@ static void start(void)
     bool any = false;
     for (int i = 0; i < STEPS; i++) { any |= on[i]; result[i][0] = 0; }
     note[0] = 0;
-    if (!folder[0]) { wcscpy(head, L"Choose a folder first"); again(); return; }
-    if (!any) { wcscpy(head, L"Switch on a step first"); again(); return; }
-    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta can't be started"); again(); return; }
+    if (!folder[0]) { wcscpy(head, L"First, choose a folder"); again(); return; }
+    if (!any) { wcscpy(head, L"First, switch on a step"); again(); return; }
+    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); again(); return; }
     step = -1; opened = stopping = moved_any = false;
     next_step(false);
 }
@@ -228,14 +228,14 @@ static void do_it(void)
         else if (step == FIX) ORDER("write", l);
         else if (step != COVERS) ORDER("move", step == DOUBLES ? "dupes" : step == MERGE ? "merges" : LIST[part], ticked == rows ? "all" : l);
         wcscpy(count, step == COVERS ? L"Saving" : step == UNPACK ? L"Unpacking" : step == FIX ? L"Writing" : L"Moving");
-        if (wait_for) enter(DOING); else { wcscpy(note, L"That was too long a list. Tick fewer."); again(); }
+        if (wait_for) enter(DOING); else { wcscpy(note, L"The list is too long. Select fewer items."); again(); }
     }
     free(l);
 }
 static const wchar_t *reason(const char *r)
 {
-    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"Some couldn't be looked up: MusicBrainz is busy, or there is no internet. Try those again later." }, { "no-key", L"Without your own key, Discogs isn't asked. Discogs Key\u2026 adds one." },
-        { "key-refused", L"Discogs refuses your key." }, { "no-folder", L"The folder isn't there." }, { "unread", L"Some of the folder can't be read, so nothing is moved." } };
+    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later." }, { "no-key", L"To search Discogs too, add your own key with the Discogs Key button." },
+        { "key-refused", L"Discogs doesn't accept your key." }, { "no-folder", L"Can't find the folder." }, { "unread", L"Nothing was moved, because some of the folder can't be read." } };
     for (size_t i = 0; i < N(R); i++) if (!strcmp(R[i].r, r)) return R[i].t;
     return F(L"It didn't work (%ls).", W(r));
 }
@@ -251,12 +251,12 @@ static void ended(char **f, int n)   /* an order did */
     if (!ok && strcmp(why, "not-all") && strcmp(why, "stopped") && strcmp(why, "not-open") && !(note[0] && !strcmp(why, "not-moved"))) lstrcpynW(note, reason(why), N(note));
     if (wait_for) return;
     if (stopping) {
-        const wchar_t *more = is == DOING && step != COVERS && step != UNPACK && !ok ? L"All that had moved is back in its place" : is == DOING ? L"What was done before stays" : L"Nothing was changed in this step";
+        const wchar_t *more = is == DOING && step != COVERS && step != UNPACK && !ok ? L"All moved files are back in their place" : is == DOING ? L"Earlier changes stay" : L"Nothing was changed in this step";
         wcscpy(result[step], L"Stopped");
         finish(L"Stopped", more);
         return;
     }
-    if (!strcmp(o, "undo")) { moved_any = ok; finish(ok ? L"Undone" : L"Not undone", ok ? count : L""); return; }
+    if (!strcmp(o, "undo")) { moved_any = ok; finish(ok ? L"Undone" : L"Couldn't undo", ok ? count : L""); return; }
     if (is == DOING) {
         if (!ok && step != COVERS && step != UNPACK) { enter(REVIEW); return; }   /* all is back; the note says why */
         next_step(false);
@@ -267,7 +267,7 @@ static void ended(char **f, int n)   /* an order did */
     for (int i = 0; i < nitems; i++) if (step != COVERS || items[i].pic) items[m++] = items[i];   /* covers: those that were found */
     nitems = m;
     if (!m && closed) { swprintf(result[step], N(result[step]), L"%d can't be opened", closed); next_step(false); return; }
-    if (!m) { if (!done_n) wcscpy(result[step], note[0] ? L"Not all looked at" : L"Nothing to do"); next_step(false); return; }
+    if (!m) { if (!done_n) wcscpy(result[step], note[0] ? L"Not everything was checked" : L"Nothing to do"); next_step(false); return; }
     count[0] = 0;
     enter(REVIEW);
 }
@@ -283,9 +283,9 @@ static void hear(answer *a)
     char **f = a->f;
     int n = a->n;
     if (!eng) return;
-    if (!n) { finish(L"ETA Meta has ended", L"It stopped by itself. Press Start to try again"); return; }
-    if (!strcmp(f[0], "eta-meta")) { if (n < 2 || strcmp(f[1], "1")) finish(L"Please update ETA", L"ETA Player and ETA Meta don't fit together"); }
-    else if (!strcmp(f[0], "at") && n > 3) swprintf(count, N(count), L"%ls%ls of %ls %ls", archive_at, W(f[2]), W(f[3]), !strcmp(f[1], "archives") ? L"archives" : !strcmp(f[1], "files") ? L"files" : !strcmp(f[1], "folders") ? L"folders asked for" : !strcmp(f[1], "written") ? L"songs written" : !strcmp(f[1], "songs") ? L"songs read" : !strcmp(f[1], "moved") ? L"files moved" : L"MP3s compared");
+    if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
+    if (!strcmp(f[0], "eta-meta")) { if (n < 2 || strcmp(f[1], "1")) finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); }
+    else if (!strcmp(f[0], "at") && n > 3) swprintf(count, N(count), L"%ls%ls of %ls %ls", archive_at, W(f[2]), W(f[3]), !strcmp(f[1], "archives") ? L"archives" : !strcmp(f[1], "files") ? L"files" : !strcmp(f[1], "folders") ? L"folders checked" : !strcmp(f[1], "written") ? L"songs written" : !strcmp(f[1], "songs") ? L"songs read" : !strcmp(f[1], "moved") ? L"files moved" : L"MP3s compared");
     else if (!strcmp(f[0], "looks") && n > 3) swprintf(count, N(count), L"%ls of %ls albums", W(f[2]), W(f[3]));
     else if (!strcmp(f[0], "twice") && n > 5) {
         item *i = item_of(atoi(f[1]), true);
@@ -295,7 +295,7 @@ static void hear(answer *a)
         if (i) {
             i->songs = atoi(f[2]); i->doubt = f[3][0]; i->on = !i->doubt;   /* two editions, perhaps: the user has to tick it */
             swprintf(i->head, N(i->head), L"%.140ls, %.140ls", W(f[5]), W(f[4]));
-            swprintf(i->sub, N(i->sub), L"%ls%d file%ls to %.400ls", i->doubt ? strstr(f[3], "years") ? L"Look twice, the years differ. " : L"Look twice, the folders' names differ. " : L"", i->songs, i->songs == 1 ? L"" : L"s", R(f[6]));
+            swprintf(i->sub, N(i->sub), L"%ls%d file%ls to %.400ls", i->doubt ? strstr(f[3], "years") ? L"Check this one: the years differ. " : L"Check this one: the folder names differ. " : L"", i->songs, i->songs == 1 ? L"" : L"s", R(f[6]));
         }
     } else if (!strcmp(f[0], "archive") && n > 7) {
         bool can = !strcmp(f[2], "can"), over = !strcmp(f[2], "left-over");
@@ -305,8 +305,8 @@ static void hear(answer *a)
         if (i) {
             i->songs = 1;
             lstrcpynW(i->head, R(f[7]), N(i->head));
-            if (over) wcscpy(i->sub, L"All its songs are in your folders already. Only the archive moves away");
-            else swprintf(i->sub, N(i->sub), L"%ls%.1f MB%ls%ls", k ? F(L"%d song%ls, ", k, k == 1 ? L"" : L"s") : L"", atof(f[6]) / 1e6, there ? F(L", %d songs are there already", there) : L"", atoi(f[5]) ? L", with zips in it" : L"");
+            if (over) wcscpy(i->sub, L"You already have all its songs. Only the .zip file moves");
+            else swprintf(i->sub, N(i->sub), L"%ls%.1f MB%ls%ls", k ? F(L"%d song%ls, ", k, k == 1 ? L"" : L"s") : L"", atof(f[6]) / 1e6, there ? F(L", %d songs are already there", there) : L"", atoi(f[5]) ? L", with .zip files inside" : L"");
         }
     } else if (!strcmp(f[0], "unpacking") && n > 2) { swprintf(archive_at, N(archive_at), L"Archive %ls of %ls: ", W(f[1]), W(f[2]));
     } else if (!strcmp(f[0], "unpacked") && n > 1) { moved_any = true; swprintf(result[step], N(result[step]), L"%d unpacked", ++done_n);
@@ -316,7 +316,7 @@ static void hear(answer *a)
         if (i) {
             i->songs = atoi(f[2]); i->doubt = f[4][0]; i->on = !i->doubt;
             swprintf(i->head, N(i->head), L"%.140ls, %.140ls", W(f[6]), W(f[5]));
-            swprintf(i->sub, N(i->sub), L"%ls%d of %ls songs, in %.400ls", i->doubt ? L"Look twice, not every song matches. " : L"", i->songs, W(f[3]), R(f[7]));
+            swprintf(i->sub, N(i->sub), L"%ls%d of %ls songs, in %.400ls", i->doubt ? L"Check this one: not every song matches. " : L"", i->songs, W(f[3]), R(f[7]));
         }
     } else if (!strcmp(f[0], "tag") && n > 7) {
         item *of = item_of(atoi(f[1]), false);
@@ -331,7 +331,7 @@ static void hear(answer *a)
             for (int j = 6; j < 8; j++) if (atoi(f[j])) k += (size_t)swprintf(i->sub + k, N(i->sub) - k, L"%ls%ls %d", k ? L", " : L"", j == 6 ? L"number" : L"year", atoi(f[j]));
         }
     } else if (!strcmp(f[0], "wrote") && n > 1) { moved_any = true; swprintf(result[step], N(result[step]), L"%d written", done_n += atoi(f[1]));
-    } else if (!strcmp(f[0], "untagged") && n > 2) { const char *cut = strrchr(f[1], '/'); keep_note = true; swprintf(note, N(note), L"%.100ls stays as it is: %.150ls", W(cut ? cut + 1 : f[1]), W(f[2]));
+    } else if (!strcmp(f[0], "untagged") && n > 2) { const char *cut = strrchr(f[1], '/'); keep_note = true; swprintf(note, N(note), L"%.100ls was not changed: %.150ls", W(cut ? cut + 1 : f[1]), W(f[2]));
     } else if (!strcmp(f[0], "place") && n > 5) {
         item *i = item_of(atoi(f[1]), true);
         if (i) {
@@ -340,7 +340,7 @@ static void hear(answer *a)
             i->songs = 1;
             lstrcpynW(from, R(f[4]), N(from));
             if (!strcmp(f[2], "album")) { lstrcpynW(i->head, R(f[5]), N(i->head)); swprintf(i->sub, N(i->sub), L"%d song%ls, now in %ls", k, k == 1 ? L"" : L"s", from); }
-            else { wcscpy(i->head, from); swprintf(i->sub, N(i->sub), L"%lsto %.300ls", !strcmp(f[2], "aside") ? L"Its tags don't say where. For you to look at, " : !strcmp(f[2], "archive") ? L"In no album's folder, " : !strcmp(f[2], "cover") ? L"This cover lost its album, " : L"", R(f[5])); }
+            else { wcscpy(i->head, from); swprintf(i->sub, N(i->sub), L"%lsto %.300ls", !strcmp(f[2], "aside") ? L"Its tags don't say where it belongs. Moves, for you to check, " : !strcmp(f[2], "archive") ? L"It is not in an album's folder. Moves " : !strcmp(f[2], "cover") ? L"Its album is not here. Moves " : L"", R(f[5])); }
         }
     } else if (!strcmp(f[0], "album") && n > 6 && !strcmp(f[2], "open")) {
         const char *cut = strrchr(f[6], '/');
@@ -352,7 +352,7 @@ static void hear(answer *a)
     } else if (!strcmp(f[0], "moved") && n > 1) swprintf(result[step], N(result[step]), L"%d moved", done_n += atoi(f[1]));
     else if (!strcmp(f[0], "saved")) { static int k; k = wcsstr(result[step], L"saved") ? k + 1 : 1; swprintf(result[step], N(result[step]), L"%d saved", k); }
     else if (!strcmp(f[0], "unmoved") && n > 1) lstrcpynW(note, W(f[1]), N(note));
-    else if (!strcmp(f[0], "undone") && n > 1) { if (atoi(f[1])) swprintf(count, N(count), L"%ls files are back where they were", W(f[1])); else wcscpy(count, L"There was nothing to undo"); }
+    else if (!strcmp(f[0], "undone") && n > 1) { if (atoi(f[1])) swprintf(count, N(count), L"%ls files moved back", W(f[1])); else wcscpy(count, L"There was nothing to undo"); }
     else if (!strcmp(f[0], "done") || !strcmp(f[0], "failed")) ended(f, n);
     again();
 }
@@ -487,17 +487,17 @@ static void switches(view *v, box b)
         text(v, at(r.x + r.w - 128, r.y + 7, 120, 20), now ? L"Looking\u2026" : result[i], 12, REGULAR, RIGHT, fg(0.6f));
     }
     if (is == IDLE && tidy_there()) button(v, at(b.x + 100, b.y + 52 * STEPS + 10, 118, 28), T_KEY, L"Discogs Key\u2026", false);
-    if (is == IDLE) para(v, b.x + 100, b.y + 52 * STEPS + 48, b.w - 108, L"Fix tags and Covers look things up at MusicBrainz, and Covers at Discogs too if you add a key. They send names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
+    if (is == IDLE) para(v, b.x + 100, b.y + 52 * STEPS + 48, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
 }
 static void key_draw(view *v, box b)
 {
-    static const wchar_t *const SAYS[] = { L"One moment\u2026", L"No key is kept yet.", L"A key is kept. Another one takes its place.", L"It works, and is kept.", L"Discogs refuses that key. Nothing was changed.", L"Kept, but Discogs can't be reached now to try it.", L"That didn't work. Please try again." };
+    static const wchar_t *const SAYS[] = { L"One moment\u2026", L"You haven't added a key yet.", L"You have a saved key. A new key replaces it.", L"The key works and is saved.", L"Discogs doesn't accept that key. Nothing was changed.", L"The key is saved, but Discogs can't be reached now to check it.", L"That didn't work. Please try again." };
     static HFONT font;
     static float font_k;
     float x = b.x + 8, w = fminf(b.w - 16, 460), y = b.y, k = v->dpi / 96;
     bool bad = key_is == K_REFUSED || key_is == K_FAILED;
     text(v, at(x, y, w, 24), L"Discogs key", 16, SEMIBOLD, LEFT, fg(1));
-    para(v, x, y + 30, w, L"Discogs has covers that MusicBrainz doesn't. It's free, but everyone needs a key of their own.", 13, REGULAR, LEFT, 2, fg(0.75f));
+    para(v, x, y + 30, w, L"Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.", 13, REGULAR, LEFT, 2, fg(0.75f));
     text(v, at(x, y + 84, w, 20), L"1.  Sign in at Discogs and press \u201cGenerate new token\u201d.", 13, MEDIUM, LEFT, fg(1));
     button(v, at(x, y + 110, 150, 28), T_KEY_WEB, L"Open discogs.com", false);
     text(v, at(x, y + 156, w, 20), L"2.  Copy the token and paste it here.", 13, MEDIUM, LEFT, fg(1));
@@ -522,15 +522,15 @@ static void key_draw(view *v, box b)
     if (key_there) button(v, at(x + 100, y + 230, 110, 32), T_KEY_REMOVE, L"Remove Key", false);
     button(v, at(x + w - 80, y + 230, 80, 32), T_KEY_BACK, L"Back", false);
     text(v, at(x, y + 276, w, 20), SAYS[key_is], 13, MEDIUM, LEFT, bad ? rgba(dark ? 1 : 0.6f, dark ? 0.75f : 0.35f, dark ? 0.3f : 0, 1) : fg(1));
-    para(v, x, y + 304, w, L"Windows keeps it with your other passwords. It is sent to Discogs and to nobody else.", 12, REGULAR, LEFT, 2, fg(0.6f));
+    para(v, x, y + 304, w, L"Windows saves the key with your other passwords. ETA sends it only to Discogs.", 12, REGULAR, LEFT, 2, fg(0.6f));
 }
 static void review(view *v, box b)
 {
     int ticked = 0, files = 0, rows = 0;
     bool pics = step == COVERS;
     for (int i = 0; i < nitems; i++) if (items[i].under) continue; else if (rows++, items[i].on) { ticked++; files += items[i].songs; }
-    text(v, at(b.x + 8, b.y, b.w - 130, 24), pics ? F(L"%d cover%ls found. Untick those that are wrong.", nitems, nitems == 1 ? L"" : L"s") : step == FIX ? L"Only what is missing is added. The originals are kept." : step == UNPACK ? L"Their music goes to Unsorted/Unpacked, to be sorted" : step == DOUBLES ? L"These are there twice. Nothing is deleted." : step == MERGE ? L"These albums are one. Nothing is overwritten." : part == 0 ? L"Each album goes to its artist. Nothing is overwritten." : part == 1 ? L"Covers whose album is elsewhere now" : L"No music in these. They go to Unsorted.", 14, SEMIBOLD, LEFT, fg(1));
-    button(v, at(b.x + b.w - 108, b.y, 100, 24), T_ALL, ticked == rows ? L"Untick All" : L"Tick All", false);
+    text(v, at(b.x + 8, b.y, b.w - 130, 24), pics ? F(L"%d cover%ls found. Clear the ones that are wrong.", nitems, nitems == 1 ? L"" : L"s") : step == FIX ? L"This adds only what is missing. It keeps the originals." : step == UNPACK ? L"The music goes to Unsorted/Unpacked. You can sort it next." : step == DOUBLES ? L"You have two copies of these. Nothing is deleted." : step == MERGE ? L"These folders hold parts of one album. Nothing is overwritten." : part == 0 ? L"Each album moves to its artist's folder. Nothing is overwritten." : part == 1 ? L"The albums of these covers are in another folder" : L"These folders have no music. They move to Unsorted.", 14, SEMIBOLD, LEFT, fg(1));
+    button(v, at(b.x + b.w - 108, b.y, 100, 24), T_ALL, ticked == rows ? L"Clear All" : L"Select All", false);
     box l = { b.x, b.y + 32, b.w, b.h - 32 - 44 };
     int across = pics ? (int)fmaxf(1, (l.w - 14) / 132) : 1;
     float each = pics ? 172 : 48;
@@ -580,8 +580,8 @@ static void paint(void)
     float x = 130, r = 84;
     cd(v, x, 24 + r, r);
     text(v, at(10, 204, 240, 24), head[0] ? head : L"Ready", 16, SEMIBOLD, CENTRE, fg(1));
-    para(v, 20, 230, 220, is == REVIEW ? L"Look at the list, then choose" : count[0] ? count : L"Nothing runs until you press Start", 12, REGULAR, CENTRE, 2, fg(0.65f));
-    para(v, 20, 266, 220, L"Warning: risk of data loss. Keep a backup of your music.", 12, SEMIBOLD, CENTRE, 2, rgba(dark ? 1 : 0.6f, dark ? 0.75f : 0.35f, dark ? 0.3f : 0, 1));
+    para(v, 20, 230, 220, is == REVIEW ? L"Check the list, then choose" : count[0] ? count : L"Nothing changes until you press Start", 12, REGULAR, CENTRE, 2, fg(0.65f));
+    para(v, 20, 266, 220, L"Warning: you could lose music. Make a backup before you start.", 12, SEMIBOLD, CENTRE, 2, rgba(dark ? 1 : 0.6f, dark ? 0.75f : 0.35f, dark ? 0.3f : 0, 1));
     button(v, at(x - 60, 308, 120, 34), T_START, is == IDLE ? L"Start" : stopping ? L"Stopping\u2026" : L"Stop", is == IDLE);
     if (is == IDLE) button(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo Last Move", false);
     if (note[0]) para(v, 20, 388, 220, note, 12, REGULAR, CENTRE, 5, rgba(dark ? 1 : 0.6f, dark ? 0.75f : 0.35f, dark ? 0.3f : 0, 1));
@@ -631,7 +631,7 @@ void tidy_press(int id, int arg)
     case T_START:
         key_close();
         if (is == IDLE) start();
-        else if (is == REVIEW) { wcscpy(result[step], L"Skipped"); finish(L"Stopped", L"What was done before stays"); }
+        else if (is == REVIEW) { wcscpy(result[step], L"Skipped"); finish(L"Stopped", L"Earlier changes stay"); }
         else if (!stopping) { stopping = true; engine_send(eng, "stop", NULL); }
         break;
     case T_SWITCH:
@@ -652,8 +652,8 @@ void tidy_press(int id, int arg)
     case T_UNDO:
         if (is != IDLE || !folder[0]) break;
         key_close();
-        if (MessageBoxW(tidy_win, L"This puts the files of the last move back where they were. Archives go back one at a time.\n\nUndo it?", L"Undo Last Move", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
-        if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta can't be started"); break; }
+        if (MessageBoxW(tidy_win, L"This moves the files from the last move back. It puts back one .zip file at a time.\n\nUndo it?", L"Undo Last Move", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
+        if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); break; }
         note[0] = 0; wait_for = 0; step = -1;
         wcscpy(head, L"Undo"); wcscpy(count, L"Putting files back");
         ORDER("undo", utf8(folder, f, sizeof f));

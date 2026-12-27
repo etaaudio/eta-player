@@ -203,6 +203,7 @@ order half = BY_TEMPO;
 bool covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
+    if (opened()) return false;   /* one album: nothing to sort */
     W_ = fminf(68, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
     if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
@@ -216,8 +217,8 @@ bool covers_order(view *v, float x, float y, float right)
         const wchar_t *name = i == ARTIST_ && sort_by == BY_DATE ? L"Date" : i == BY_TEMPO && half == BY_KEY ? L"Key" : ORDERS[i];
         spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
-        if (i == ARTIST_) wcscpy(s->tip, L"Double-click for the date of release");
-        else if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click for genre and format");
+        if (i == ARTIST_) wcscpy(s->tip, L"Double-click to sort by release date");
+        else if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click to sort by genre and format");
         else if (i == BY_TEMPO && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
         text(v, s->b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
@@ -504,7 +505,7 @@ static void empty(view *v, box b, float below)
     if (!lib || (!none && !query[0] && lib_doing)) { text(v, at(0, y + 40, b.w, 30), lib_doing ? lib_doing : L"", 16, REGULAR, CENTRE, fg(0.6f)); return; }
     icon(v, b.w / 2, y + 20, query[0] && !none ? 0xE721 : 0xE93C, 42, fg(0.5f));
     text(v, at(0, y + 56, b.w, 34), none ? L"No music yet" : query[0] ? F(L"No results for \u201c%ls\u201d", W(query)) : L"No music found", 22, BOLD, CENTRE, fg(1));
-    text(v, at(0, y + 92, b.w, 22), none ? L"Add the folder your music is in, on this PC or on a NAS." : query[0] ? L"Check the spelling or try something else." : L"The library reads FLAC, Apple Lossless, WAV, AIFF, DSF, DFF, MP3, AAC and WMA files.", 14, REGULAR, CENTRE, fg(0.6f));
+    text(v, at(0, y + 92, b.w, 22), none ? L"Add the folder your music is in, on this PC or on a NAS." : query[0] ? L"Check the spelling or try something else." : L"The library can show FLAC, Apple Lossless, WAV, AIFF, DSF, DFF, MP3, AAC and WMA files.", 14, REGULAR, CENTRE, fg(0.6f));
     if (none || query[0]) {
         box a = at(b.w / 2 - 75, y + 130, 150, 34);
         spot_add(v, a, none ? C_ADD : C_QUERY, 0, ROLE_BUTTON, none ? L"Add Folder\u2026" : L"Clear Search");
@@ -838,7 +839,7 @@ static void wheel_draw(view *v, float x, float y, float w)
     round_box(v, b, 20, fg(hue_at >= 0 && is_hot(v, B_KEEP, 0) ? 0.16f : 0.08f));
     spot *s = spot_add(v, b, B_KEEP, 0, ROLE_BUTTON, says);
     s->off = hue_at < 0;
-    wcscpy(s->tip, L"Keep this color, and search on");
+    wcscpy(s->tip, L"Keep this color and add another search word");
     if (hue_at >= 0) bead(v, b.x + 23, y + 20, 7, hints[hue_at].l);
     text(v, at(b.x + 16 + dot, y, tw + 4, 40), says, 14, SEMIBOLD, LEFT, fg(hue_at < 0 ? 0.5f : 1));
 }
@@ -906,7 +907,7 @@ void search_draw(view *v, float right, float top)
     float most = fmaxf(fminf(v->h_ - y - 110 - wh - foot, wheeled ? 240 : 460), 80);
     bub_list = at(x + 12, y + 68 + wh, w - 24, 1e5f);
     bub_tall = bubble_rows(v, x + 12, 0, w - 24, false);
-    const wchar_t *say = bub_tall > 0 || wheeled ? NULL : lib && !lib->nfolders ? L"Add your music folder in the Library first." : query[0] ? L"Nothing found" : NULL;
+    const wchar_t *say = bub_tall > 0 || wheeled ? NULL : lib && !lib->nfolders ? L"First, add your music folder in the Library." : query[0] ? L"Nothing found" : NULL;
     float lh = fminf(bub_tall, most), h = 72 + wh + (lh > 0 ? lh + 12 : say ? 34 : 0) + foot;
     box b = at(x, y, w, h);
     bub_box = b;

@@ -20,7 +20,7 @@ enum Etad {
         let ok = withUnsafePointer(to: &a) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard ok == 0 else { return fail("etad isn't running, or this account isn't an administrator") }
+        guard ok == 0 else { return fail("ETA's background service isn't running, or your account isn't an administrator") }
         _ = (cmd + "\n").withCString { write(fd, $0, strlen($0)) }
         var data = Data()
         var buf = [UInt8](repeating: 0, count: 65536)
@@ -30,7 +30,7 @@ enum Etad {
             data.append(buf, count: n)
             if buf[n - 1] == 10 { break }
         }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? fail("no reply from etad")
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? fail("ETA's background service didn't answer")
     }
 
     static func fail(_ e: String) -> [String: Any] { ["ok": false, "error": e] }
@@ -61,7 +61,7 @@ enum Etad {
         xpc_connection_resume(c)
         defer { xpc_connection_cancel(c) }
         let r = xpc_connection_send_message_with_reply_sync(c, m)
-        guard xpc_get_type(r) == XPC_TYPE_DICTIONARY else { return "etad isn't running" }
+        guard xpc_get_type(r) == XPC_TYPE_DICTIONARY else { return "ETA's background service isn't running" }
         if let e = xpc_dictionary_get_string(r, "error") { return String(cString: e) }
         return nil
     }

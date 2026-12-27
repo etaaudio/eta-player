@@ -55,7 +55,7 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         ck("GitHub's description", described("sha256:\(sum)")?.url.absoluteString == "https://github.com/\(repo)/releases/download/v1.2.0/beta-os-1.2.0.update")
         ck("no checksum there, or no file", described(nil) == nil && described("sha256:") == nil && described("sha256:\(sum)", "x.img") == nil)
         ck("not a description", Releases.described(Data("[1]".utf8), repo: repo, version: s, file: Releases.update) == nil)
-        ck("refused", Releases.refused(403, reset: "1798250000").contains("Try again after ") && Releases.refused(500, reset: nil) == "GitHub refused to answer (500). Try again later.")
+        ck("refused", Releases.refused(403, reset: "1798250000").contains("Try again after ") && Releases.refused(500, reset: nil) == "GitHub sent an error (500). Try again later.")
         func row(_ what: String, _ st: [String: Any] = [:], _ f: Releases.Found? = nil, getting: String? = nil, error: String? = nil, started: Bool = false, want: String) {
             let r = CheckUpdate.row(["rx_system": "beta-os", "rx_version": "1.2.0-beta.2"].merging(st) { $1 }, found: f, checking: false, getting: getting, error: error, started: started)
             let got = "\(r.title) / \(r.note) / \(r.button ?? "-")"
@@ -64,11 +64,11 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         func up(_ s: String, _ v: String = "1.2.0-beta.2") -> [String: Any] { ["rx_version": v, "update": ["state": s, "version": "1.2.0-beta.3", "percent": 42, "error": "It went back."] as [String: Any]] }
         let new = Releases.Found.new(version: "1.2.0-beta.3", test: true, file: .init(url: URL(string: "https://x")!, sha256: "")), c = "Check for Update"
         row("nothing pressed", want: "βETA OS 1.2.0-beta.2 / Installed / \(c)")
-        row("found", [:], new, want: "1.2.0-beta.3 is available / Test version. The music stops for about a minute. / Install")
+        row("found", [:], new, want: "1.2.0-beta.3 is available / This is a test version. The music stops for about a minute. / Install")
         row("found, but the download failed", [:], new, error: "No internet connection.", want: "1.2.0-beta.3 is available / No internet connection. / Install")
-        row("downloading", [:], new, getting: "1.2.0-beta.3", want: "Updating to 1.2.0-beta.3… / Downloading it / -")
-        row("sending", up("sending"), started: true, want: "Updating to 1.2.0-beta.3… 42% / Leave the receiver switched on. / -")
-        row("restarting, from a dropped file", up("restarting"), want: "Updating to 1.2.0-beta.3… / Leave the receiver switched on. / -")
+        row("downloading", [:], new, getting: "1.2.0-beta.3", want: "Updating to 1.2.0-beta.3… / Downloading / -")
+        row("sending", up("sending"), started: true, want: "Updating to 1.2.0-beta.3… 42% / Keep the receiver switched on. / -")
+        row("restarting, from a dropped file", up("restarting"), want: "Updating to 1.2.0-beta.3… / Keep the receiver switched on. / -")
         row("done", up("done", "1.2.0-beta.3"), started: true, want: "βETA OS 1.2.0-beta.3 / Up to date / \(c)")
         row("went back", up("failed"), started: true, want: "βETA OS 1.2.0-beta.2 / It went back. / \(c)")
         row("an older failure", up("failed"), want: "βETA OS 1.2.0-beta.2 / Installed / \(c)")
