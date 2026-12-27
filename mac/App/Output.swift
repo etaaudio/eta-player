@@ -3,6 +3,26 @@
 import CoreAudio
 import Foundation
 
+/// Crossfeed, as in BAE. Each output has its own.
+struct Feed: Codable, Equatable {
+    var on = false, mode = "medium", db = 6.0, hz = 700.0, us = 280.0, res = 6.0, src = 0.0   // res, src: powers of ten, in ohms
+    static let modes = ["light", "medium", "strong", "mono", "resistor", "custom"]
+
+    static func of(_ id: String) -> Feed { UserDefaults.standard.data(forKey: "crossfeed \(id)").flatMap { try? JSONDecoder().decode(Feed.self, from: $0) } ?? Feed() }
+    func keep(_ id: String) { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "crossfeed \(id)") }
+
+    mutating func pick(_ m: String) {
+        mode = m
+        if let d = ["light": 9.5, "medium": 6, "strong": 4.5][m] { (db, hz, us) = (d, 700, 280) }
+    }
+    /// How far below the direct sound the other side is.
+    var below: Double { mode == "mono" ? 0 : mode == "resistor" ? 20 * log10(1 + pow(10, res - src)) : db }
+    var command: String {
+        let plain = mode == "mono" || mode == "resistor"
+        return on ? String(format: "play feed %.3f %.0f %.0f", locale: Locale(identifier: "en_US_POSIX"), below, plain ? 0 : hz, plain ? 0 : us) : "play feed off"
+    }
+}
+
 final class Here: @unchecked Sendable {
     static let shared = Here()
     struct Device: Equatable, Identifiable, Sendable { let id: String, name: String; var screen = false }   // screen: on HDMI or DisplayPort
@@ -58,6 +78,8 @@ final class Here: @unchecked Sendable {
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
+            if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
+            if fresh, Self.precise { _ = talk("play modulator 7", 10_000) }
             if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
@@ -88,8 +110,16 @@ final class Here: @unchecked Sendable {
     /// The one the user wants from this output, whatever the song has. 0: the song's own. A screen may say that it takes 44.1 kHz too, and then is silent. Nothing tells, so a screen starts with 48 kHz.
     static func rate(_ id: String) -> Int {
         let r = UserDefaults.standard.dictionary(forKey: "rates")?[id] as? Int ?? (all().first { $0.id == id }?.screen == true ? 48000 : 0), has = rates(id)
-        return has.isEmpty || has.contains(r) ? r : 0
+        return has.isEmpty || has.contains(r) || dsd(has).contains(r) ? r : 0
     }
+    /// The DSD that fits through these rates as DoP. Whether the device knows DoP nobody says.
+    static func dsd(_ rates: [Int]) -> [Int] { [64, 128, 256].filter { rates.contains($0 * 44100 / 16) || rates.contains($0 * 48000 / 16) } }
+    /// DSD made by BAE's 7th-order modulator, not the 5th-order one.
+    static var precise: Bool { UserDefaults.standard.bool(forKey: "precise") }
+    func precise(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "precise"); _ = talk("play modulator \(on ? 7 : 5)") } }
+
+    /// What is set by the time it is this call's turn counts, as with the volume.
+    func crossfeed() { one.withLock { if let out { _ = talk(Feed.of(out.id).command) } } }
     func rate(_ r: Int) {
         one.withLock {
             guard let out else { return }

@@ -122,8 +122,10 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
         if let to = pl["to_rate"] as? Int, to > 0 {
-            let loud = pl["loud"] as? Int ?? 100, turned = loud < 100 ? "Volume \(loud) % · " : ""
-            return turned + "\(to == r && loud < 100 ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
+            let made = (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
+            if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
+            return made + "\(to == r && (loud < 100 || cross) ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return currentRow.map { tracks[$0].format } ?? bits }

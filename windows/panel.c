@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -23,6 +23,7 @@ static double waiting_until;   /* a request drops out of rx_waiting between two 
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
 static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
+static const wchar_t *FEEDS[4] = { L"Light", L"Medium", L"Strong", L"Mono" };   /* out_feed's */
 static int buffer = 50000, cycle = 500, min_us = 10000, usb, usb_most, rate, dsd_rate, wifi = -1, ahead = -1;
 static double level, ppm;
 static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], notice[300];
@@ -564,8 +565,18 @@ static float inside(view *v, float x, float y, float w)
             text(v, at(x + w - 50, y, 50, 26), F(L"%d %%", loud), 13, REGULAR, RIGHT, fg(0.6f * a));
             y += 36;
         }
-        y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", out_rate() ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES) + 12;
-        if (jbool(s, "dop")) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
+        bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
+        y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
+        if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
+        bool cross = conv && out_feed() > 0;
+        spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones: some of each side reaches the other ear")->on = cross;
+        tile(v, x, y + 3, 0xE7F6);
+        text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
+        switch_box(v, x + w - 34, y + 6, cross);
+        y += 36;
+        if (cross) y = setting_row(v, x, y, w, 0xE7F6, L"Kind", FEEDS[out_feed() - 1], R_CROSSKIND);
+        y += 12;
+        if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
     const wchar_t *more = non > 1 ? F(L" +%d", non - 1) : L"", *more_dacs = ndacon > 1 ? F(L" +%d", ndacon - 1) : L"";
@@ -781,23 +792,31 @@ void panel_nets(char *j)
     else { int r = menu(win, items, ids, k); if (r) run("interface %s", names[r - 1]); }
     free(j);
 }
-/* Where the music goes: the receivers, this PC's outputs, and its ASIO drivers. */
+static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
 void panel_rates(unsigned has)
 {
     static wchar_t t[CONV_RATES][20];
-    const wchar_t *items[CONV_RATES + 1] = { L"Automatic" };
-    int ids[CONV_RATES + 1] = { out_rate() ? 1 : -1 }, k = 1;
+    const wchar_t *items[CONV_RATES + 4] = { L"Automatic" };
+    int ids[CONV_RATES + 4] = { out_rate() ? 1 : -1 }, k = 1;
     for (int i = 0; i < CONV_RATES; i++) if (has >> i & 1 || (int)CONV_RATE[i] == out_rate()) {
         swprintf(t[i], N(t[i]), L"%g kHz", CONV_RATE[i] / 1000.0);
         items[k] = t[i]; ids[k++] = (int)CONV_RATE[i] == out_rate() ? -(int)CONV_RATE[i] : (int)CONV_RATE[i];
     }
+    static const wchar_t *const DSD[3] = { L"DSD64 (DoP)", L"DSD128 (DoP)", L"DSD256 (DoP)" };
+    for (int i = 0; i < 3; i++) {   /* where it fits */
+        int n = 64 << i;
+        bool fits = n == out_rate();
+        for (int j = 0; j < CONV_RATES; j++) fits |= (has >> j & 1) && (CONV_RATE[j] == n * 44100u / 16 || CONV_RATE[j] == n * 48000u / 16);
+        if (fits) { items[k] = DSD[i]; ids[k++] = n == out_rate() ? -n : n; }
+    }
     int r = menu(win, items, ids, k);
     if (!r) return;
     r = r == 1 ? 0 : r;
-    if (r && !setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); }   /* else most songs would be skipped */
+    if (r) converts();   /* else most songs would be skipped */
     out_set_rate(r);
     run("play only %d", r);
 }
+/* Where the music goes: the receivers, this PC's outputs, and its ASIO drivers. */
 void panel_outs(const outs *o)
 {
     static wchar_t t[N(rxs) + N(o->d)][260];
@@ -838,6 +857,21 @@ void panel_click(view *v, int id, int arg)
     case R_OUT: out_list(); break;
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
+    case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
+    case R_CROSS: {
+        int f = out_feed();
+        bool on = f < 0 || !setting(L"convert", 1);
+        out_set_feed(on == (f > 0) ? f : -f);
+        if (on) converts();
+        run("%s", out_feed_words());
+        break;
+    }
+    case R_CROSSKIND: {
+        int ids[4], r;
+        for (int i = 0; i < 4; i++) ids[i] = out_feed() == i + 1 ? -i - 1 : i + 1;
+        if ((r = menu(win, FEEDS, ids, 4))) { out_set_feed(r); run("%s", out_feed_words()); }
+        break;
+    }
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;

@@ -95,6 +95,9 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
+int out_feed(void);                                  /* its crossfeed, as in BAE: 0 off, else 1 to 4: light, medium, strong, mono; below 0: off, and which it was */
+void out_set_feed(int f);
+const char *out_feed_words(void);                    /* the command for it */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */

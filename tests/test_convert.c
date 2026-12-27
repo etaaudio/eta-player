@@ -134,5 +134,75 @@ int main(void)
     assert(conv_before_dop(dop, 5) == 2 && conv_before_dop(dop, 2) == 2 && conv_before_dop(dop + 12, 3) == 0);
     puts("ok   convert: the volume, and at 100 % every sample as it was");
     assert(!conv_open(&c, ETA_PHYS_DSD32, 88200, ETA_PHYS_S24_3, 44100) && !conv_open(&c, ETA_PHYS_S16, 44101, ETA_PHYS_S24_3, 768000));
+    /* DSD as asked for, in the song's kind first; the next lower; then PCM */
+    bool dsd;
+    uint32_t r;
+    assert(conv_try_as(128, 96000, 0, &q, &r, &dsd) && dsd && r == 384000 && conv_try_as(128, 96000, 1, &q, &r, &dsd) && r == 352800 && conv_try_as(128, 44100, 2, &q, &r, &dsd) && dsd && r == 176400);
+    assert(conv_try_as(64, 44100, 2, &q, &r, &dsd) && !dsd && r == 44100 && conv_try_as(0, 44100, 0, &q, &r, &dsd) && !dsd && conv_try_as(96000, 44100, 0, &q, &r, &dsd) && !dsd);
+    assert(conv_dsd_name(176400) == 64 && conv_dsd_name(192000) == 64 && conv_dsd_name(705600) == 256);
+
+    /* the bits hold the tone at half of DSD's range, as on an SACD, and little else up to 20 kHz */
+    for (int kind = 0; kind < 2; kind++) {
+        conv d;
+        enum { RATE = 176400, SEC = RATE / 4 };
+        static uint8_t o[CONV_PIECE * 6];
+        double f[4] = { 1000, 7000, 12000, 19000 }, sum[4][2] = { { 0 } }, t0 = 0;
+        uint64_t from = 0, n = 0;
+        uint8_t last = 0;
+        assert(conv_open(&d, ETA_PHYS_S24_3, 44100, ETA_PHYS_S24_3, RATE));
+        conv_to_dsd(&d, kind);
+        for (uint32_t at = 0; at < 5120 + SEC; at += CONV_PIECE) {
+            uint32_t need = conv_need(&d, CONV_PIECE);
+            for (uint32_t i = 0; i < need; i++, from++) for (int e = 0; e < 2; e++) put(d.raw + 6 * i + 3 * e, ETA_PHYS_S24_3, 0.5 * sin(2 * PI * 1000 * (double)from / 44100));
+            conv_run(&d, d.raw, need, o, CONV_PIECE, 1);
+            for (uint32_t i = 0; i < CONV_PIECE; i++) {
+                assert(o[6 * i + 2] == o[6 * i + 5] && (!last || o[6 * i + 2] == (uint8_t)~last));
+                last = o[6 * i + 2];
+                if (at + i < 5120 || n >= (uint64_t)SEC * 16) continue;
+                for (int b = 15; b >= 0; b--, n++) {
+                    double y = (o[6 * i + b / 8] >> b % 8 & 1) ? 1 : -1, w = 1 - cos(2 * PI * (double)n / (SEC * 16));
+                    t0 = (double)n / (RATE * 16.0);
+                    for (int k = 0; k < 4; k++) { sum[k][0] += w * y * cos(2 * PI * f[k] * t0); sum[k][1] += w * y * sin(2 * PI * f[k] * t0); }
+                }
+            }
+        }
+        double have[4];
+        for (int k = 0; k < 4; k++) have[k] = db(2 * hypot(sum[k][0], sum[k][1]) / (double)n / 0.5);   /* 0 dB: half of the range */
+        printf("     DSD64, order %d: 1 kHz at %.2f dB; %.0f dB at 7, %.0f at 12, %.0f at 19 kHz\n", kind ? 7 : 5, have[0], have[1], have[2], have[3]);
+        assert(fabs(have[0] + 6.02) < 0.05 && have[1] < -110 && have[3] < -90 && !d.sdm[0].resets && !d.sdm[1].resets);
+        conv_close(&d);
+    }
+
+    /* crossfeed: as much as asked, on the other side; softer in the highs and later; off, every sample as it was */
+    for (int turn = 0; turn < 4; turn++) {
+        static const conv_feed F[4] = { { 6, 700, 280 }, { 6, 700, 280 }, { 0, 0, 0 }, { 0, 0, 0 } };
+        double f = turn == 1 ? 7000 : 100;
+        enum { N = 48128 };
+        static double y[2][N];
+        uint8_t o[CONV_PIECE * 6];
+        conv d;
+        assert(conv_open(&d, ETA_PHYS_S24_3, 48000, ETA_PHYS_S24_3, 48000));
+        d.fed = turn < 3; d.feed = F[turn];
+        for (uint32_t at = 0; at < N; at += CONV_PIECE) {
+            for (uint32_t i = 0; i < CONV_PIECE; i++) { put(d.raw + 6 * i, ETA_PHYS_S24_3, 0.5 * sin(2 * PI * f * (at + i) / 48000)); put(d.raw + 6 * i + 3, ETA_PHYS_S24_3, 0); }
+            conv_run(&d, d.raw, conv_need(&d, CONV_PIECE), o, CONV_PIECE, 1);
+            if (turn == 3) assert(!memcmp(o, d.raw, sizeof o));
+            for (uint32_t i = 0; i < CONV_PIECE; i++) for (int e = 0; e < 2; e++) y[e][at + i] = value(o + 6 * i + 3 * e, ETA_PHYS_S24_3);
+        }
+        double l = db(loud(y[0], N, f, 48000, NULL) / 0.5), other = db(loud(y[1], N, f, 48000, NULL) / 0.5);
+        if (turn < 3) printf("     crossfeed %g dB, %g Hz: %.2f and %.2f dB\n", F[turn].db, f, l, other);
+        if (turn == 0) assert(fabs(other - l + 6) < 0.15);
+        if (turn == 1) assert(other - l < -25);
+        if (turn == 2) assert(fabs(l + 6.02) < 0.01 && fabs(other + 6.02) < 0.01);
+        if (turn == 3) { d.fed = true; d.feed = F[0]; double most = 0, was = 0;   /* switched on in the middle: no click */
+            for (uint32_t at = 0; at < 8; at++) {
+                for (uint32_t i = 0; i < CONV_PIECE; i++) for (int e = 0; e < 2; e++) put(d.raw + 6 * i + 3 * e, ETA_PHYS_S24_3, e ? 0 : 0.5);
+                conv_run(&d, d.raw, conv_need(&d, CONV_PIECE), o, CONV_PIECE, 1);
+                for (uint32_t i = 0; i < CONV_PIECE; i++) { double now = value(o + 6 * i + 3, ETA_PHYS_S24_3); most = fmax(most, fabs(now - was)); was = now; }
+            }
+            assert(most < 0.002 && was > 0.1); }
+        conv_close(&d);
+    }
+
     puts("ok   convert: fewer bits with dither, silence stays silent, and the loudest stays whole");
 }
