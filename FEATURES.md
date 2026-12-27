@@ -7,9 +7,10 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Feature | Mac | Windows |
 |---|---|---|
 | Library as a row of covers | yes | yes |
-| Order by color, tempo, genre, format | yes | yes |
+| Order by color, tempo, genre, format, artist | yes | yes |
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
+| Double-click on Artist: by date of release, to the day where the tags have it | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
@@ -29,6 +30,9 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
+| Crossfeed for headphones, as in BAE, for each such output | yes | yes |
+| Crossfeed's window with the stage, the resistor and settings of one's own | yes | to do |
+| Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | to do |
 | Small player | yes | yes |
