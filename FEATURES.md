@@ -21,7 +21,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tempo and key of DSD files | to do | to do |
 | Playlist | yes | yes |
 | Play modes and the receiver's details | yes | yes |
-| Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive) | no | yes |
+| Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive) | to do | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | Small player | yes | yes |
 | Media keys | yes | yes |
