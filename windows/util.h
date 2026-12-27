@@ -2,6 +2,7 @@
 #ifndef UTIL_H
 #define UTIL_H
 #include <windows.h>
+#include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -16,6 +17,19 @@ static inline char *ext_of(const char *path, char *out, size_t cap)
     if (d && !strpbrk(d, "\\/")) for (d++; *d && n + 1 < cap; d++) out[n++] = (char)(*d >= 'A' && *d <= 'Z' ? *d + 32 : *d);
     out[n] = 0;
     return out;
+}
+/* Is this song in this folder, or in a disc's folder there? ETA Meta writes / where Windows has \. */
+static inline bool in_album_folder(const char *song, const char *folder)
+{
+    int down = 0;
+    for (; *folder; song++, folder++) {
+        bool cut = *folder == '/' || *folder == '\\';
+        if (cut && !folder[1]) break;
+        if (cut ? *song != '\\' && *song != '/' : (*song | 32) != (*folder | 32) || !*song) return false;
+    }
+    if (*song != '\\' && *song != '/') return false;
+    for (song++; *song; song++) down += *song == '\\' || *song == '/';
+    return down < 2;
 }
 /* A file of ETA Player's own: %LOCALAPPDATA%\ETA\<name>. out: LONG_PATH. */
 static inline wchar_t *app_file(const wchar_t *name, wchar_t *out)

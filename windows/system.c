@@ -78,10 +78,11 @@ static void put_cover(const song *s)
     if (stream) IUnknown_Release((IUnknown *)stream);
     if (mem) IStream_Release(mem);
 }
+static wchar_t told[1000];
+void keys_again(void) { told[0] = 0; keys_tell(); }
 /* Told only what changed: Windows moves the position on by itself. */
 void keys_tell(void)
 {
-    static wchar_t told[1000];
     static int state = -1;
     static bool told_art;
     static double at_, since, of;

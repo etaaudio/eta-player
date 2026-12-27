@@ -61,7 +61,8 @@ void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
 void show_artist(const char *name);
-int  pick_paths(bool folders, char ***out);          /* asks the user */
+enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE };
+int  pick_paths(int what, char ***out);              /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */
 void set_setting(const wchar_t *name, int v);
@@ -141,6 +142,7 @@ enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
 void library_add(const char *folder);
 void library_remove(const char *folder);
 void library_look(int what);
+void library_cover(const char *folder);              /* the album in it has another cover: its colour is looked for again */
 enum { ON_SCREEN, IN_QUEUE, NEAR_MOST = 12 };
 void library_near(int which, const char *const *ids, int n);   /* these albums' keys are listened for first; while music plays only the queue's */
 
@@ -201,6 +203,7 @@ void small_redraw(void);
 void small_press(int id);
 
 /* ---- tidy.c ---- */
+extern HWND tidy_win;
 bool tidy_there(void);                               /* is ETA Meta installed? */
 void tidy_show(void);
 HBITMAP tidy_mark(int side);                         /* the CD as an outline, for the menu */
@@ -210,6 +213,7 @@ void tidy_press(int id, int arg);
 /* ---- system.c ---- */
 void keys_start(void);
 void keys_tell(void);
+void keys_again(void);                               /* the playing song has another cover */
 bool has_driver(void);
 void update_check(void);
 void update_answer(LPARAM lp);
