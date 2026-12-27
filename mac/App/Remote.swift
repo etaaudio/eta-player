@@ -255,15 +255,15 @@ struct RemoteView: View {
                     Image(nsImage: i).interpolation(.none).resizable().frame(width: 200, height: 200).padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
                         .frame(maxWidth: .infinity).accessibilityLabel("Code to scan with the iPhone")
                 }
-                Text("Scan this with your iPhone's camera, with the ETA Remote app installed. Both must be on the same network.").foregroundStyle(.secondary)
+                Text("Install the ETA Remote app on your iPhone. Then scan this code with the iPhone's camera. Your iPhone and Mac must be on the same network.").foregroundStyle(.secondary)
                 if let t = r.trouble { Text(t).foregroundStyle(.orange) }
                 HStack {
                     Text(r.phones == 0 ? "No phone connected" : "\(r.phones) phone\(r.phones == 1 ? "" : "s") connected").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Disconnect All") { r.forgetPhones() }.help("Phones must scan the new code")
+                    Button("Disconnect All") { r.forgetPhones() }.help("To connect again, phones must scan the new code")
                 }
             } else {
-                Text("Steer ETA Player and Apple Music from your iPhone. The music stays on your Mac.").foregroundStyle(.secondary)
+                Text("Control ETA Player and Apple Music from your iPhone. The music stays on your Mac.").foregroundStyle(.secondary)
             }
         }.fixedSize(horizontal: false, vertical: true).padding(18).frame(width: 300)
     }

@@ -10,8 +10,8 @@ import SwiftUI
         case unpack, doubles, merge, fix, sort, covers
         var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
         var about: String {
-            ["Take music out of .zip files", "MP3s that are there twice move out of the way", "Albums split over several folders become one",
-             "Asks MusicBrainz for missing names and numbers", "Artist / Album / Song", "Asks Discogs and MusicBrainz for the missing ones"][rawValue]
+            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Puts albums split over several folders together",
+             "Asks MusicBrainz for missing names and numbers", "Puts songs in folders: Artist / Album / Song", "Asks Discogs and MusicBrainz for missing covers"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
     }
@@ -77,14 +77,14 @@ import SwiftUI
         closeKey()
         guard eng == nil, state == .idle else { return }
         results = results.map { _ in "" }; note = ""
-        if folder.isEmpty { head = "Choose a folder first"; return }
-        if !on.contains(true) { head = "Switch on a step first"; return }
-        guard begin() else { head = "ETA Meta can't be started"; return }
+        if folder.isEmpty { head = "First, choose a folder"; return }
+        if !on.contains(true) { head = "First, switch on a step"; return }
+        guard begin() else { head = "ETA Meta didn't start"; return }
         step = nil; opened = false; moved = false
         next(skip: false)
     }
     func stop() {
-        if state == .review { if let step { results[step.rawValue] = "Skipped" }; finish("Stopped", "What was done before stays") }
+        if state == .review { if let step { results[step.rawValue] = "Skipped" }; finish("Stopped", "Earlier changes stay") }
         else if turns, !stopping { stopping = true; _ = eng?.send("stop") }
     }
     func skip() {
@@ -95,7 +95,7 @@ import SwiftUI
     func undo() {
         closeKey()
         guard state == .idle, eng == nil, !folder.isEmpty else { return }
-        guard begin() else { head = "ETA Meta can't be started"; return }
+        guard begin() else { head = "ETA Meta didn't start"; return }
         note = ""; step = nil; head = "Undo"; count = "Putting files back"
         order("undo", folder)
         state = .doing
@@ -121,7 +121,7 @@ import SwiftUI
         case .covers: t.forEach { order("save", String($0.id)) }; count = "Saving"
         case .doubles, .merge, .sort: order("move", step == .doubles ? "dupes" : step == .merge ? "merges" : Self.lists[part], allTicked ? "all" : l); count = "Moving"
         }
-        if waiting > 0 { state = .doing } else { note = "That was too long a list. Tick fewer." }
+        if waiting > 0 { state = .doing } else { note = "The list is too long. Select fewer items." }
     }
 
     /// The window goes: whatever runs stops, and what had moved in this step goes back.
@@ -211,14 +211,14 @@ import SwiftUI
 
     private func hear(_ f: [String], _ body: Data?) {
         guard eng != nil else { return }
-        guard let what = f.first else { finish("ETA Meta has ended", "It stopped by itself. Press Start to try again"); return }
+        guard let what = f.first else { finish("ETA Meta stopped", "There was a problem. Press Start to try again"); return }
         func n(_ i: Int) -> Int { i < f.count ? Int(f[i]) ?? 0 : 0 }
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         var i = Item(id: n(1))
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("Please update ETA", "ETA Player and ETA Meta don't fit together") }
+        case "eta-meta": if t(1) != "1" { finish("Please update ETA", "ETA Player and ETA Meta are from different versions") }
         case "at":
-            let of = ["archives": "archives", "files": "files", "folders": "folders asked for", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
+            let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"
         case "looks": count = "\(t(2)) of \(t(3)) albums"
         case "twice":
@@ -228,18 +228,18 @@ import SwiftUI
             i.songs = n(2); i.doubt = !t(3).isEmpty; i.on = !i.doubt   // two editions, perhaps: the user has to tick it
             i.head = "\(t(5)), \(t(4))"
             i.sub = "\(i.songs) file\(i.songs == 1 ? "" : "s") to \(relative(t(6)))"
-            if i.doubt { i.sub = (t(3).contains("years") ? "Look twice, the years differ. " : "Look twice, the folders' names differ. ") + i.sub }
+            if i.doubt { i.sub = (t(3).contains("years") ? "Check this one: the years differ. " : "Check this one: the folder names differ. ") + i.sub }
             add(i)
         case "archive":
             if t(2) == "closed" { closed += 1 }
             guard t(2) == "can" || t(2) == "left-over" else { break }
             i.songs = 1; i.head = relative(t(7))
-            if t(2) == "left-over" { i.sub = "All its songs are in your folders already. Only the archive moves away" }
+            if t(2) == "left-over" { i.sub = "You already have all its songs. Only the .zip file moves" }
             else {
                 if n(3) > 0 { i.sub = songs(n(3)) + ", " }
                 i.sub += size(t(6))
-                if n(4) > 0 { i.sub += ", \(n(4)) songs are there already" }
-                if n(5) > 0 { i.sub += ", with zips in it" }
+                if n(4) > 0 { i.sub += ", \(n(4)) songs are already there" }
+                if n(5) > 0 { i.sub += ", with .zip files inside" }
             }
             add(i)
         case "unpacking": archive = "Archive \(t(1)) of \(t(2)): "
@@ -249,7 +249,7 @@ import SwiftUI
             i.songs = n(2); i.doubt = !t(4).isEmpty; i.on = !i.doubt
             i.head = "\(t(6)), \(t(5))"
             i.sub = "\(i.songs) of \(t(3)) songs, in \(relative(t(7)))"
-            if i.doubt { i.sub = "Look twice, not every song matches. " + i.sub }
+            if i.doubt { i.sub = "Check this one: not every song matches. " + i.sub }
             add(i)
         case "tag":
             guard place[n(1)] != nil else { break }
@@ -261,13 +261,13 @@ import SwiftUI
             row.sub = new.joined(separator: ", ")
             add(row)
         case "wrote": moved = true; done += n(1); say("\(done) written")
-        case "untagged": keepNote = true; note = "\(name(t(1))) stays as it is: \(t(2))"
+        case "untagged": keepNote = true; note = "\(name(t(1))) was not changed: \(t(2))"
         case "place":
             i.songs = 1
             let from = relative(t(4)), to = relative(t(5))
             if t(2) == "album" { i.head = to; i.sub = "\(songs(n(3))), now in \(from)" }
             else {
-                let why = ["aside": "Its tags don't say where. For you to look at, ", "archive": "In no album's folder, ", "cover": "This cover lost its album, "][t(2)] ?? ""
+                let why = ["aside": "Its tags don't say where it belongs. Moves, for you to check, ", "archive": "It is not in an album's folder. Moves ", "cover": "Its album is not here. Moves "][t(2)] ?? ""
                 i.head = from; i.sub = why + "to \(to)"
             }
             add(i)
@@ -280,14 +280,14 @@ import SwiftUI
         case "moved": done += n(1); say("\(done) moved")
         case "saved": done += 1; say("\(done) saved")
         case "unmoved": note = t(1)
-        case "undone": count = n(1) > 0 ? "\(n(1)) files are back where they were" : "There was nothing to undo"
+        case "undone": count = n(1) > 0 ? "\(n(1)) files moved back" : "There was nothing to undo"
         case "done", "failed": ended(what == "done", t(1), t(2))
         default: break
         }
     }
     private func reason(_ r: String) -> String {
-        ["busy": "Some couldn't be looked up: MusicBrainz is busy, or there is no internet. Try those again later.", "no-key": "Without your own key, Discogs isn't asked. Discogs Key… adds one.",
-         "key-refused": "Discogs refuses your key.", "no-folder": "The folder isn't there.", "unread": "Some of the folder can't be read, so nothing is moved."][r] ?? "It didn't work (\(r))."
+        ["busy": "Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later.", "no-key": "To search Discogs too, add your own key with the Discogs Key button.",
+         "key-refused": "Discogs doesn't accept your key.", "no-folder": "Can't find the folder.", "unread": "Nothing was moved, because some of the folder can't be read."][r] ?? "It didn't work (\(r))."
     }
     private func ended(_ ok: Bool, _ o: String, _ why: String) {   // an order did
         if keyPage { keyEnded(ok, why); return }
@@ -300,10 +300,10 @@ import SwiftUI
         let one = step == .covers || step == .unpack   // what is done stays, one by one; the others do all or nothing
         if stopping {
             say("Stopped")
-            finish("Stopped", state != .doing ? "Nothing was changed in this step" : !one && !ok ? "All that had moved is back in its place" : "What was done before stays")
+            finish("Stopped", state != .doing ? "Nothing was changed in this step" : !one && !ok ? "All moved files are back in their place" : "Earlier changes stay")
             return
         }
-        if o == "undo" { moved = ok; finish(ok ? "Undone" : "Not undone", ok ? count : ""); return }
+        if o == "undo" { moved = ok; finish(ok ? "Undone" : "Couldn't undo", ok ? count : ""); return }
         if state == .doing {
             if !ok, !one { state = .review } else { next(skip: false) }   // review: all is back; the note says why
             return
@@ -317,7 +317,7 @@ import SwiftUI
         }
         place = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
         if items.isEmpty {
-            if closed > 0 { say("\(closed) can't be opened") } else if done == 0 { say(note.isEmpty ? "Nothing to do" : "Not all looked at") }
+            if closed > 0 { say("\(closed) can't be opened") } else if done == 0 { say(note.isEmpty ? "Nothing to do" : "Not everything was checked") }
             next(skip: false)
             return
         }
@@ -412,17 +412,17 @@ struct TidyView: View {
         }
         .buttonBorderShape(.capsule)
         .frame(minWidth: 700, minHeight: 500)
-        .confirmationDialog("Undo the last move?", isPresented: $sure) { Button("Undo") { t.undo() } } message: { Text("This puts the files of the last move back where they were. Archives go back one at a time.") }
+        .confirmationDialog("Undo the last move?", isPresented: $sure) { Button("Undo") { t.undo() } } message: { Text("This moves the files from the last move back. It puts back one .zip file at a time.") }
     }
 
     private var left: some View {
         VStack(spacing: 6) {
             Disc(t: t).padding(.top, 12)
             Text(t.head).font(.title3.weight(.semibold))
-            Text(t.state == .review ? "Look at the list, then choose" : t.count.isEmpty ? "Nothing runs until you press Start" : t.count)
+            Text(t.state == .review ? "Check the list, then choose" : t.count.isEmpty ? "Nothing changes until you press Start" : t.count)
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).monospacedDigit().lineLimit(2, reservesSpace: true)
             if t.state == .idle {
-                Text("Warning: risk of data loss. Keep a backup of your music.").font(.callout.weight(.medium)).foregroundStyle(warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                Text("Warning: you could lose music. Make a backup before you start.").font(.callout.weight(.medium)).foregroundStyle(warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 Button { t.start() } label: { Text("Start").frame(width: 96) }.buttonStyle(.borderedProminent).controlSize(.large)
                 Button("Undo Last Move") { sure = true }.disabled(t.folder.isEmpty)
             } else {
@@ -462,7 +462,7 @@ struct TidyView: View {
             if t.state == .idle {
                 VStack(alignment: .leading, spacing: 8) {
                     Button("Discogs Key…") { t.openKey() }
-                    Text("Fix tags and Covers look things up at MusicBrainz, and Covers at Discogs too if you add a key. They send names of artists and albums, never your music files.")
+                    Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.leading, 98)
@@ -472,14 +472,14 @@ struct TidyView: View {
 
     private var title: String {
         switch t.step {
-        case .covers: return "\(t.items.count) cover\(t.items.count == 1 ? "" : "s") found. Untick those that are wrong."
-        case .fix: return "Only what is missing is added. The originals are kept."
-        case .unpack: return "Their music goes to Unsorted/Unpacked, to be sorted"
-        case .doubles: return "These are there twice. Nothing is deleted."
-        case .merge: return "These albums are one. Nothing is overwritten."
-        case .sort where t.part == 1: return "Covers whose album is elsewhere now"
-        case .sort where t.part == 2: return "No music in these. They go to Unsorted."
-        default: return "Each album goes to its artist. Nothing is overwritten."
+        case .covers: return "\(t.items.count) cover\(t.items.count == 1 ? "" : "s") found. Clear the ones that are wrong."
+        case .fix: return "This adds only what is missing. It keeps the originals."
+        case .unpack: return "The music goes to Unsorted/Unpacked. You can sort it next."
+        case .doubles: return "You have two copies of these. Nothing is deleted."
+        case .merge: return "These folders hold parts of one album. Nothing is overwritten."
+        case .sort where t.part == 1: return "The albums of these covers are in another folder"
+        case .sort where t.part == 2: return "These folders have no music. They move to Unsorted."
+        default: return "Each album moves to its artist's folder. Nothing is overwritten."
         }
     }
     private var verb: String {
@@ -497,7 +497,7 @@ struct TidyView: View {
             HStack {
                 Text(title).font(.headline)
                 Spacer()
-                Button(t.allTicked ? "Untick All" : "Tick All") { t.tickAll() }
+                Button(t.allTicked ? "Clear All" : "Select All") { t.tickAll() }
             }
             ScrollView {
                 if t.step == .covers {
@@ -543,18 +543,18 @@ struct TidyView: View {
     private var says: String {
         switch t.key {
         case .asking: return "One moment…"
-        case .none: return "No key is kept yet."
-        case .kept: return "A key is kept. Another one takes its place."
-        case .good: return "It works, and is kept."
-        case .refused: return "Discogs refuses that key. Nothing was changed."
-        case .unsure: return "Kept, but Discogs can't be reached now to try it."
+        case .none: return "You haven't added a key yet."
+        case .kept: return "You have a saved key. A new key replaces it."
+        case .good: return "The key works and is saved."
+        case .refused: return "Discogs doesn't accept that key. Nothing was changed."
+        case .unsure: return "The key is saved, but Discogs can't be reached now to check it."
         case .failed: return "That didn't work. Please try again."
         }
     }
     private var keyPage: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Discogs key").font(.title3.weight(.semibold))
-            Text("Discogs has covers that MusicBrainz doesn't. It's free, but everyone needs a key of their own.").foregroundStyle(.secondary)
+            Text("Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.").foregroundStyle(.secondary)
             Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
             Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }
             Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)
@@ -567,7 +567,7 @@ struct TidyView: View {
             }
             .controlSize(.large)
             Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
-            Text("The Mac keeps it in your keychain. It is sent to Discogs and to nobody else.").font(.callout).foregroundStyle(.secondary)
+            Text("Your Mac saves the key in your keychain and sends it only to Discogs.").font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: 460, alignment: .leading)
         .onAppear { inKey = true }.onDisappear { typed = "" }

@@ -92,8 +92,8 @@ enum Releases {
 
     /// GitHub's hourly limit for one internet address, used up: also by others who share it.
     static func refused(_ code: Int, reset: String?) -> String {
-        guard code == 403 || code == 429, let t = reset.flatMap(Double.init) else { return "GitHub refused to answer (\(code)). Try again later." }
-        return "GitHub is busy for your internet connection. Try again after \(Date(timeIntervalSince1970: t + 60).formatted(date: .omitted, time: .shortened))."
+        guard code == 403 || code == 429, let t = reset.flatMap(Double.init) else { return "GitHub sent an error (\(code)). Try again later." }
+        return "GitHub got too many requests from your internet connection. Try again after \(Date(timeIntervalSince1970: t + 60).formatted(date: .omitted, time: .shortened))."
     }
 
     /// The feed, the latest release and SHA256SUMS are plain pages without an hourly limit; only a release without SHA256SUMS needs the API.
@@ -128,8 +128,8 @@ enum Releases {
         do {
             let (tmp, r) = try await session.download(from: f.url)
             let code = (r as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200 else { return (nil, "GitHub didn't give the file (\(code)). Try again later.") }
-            guard r.expectedContentLength <= maxSize else { return (nil, "The file is far too large.") }
+            guard code == 200 else { return (nil, "Couldn't download the file (GitHub error \(code)). Try again later.") }
+            guard r.expectedContentLength <= maxSize else { return (nil, "The file is too large to be an update.") }
             guard SHA256.hash(data: try Data(contentsOf: tmp)).map({ String(format: "%02x", $0) }).joined() == f.sha256 else {
                 return (nil, "The download is damaged. Try again.")
             }
@@ -138,7 +138,7 @@ enum Releases {
             let file = to.appendingPathComponent(f.url.lastPathComponent)
             try FileManager.default.moveItem(at: tmp, to: file)
             return (file, nil)
-        } catch { return (nil, error is URLError ? why(error) : "The file couldn't be saved on this Mac.") }
+        } catch { return (nil, error is URLError ? why(error) : "Couldn't save the file on this Mac.") }
     }
 }
 
@@ -187,20 +187,20 @@ struct CheckUpdate: View {
     static func row(_ st: [String: Any], found: Releases.Found?, checking: Bool, getting: String?, error: String?, started: Bool) -> Row {
         let system = st["rx_system"] as? String ?? "", now = "\(UpdateReceiver.names[system] ?? system) \(st["rx_version"] as? String ?? "")"
         let u = st["update"] as? [String: Any], state = u?["state"] as? String ?? ""
-        if let v = getting { return Row(title: "Updating to \(v)…", note: "Downloading it", spin: true) }
+        if let v = getting { return Row(title: "Updating to \(v)…", note: "Downloading", spin: true) }
         if let u, !UpdateReceiver.ended.contains(state) {
             let pc = state == "sending" ? " \(u["percent"] as? Int ?? 0)%" : ""
-            return Row(title: "Updating to \(u["version"] as? String ?? "")…\(pc)", note: "Leave the receiver switched on.", spin: true)
+            return Row(title: "Updating to \(u["version"] as? String ?? "")…\(pc)", note: "Keep the receiver switched on.", spin: true)
         }
         if checking { return Row(title: now, note: "Checking", spin: true) }
         if case .new(let v, let test, _) = found {
-            return Row(title: "\(v) is available", note: error ?? (test ? "Test version. " : "") + "The music stops for about a minute.", red: error != nil, button: "Install")
+            return Row(title: "\(v) is available", note: error ?? (test ? "This is a test version. " : "") + "The music stops for about a minute.", red: error != nil, button: "Install")
         }
         let check = "Check for Update"
         if let error { return Row(title: now, note: error, red: true, button: check) }
         switch found {
         case .upToDate: return Row(title: now, note: "Up to date", button: check)
-        case .noFile(let v): return Row(title: now, note: "\(v) is available, but not as an update. Write it to the card by hand.", button: check)
+        case .noFile(let v): return Row(title: now, note: "\(v) is available, but you can't install it from here. Write it to the receiver's card on your computer.", button: check)
         case .failed(let e): return Row(title: now, note: e, button: check)
         default: break
         }
@@ -246,16 +246,16 @@ struct CheckUpdate: View {
             defer { busy = false }
             switch await Releases.check(repo: "etaaudio/ETA", running: Self.version, file: Releases.installer) {
             case .upToDate: say("ETA is up to date", "You have version \(Self.version).")
-            case .noFile(let v): say("ETA \(v) is available", "It has no installer for this Mac. You have version \(Self.version).")
+            case .noFile(let v): say("ETA \(v) is available", "There is no installer for this Mac. You have version \(Self.version).")
             case .failed(let e): say("Couldn't check for updates", e)
             case .new(let v, let test, let file):
-                guard say("ETA \(v) is available", "\(test ? "It is a test version. " : "")You have version \(Self.version).\n\nETA Player closes and macOS's Installer opens. It asks for your password, and the music stops for a moment. Pairing and settings stay.",
+                guard say("ETA \(v) is available", "\(test ? "This is a test version. " : "")You have version \(Self.version).\n\nETA Player closes and the Installer opens. Enter your Mac's password there. The music stops for a moment. Your pairing and settings stay.",
                           ["Install", "Not Now"]) else { return }
                 if let u = (Etad.ask("status")["update"] as? [String: Any])?["state"] as? String, !UpdateReceiver.ended.contains(u) {
-                    say("The receiver is being updated", "Wait until that is done, then update ETA."); return
+                    say("The receiver is being updated", "Wait until it finishes. Then update ETA."); return
                 }
                 let r = await Releases.get(file)
-                guard let pkg = r.file else { say("Couldn't get the update", r.error ?? ""); return }
+                guard let pkg = r.file else { say("Couldn't download the update", r.error ?? ""); return }
                 if NSWorkspace.shared.open(pkg) { NSApp.terminate(nil) } else { say("Couldn't open the installer", "Nothing was changed.") }
             }
         }
