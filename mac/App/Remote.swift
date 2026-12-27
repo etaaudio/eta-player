@@ -196,7 +196,7 @@ import SwiftUI
     private func leaveFiles() {
         guard let p, let pl = p.player else { return }
         if let t = p.track { left = (t.id, pl["position_s"] as? Double ?? 0) }
-        p.run("play stop")
+        p.stop()
     }
 
     private func press(_ k: Press, _ w: Wire<Press>) {

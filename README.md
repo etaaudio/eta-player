@@ -10,7 +10,7 @@
 
 **Install it from [ETA](https://github.com/etaaudio/ETA/releases/latest)**, which has the installer and everything else you need. This is the project of the app itself, for the Mac and for Windows.
 
-- **Your library as a row of covers,** by color, tempo, key, genre or format, with a search that forgives typos.
+- **Your library as a row of covers,** by color, tempo, key, genre, format, artist or decade, with a search that forgives typos.
 - **Four play modes:** Quick, Everyday, Smooth and Stored, which sends whole songs ahead.
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
 - **A small player,** and on the Mac a widget for the desktop.
