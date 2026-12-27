@@ -303,17 +303,16 @@ void play_album(const album *a, int song_)
     play_row(at_ + song_ - from);
 }
 static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i]) return i; return -1; }
-/* The Stop button is there while a song is loaded, playing or paused. It also stays between two queues, and long enough for a double click: the bar must not jump. */
+/* The Stop button is there while a song is loaded, playing or paused. It also stays between two queues: the bar must not jump. */
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
 bool can_stop(void) { return playing || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
 static void on_player(const char *j);
 void stop_music(void)
 {
-    if (stopping()) return;
+    if (!can_stop()) return;   /* it ended while the button was held down */
     if (now_row >= 0) stopped_row = now_row;   /* else between two queues: the song that was about to play */
-    stopped_at = now_s();
-    stop_stays(0.6);
+    stopped_at = now_s(); stop_until = 0;
     run("play stop");
     on_player(NULL);   /* at once, not with the next status: a click on Pause would play */
     redraw();
@@ -325,7 +324,7 @@ const wchar_t *stop_name(void)   /* a receiver is free already when a song is pa
 }
 void play_pause(void)
 {
-    if (playing && !stopping()) { run("play toggle"); return; }
+    if (playing) { run("play toggle"); return; }
     int r = stopped_row >= 0 || browsing ? stopped_row : first_picked();
     for (int i = 0; r < 0 && i < ntracks; i++) if (playable(tracks[i])) r = i;
     if (r >= 0) play_row(r);
@@ -465,7 +464,7 @@ static void on_player(const char *j)
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);
     /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
     int last = nqueue ? queue[nqueue - 1] : -1;
-    if (j && !playing && !stopping() && was_playing && was_index == nqueue - 1 && last >= 0 && was_long > 0 && was_at > was_long - 3)   /* not when it was stopped */
+    if (j && !playing && was_playing && was_index == nqueue - 1 && last >= 0 && was_long > 0 && was_at > was_long - 3)   /* not when it was stopped */
         for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
     was_at = position; was_long = duration; was_index = idx; was_playing = runs;
     keys_tell();
@@ -601,9 +600,10 @@ static void playlist(view *v, box b)
     clip_pop(v);
 }
 
-static void capsule(view *v)
+static void capsule(view *v)   /* it grows to the right when Stop comes, and is in the middle then: the other buttons stay where they are */
 {
-    float w = fminf(v->w - 56, 860), x = (v->w - w) / 2, y = v->h_ - 82;
+    static glide_x grown;
+    float g = 40 * glide_place(&grown, can_stop(), 0.25), w = fminf(v->w - 56, 860 + g), x = (v->w - fminf(v->w - 56, 900)) / 2, y = v->h_ - 82;
     box b = at(x, y, w, 66);
     shadow(v, b, 33, 16, 6, dark ? 0.4f : 0.2f);
     round_box(v, b, 33, solid(dark ? 0.1f : 0.12f));
@@ -614,8 +614,11 @@ static void capsule(view *v)
     click_button(v, at(x, m - 17, 34, 34), P_PREV, 0, L"Previous"); icon(v, x + 17, m, 0xE892, 18, fg(1));
     click_button(v, at(x + 40, m - 20, 40, 40), P_PLAY, 0, playing && !paused ? L"Pause" : L"Play"); icon(v, x + 60, m, playing && !paused ? 0xE769 : 0xF5B0, 24, fg(1));
     click_button(v, at(x + 86, m - 17, 34, 34), P_NEXT, 0, L"Next"); icon(v, x + 103, m, 0xE893, 18, fg(1));
-    if (can_stop()) { click_button(v, at(x + 126, m - 17, 34, 34), P_STOP, 0, stop_name()); icon(v, x + 143, m, 0xE71A, 16, fg(1)); x += 40; }
-    x += 134;
+    if (g > 6) {
+        if (can_stop()) click_button(v, at(x + 126, m - 17, g - 6, 34), P_STOP, 0, stop_name());
+        icon(v, x + 123 + g / 2, m, 0xE71A, 16, fg(g / 40));
+    }
+    x += 134 + g;
     const song *s = now_row >= 0 ? tracks[now_row] : NULL;
     if (art) {
         spot *q = spot_add(v, at(x, m - 20, 40, 40), P_COVER, 0, ROLE_BUTTON, L"Small Player");
@@ -871,6 +874,7 @@ static void tip(const spot *s)
     SendMessageW(tips, TTM_UPDATETIPTEXTW, 0, (LPARAM)&t);
 }
 
+static bool on_bar(int id) { return id == P_STOP || id == P_COVER || id == P_ALBUM || id == P_SEEK; }   /* what moves there */
 static void mouse(UINT msg, LPARAM lp)
 {
     view *v = &V;
@@ -881,7 +885,9 @@ static void mouse(UINT msg, LPARAM lp)
     switch (msg) {
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
+        static int first;
         twice = msg == WM_LBUTTONDBLCLK;
+        if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
         v->ring = false;
         if (GetFocus() != win && !(finding && s && s->id >= ID_COVERS && s->id < ID_PANEL)) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL;   /* a click elsewhere closes it, and still does what it is for */
@@ -940,6 +946,7 @@ bool tab_key(view *v, WPARAM key)
     if (key == VK_TAB) {
         int i = -1, step = GetKeyState(VK_SHIFT) < 0 ? -1 : 1;
         for (int k = 0; k < v->nspots; k++) if (v->spots[k].id == v->focus_id && v->spots[k].arg == v->focus_arg) i = k;
+        if (i < 0 && v->focus_id == P_STOP) for (int k = 0; k < v->nspots; k++) if (v->spots[k].id == P_NEXT) i = k + (step < 0);   /* it went: on from where it was */
         if (i < 0 && step < 0) i = v->nspots;
         for (int n = 0; n < v->nspots; n++) {
             i = (i + step + v->nspots) % v->nspots;
