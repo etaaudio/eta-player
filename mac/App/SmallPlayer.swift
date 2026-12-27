@@ -17,7 +17,7 @@ final class SmallPlayer: NSObject, NSWindowDelegate {
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size(folded)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = "ETA Player"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true
         w.isReleasedWhenClosed = false; w.level = .floating; w.delegate = self; w.isRestorable = false; w.isExcludedFromWindowsMenu = true
-        let v = NSHostingView(rootView: SmallView(p: p)); v.sizingOptions = []; v.safeAreaRegions = []
+        let v = AtOnce(rootView: SmallView(p: p)); v.sizingOptions = []; v.safeAreaRegions = []
         let box = NSView(frame: NSRect(origin: .zero, size: Self.size(folded))); v.frame = box.bounds; v.autoresizingMask = [.width, .height]; box.addSubview(v)
         w.contentView = box   // not v itself: as the window's content it would add room for a title
         // Resizable only so that the green button works: it brings back the large window. The size is fixed.
@@ -67,6 +67,9 @@ struct SmallView: View {
     @State private var scrub: Double?
     @Environment(\.accessibilityVoiceOverEnabled) private var spoken
 
+    /// Before macOS 15 the title bar, though it can't be seen, takes the clicks: nothing to click under it.
+    private var strip: CGFloat { if #available(macOS 15, *) { 0 } else { 24 } }
+
     private var track: Track? { p.currentRow.flatMap { p.tracks.indices.contains($0) ? p.tracks[$0] : nil } }
     private var at: Double { scrub ?? p.player?["position_s"] as? Double ?? 0 }
     private var length: Double { p.player?["duration_s"] as? Double ?? 0 }
@@ -76,7 +79,7 @@ struct SmallView: View {
         VStack(spacing: 0) {
             CoverView(url: art ? track?.url : nil, side: side).modifier(Moves())
                 .overlay { if folded, seen { all.environment(\.colorScheme, .dark) } }
-                .overlay(alignment: .topTrailing) { if seen { change.padding(6) } }
+                .overlay(alignment: .topTrailing) { if seen { change.padding(6).padding(.top, strip) } }
             if !folded {
                 VStack(spacing: 10) {
                     names
@@ -101,7 +104,7 @@ struct SmallView: View {
         ZStack {
             Color.black.opacity(0.55).modifier(Moves())
             keys(22, 26)
-            VStack(spacing: 4) { path.padding(.top, 5).padding(.leading, 30); Spacer(); names; line }.padding(.horizontal, 13).padding(.bottom, 5)
+            VStack(spacing: 4) { path.padding(.top, 5 + strip).padding(.leading, 30); Spacer(); names; line }.padding(.horizontal, 13).padding(.bottom, 5)
         }.foregroundStyle(.white)
     }
 
@@ -143,7 +146,23 @@ struct SmallView: View {
     }
 }
 
-/// The window moves with it. Before macOS 15 only by its upper edge.
+/// The first click counts, also with another program in front. From macOS 15 `Moves` sees to it.
+final class AtOnce<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { if #available(macOS 15, *) { super.acceptsFirstMouse(for: event) } else { true } }
+}
+
+/// The window moves with it.
 struct Moves: ViewModifier {
-    func body(content: Content) -> some View { if #available(macOS 15, *) { content.gesture(WindowDragGesture()).allowsWindowActivationEvents(true) } else { content } }
+    @GestureState private var grip: NSPoint?   // before macOS 15: where the window is held, from its corner
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) { content.gesture(WindowDragGesture()).allowsWindowActivationEvents(true) } else {
+            content.gesture(DragGesture(minimumDistance: 2).updating($grip) { _, grip, _ in
+                guard let w = NSApp.currentEvent?.window else { return }
+                let m = NSEvent.mouseLocation, g = grip ?? NSPoint(x: m.x - w.frame.minX, y: m.y - w.frame.minY)
+                grip = g
+                w.setFrameOrigin(NSPoint(x: m.x - g.x, y: m.y - g.y))
+            })
+        }
+    }
 }

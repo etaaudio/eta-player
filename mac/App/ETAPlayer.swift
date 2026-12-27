@@ -415,7 +415,7 @@ struct ContentView: View {
             Picker("Show", selection: $browsing) { Text("Playlist").tag(false); Text("Library").tag(true) }.pickerStyle(.segmented).labelsHidden()
         }
         if browsing {
-            if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider() } }
+            if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         ToolbarItem(placement: .primaryAction) {   // by itself: in the group, the wheel that comes and goes would close the bubble
@@ -641,15 +641,17 @@ struct Floating: ViewModifier {
     }
 }
 
-/// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one. Before macOS 15: 0.
+/// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one.
 struct Bar: ViewModifier {
     @Binding var width: CGFloat
     func body(content: Content) -> some View {
         if #available(macOS 15, *) {
-            content.onScrollGeometryChange(for: Bool.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom > $0.containerSize.height + 1 } action: { _, long in
-                width = long && NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
-            }
-        } else { content }
+            content.onScrollGeometryChange(for: Bool.self) { $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom > $0.containerSize.height + 1 } action: { _, long in set(long) }
+        } else { content.background { ScrollSize { rows, list in set(rows > list + 1) } } }
+    }
+    private func set(_ long: Bool) {
+        let w = long && NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        if width != w { width = w }
     }
 }
 
