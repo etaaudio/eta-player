@@ -40,6 +40,7 @@ void map_free(map *m);
 typedef struct { char **folders; int nfolders; map songs, looks; } keep;   /* song *, sight * */
 void keep_put(keep *k, song *s);   /* takes it over */
 void keep_look(keep *k, const char *album, look l, const uint8_t *small);   /* small: NULL without a cover */
+void keep_unlook(keep *k, const char *album);   /* it has another cover now: not looked at yet */
 bool keep_add(keep *k, const char *folder);   /* false: it is in one already */
 void keep_remove(keep *k, const char *folder);
 void keep_filter(keep *k, bool (*stays)(const song *, void *), void *arg);   /* also forgets the looks of albums that are gone */

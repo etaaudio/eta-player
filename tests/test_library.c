@@ -399,4 +399,17 @@ static void test_release(void)
     printf("ok   library: which release to offer, and its checksum\n");
 }
 
-int main(void) { test_library(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); }
+static void test_unlook(void)   /* an album with another cover: its look goes, and an index without it is saved and read */
+{
+    keep k = { 0 }, l = { 0 };
+    FILE *f = tmpfile();
+    keep_look(&k, "/m/a\nOne", (look){ 0.5, 0.5, true }, NULL); keep_look(&k, "/m/b\nTwo", (look){ 0.5, 0.5, true }, NULL);
+    keep_unlook(&k, "/m/a\nOne"); keep_unlook(&k, "/m/c\nNone");
+    assert(f && keep_save(&k, f));
+    rewind(f);
+    assert(keep_load(&l, f) && !map_at(&l.looks, "/m/a\nOne", false) && map_at(&l.looks, "/m/b\nTwo", false));
+    fclose(f); end(&k); end(&l);
+    printf("ok   library: an album with another cover is looked at again\n");
+}
+
+int main(void) { test_library(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); }

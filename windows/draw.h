@@ -89,8 +89,11 @@ void icon(view *v, float x, float y, wchar_t code, float size, ink c);   /* its 
 typedef struct picture picture;
 picture *cover(const char *song, double changed, bool large, bool *none);
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
+void cover_changed(const char *folder);                          /* the album in it has another cover now; NULL: any may have. Read anew when it is wanted */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
 bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for look_of; for a thread */
+picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h);   /* one that is no song's: for a thread. w, h: the file's own size; NULL: it can't be opened, or is too large */
+void picture_free(picture *p);
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;

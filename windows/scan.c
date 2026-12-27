@@ -142,7 +142,7 @@ void read_list(song *const *s, int n)
 
 /* ---- the library ---- */
 
-typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, or LOOK_... */
+typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, or LOOK_... */
 static job *jobs;
 static CRITICAL_SECTION mu;
 static HANDLE wake;
@@ -353,7 +353,10 @@ static DWORD WINAPI library(void *arg)
             job *n = j->next;
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
             else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
-            else if (j->what > what) what = j->what;
+            else if (j->what == 'c') {   /* its picture may be a file beside the songs: nothing else would tell */
+                char id[2300];
+                for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && in_album_folder(K.songs.k[i], j->folder)) { album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
+            } else if (j->what > what) what = j->what;
             free(j->folder); free(j);
             j = n;
         }
@@ -379,6 +382,7 @@ static void post(int what, const char *folder)
 }
 void library_add(const char *folder) { post('a', folder); }
 void library_remove(const char *folder) { post('r', folder); }
+void library_cover(const char *folder) { post('c', folder); }
 void library_look(int what) { post(what, NULL); }
 
 void library_start(void)

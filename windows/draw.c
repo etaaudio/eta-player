@@ -253,7 +253,7 @@ struct picture {
     int side, state, w, h;
     unsigned used;
     uint8_t *px;   /* premultiplied BGRA */
-    struct { unsigned target; ID2D1Bitmap *b; } on[2];   /* the large window's and the small player's */
+    struct { unsigned target; ID2D1Bitmap *b; } on[3];   /* the large window's, the small player's and Tidy Up's */
 };
 static picture *pics[720];
 static int npics;
@@ -373,6 +373,33 @@ void covers_start(HWND h, UINT msg)
 }
 
 static void drop(picture *p) { for (size_t i = 0; i < N(p->on); i++) if (p->on[i].b) ID2D1Bitmap_Release(p->on[i].b); free(p->px); free(p->song); free(p); }
+
+void cover_changed(const char *folder)
+{
+    EnterCriticalSection(&mu);
+    for (int i = 0; i < npics; i++) if (!folder || in_album_folder(pics[i]->song, folder)) pics[i]->changed = NAN;   /* never found again */
+    LeaveCriticalSection(&mu);
+}
+picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h)
+{
+    bool own = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+    IWICImagingFactory *f = NULL;
+    IStream *s = SHCreateMemStream(file, (UINT)n);
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *fr = NULL;
+    UINT W = 0, H = 0;
+    picture *p = NULL;
+    if (s && SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f)) && SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(f, s, NULL, WICDecodeMetadataCacheOnDemand, &d))
+        && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &fr)) && SUCCEEDED(IWICBitmapFrameDecode_GetSize(fr, &W, &H)) && (p = calloc(1, sizeof *p)) && !(p->px = shrink(file, n, side, false, &p->w, &p->h))) { free(p); p = NULL; }
+    *w = (int)W; *h = (int)H;
+    if (fr) IWICBitmapFrameDecode_Release(fr);
+    if (d) IWICBitmapDecoder_Release(d);
+    if (f) IWICImagingFactory_Release(f);
+    if (s) IStream_Release(s);
+    if (own) CoUninitialize();
+    return p;
+}
+void picture_free(picture *p) { if (p) drop(p); }
 
 static picture *find(const char *song, double changed, bool large)
 {
