@@ -311,11 +311,13 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     ink shine = plays ? highlight(floor_) : floor_;
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
+    bool turned = !still && fabsf(c) >= 1;
+    if (!plays) lean_glow(v, leaning(x, my + 0.02f * size, size, tilt, 0.5f + GLOW_ROOM), turned, grey(0, dark ? 0.6f : 0.45f));   /* its shadow, on the covers behind and the background; the one that plays glows instead */
     /* The floor hides the covers behind; the reflection on it fades out. */
     lean_floor(v, l, 0, 2 + refl, floor_, floor_);
     if (p) draw_lean(v, p, l, 2, refl, 0.28f);
     lean_floor(v, l, 2, refl, fade(floor_, 0.2f), floor_);
-    if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), shine);
+    if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), turned, shine);
     if (p) draw_lean(v, p, l, 0, 0, 1);
     else if (fabsf(tilt) < 0.01f) plain_cover(v, a, at(left, my - size / 2, right - left, size), 1);
     else lean_fill(v, l, grey(0.24f, 1));

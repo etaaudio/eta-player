@@ -98,7 +98,7 @@ void lean_fill(view *v, lean l, ink c);
 void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
 void lean_ring(view *v, lean out, lean in, ink c);                    /* what is between the two */
 #define GLOW_ROOM 0.15f                                               /* on each side, for a square of 1 */
-void lean_glow(view *v, lean l, ink c);                               /* a blurred square; l: with that room around it */
+void lean_glow(view *v, lean l, bool turned, ink c);                  /* a blurred square; l: with that room around it. turned: as far as covers turn, always the same */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */
 void covers_start(HWND tell_wnd, UINT msg);
 #endif

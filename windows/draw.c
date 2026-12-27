@@ -505,30 +505,48 @@ void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
     }
     if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &one);
 }
-/* Direct2D's own blur needs a newer kind of target: a picture of it, made once for each window. The colour comes when it is drawn. */
-void lean_glow(view *v, lean l, ink c)
+enum { BLURRED = 160 };
+/* Direct2D's own blur needs a newer kind of target: pictures of it, made once for each window: the square, and it turned to the left and to the right as far as covers turn, as a whole:
+ * most of them stand like that, and one piece is drawn much faster than column by column. The colour comes when it is drawn. */
+static ID2D1Bitmap *blurred(view *v, lean l, bool turned)
 {
-    enum { SIDE = 160 };
-    static ID2D1Bitmap *b;
+    static ID2D1Bitmap *kept[3];
     static unsigned on;
-    if (l.right - l.left < 0.01f) return;
-    if (!b || on != v->target) {
-        static uint8_t px[SIDE * SIDE];
-        float g[SIDE];
-        if (b) { ID2D1Bitmap_Release(b); b = NULL; }
-        for (int i = 0; i < SIDE; i++) { double u = ((i + 0.5) / SIDE - 0.5) * (1 + 2 * GLOW_ROOM), s = 0.05 * 1.41421356; g[i] = (float)(erf((u + 0.5) / s) - erf((u - 0.5) / s)) / 2; }
-        for (int i = 0; i < SIDE * SIDE; i++) px[i] = (uint8_t)(255 * g[i % SIDE] * g[i / SIDE] + 0.5f);
-        D2D1_BITMAP_PROPERTIES q = { { DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96, 96 };
-        if (FAILED(ID2D1RenderTarget_CreateBitmap(v->t, ((D2D1_SIZE_U){ SIDE, SIDE }), px, SIDE, &q, &b))) { b = NULL; return; }
-        on = v->target;
+    int k = !turned ? 0 : l.hl > l.hr ? 1 : 2;
+    if (on != v->target) { for (int i = 0; i < 3; i++) if (kept[i]) { ID2D1Bitmap_Release(kept[i]); kept[i] = NULL; } on = v->target; }
+    if (kept[k]) return kept[k];
+    static uint8_t px[BLURRED * BLURRED];
+    float g[BLURRED + 1], tall = fmaxf(l.hl, l.hr);
+    for (int i = 0; i <= BLURRED; i++) { double u = ((i + 0.5) / BLURRED - 0.5) * (1 + 2 * GLOW_ROOM), s = 0.05 * 1.41421356; g[i] = (float)(erf((u + 0.5) / s) - erf((u - 0.5) / s)) / 2; }
+#define SOFT(at_) (g[(int)(at_)] + (g[(int)(at_) + 1] - g[(int)(at_)]) * ((at_) - (float)(int)(at_)))
+    for (int i = 0; i < BLURRED; i++) {
+        float x = l.left + (l.right - l.left) * ((float)i + 0.5f) / BLURRED, h = turned ? lean_height(l, x) / tall : 1, a = turned ? fmaxf(BLURRED * lean_place(l, x) - 0.5f, 0) : (float)i;
+        for (int j = 0; j < BLURRED; j++) {
+            float y = (((float)j + 0.5f) / BLURRED - 0.5f) / h;
+            px[j * BLURRED + i] = fabsf(y) < 0.5f ? (uint8_t)(255 * SOFT(a) * SOFT(fmaxf((y + 0.5f) * BLURRED - 0.5f, 0)) + 0.5f) : 0;
+        }
     }
-    float step = floorf(fmaxf(v->dpi / 96, 1)) * 96 / v->dpi;
-    bool flat = fabsf(l.hr - l.hl) < 0.01f;
+#undef SOFT
+    D2D1_BITMAP_PROPERTIES q = { { DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96, 96 };
+    if (FAILED(ID2D1RenderTarget_CreateBitmap(v->t, ((D2D1_SIZE_U){ BLURRED, BLURRED }), px, BLURRED, &q, &kept[k]))) kept[k] = NULL;
+    return kept[k];
+}
+void lean_glow(view *v, lean l, bool turned, ink c)
+{
+    if (l.right - l.left < 0.01f || l.right <= 0 || l.left >= v->w) return;
+    bool whole = turned || fabsf(l.hr - l.hl) < 0.01f;
+    ID2D1Bitmap *b = blurred(v, l, turned);
+    if (!b) return;
+    float step = 4 * floorf(fmaxf(v->dpi / 96, 1)) * 96 / v->dpi;   /* it is so soft that wider columns do */
     ID2D1RenderTarget_SetAntialiasMode(v->t, D2D1_ANTIALIAS_MODE_ALIASED);   /* a mask can't be drawn otherwise; nothing is left of it at its edges */
-    for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
-        z = flat ? l.right : fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
+    if (whole) {
+        float h = fmaxf(l.hl, l.hr);
+        D2D1_RECT_F s = { 0, 0, BLURRED, BLURRED }, d = { l.left, l.y - h / 2, l.right, l.y + h / 2 };
+        ID2D1RenderTarget_FillOpacityMask(v->t, b, with(v, c), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &d, &s);
+    } else for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
+        z = fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
         float h = lean_height(l, (a + z) / 2);
-        D2D1_RECT_F s = { SIDE * lean_place(l, a), 0, SIDE * lean_place(l, z), SIDE }, d = { a, l.y - h / 2, z, l.y + h / 2 };
+        D2D1_RECT_F s = { BLURRED * lean_place(l, a), 0, BLURRED * lean_place(l, z), BLURRED }, d = { a, l.y - h / 2, z, l.y + h / 2 };
         ID2D1RenderTarget_FillOpacityMask(v->t, b, with(v, c), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &d, &s);
     }
     ID2D1RenderTarget_SetAntialiasMode(v->t, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
