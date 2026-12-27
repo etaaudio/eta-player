@@ -19,14 +19,14 @@ typedef struct { look l; bool has; uint8_t small[THUMB]; } sight;   /* has: smal
 typedef struct {
     char *path, *title, *artist, *album, *album_artist, *genre, *composer, *text;   /* never NULL; text: what a search looks through */
     double changed, seconds, bpm;   /* bpm 0: not known */
-    int year, day, track, refs;     /* day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
+    int year, day, track, refs;     /* the date it first came out, if its file knows that, else its own. day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
     int key;                        /* the musical key, heard: 0 is C major, 11 B major, 12 C minor, 23 B minor; or NO_KEY, UNHEARD */
     bool heard;                     /* the tempo was listened for, not in a tag */
     sound f;
 } song;
 enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1 };
 song *song_new(const char *path, double changed, const tags *t, bool heard);
-song *song_dated(const song *s, int year, int day);      /* a copy with the day of its release */
+song *song_dated(const song *s, int year, int day);      /* a copy with another date of release, as song_new found it; year 0: it keeps its own */
 song *song_heard(const song *s, double bpm, int key);   /* a copy that was listened to; a tempo from a tag stays */
 song *song_ref(song *s);
 void song_drop(song *s);

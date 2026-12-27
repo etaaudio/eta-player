@@ -209,6 +209,27 @@ static void test_same_cover(void)
     for (size_t i = 0; i < c.songs.cap; i++) if (c.songs.k[i]) { const song *g = c.songs.v[i]; keys += g->key == 21; assert(g->key == 21 || g->key == UNHEARD); }
     assert(keys == 1);
     end(&k); end(&c);
+    tags t = { .title = "T", .artist = "A", .album = "B", .year = 2011, .day = 509, .original = 19690926, .seconds = 9 };   /* the original date is the one the library knows, in the search too */
+    song *now = song_new("/m/r/1", 5, &t, false);
+    assert(now->year == 1969 && now->day == 926 && strstr(now->text, "1969") && !strstr(now->text, "2011"));
+    t.original = 20110000; song *own = song_new("/m/r/1", 5, &t, false);   /* the same year, without a day: its own says more */
+    assert(own->year == 2011 && own->day == 509);
+    t.original = 0; t.day = UNDATED; song *before = song_new("/m/r/1", 5, &t, false), *filled = song_dated(before, now->year, now->day), *none = song_dated(before, 0, 0);
+    assert(before->year == 2011 && before->day == UNDATED && filled->year == 1969 && filled->day == 926 && strstr(filled->text, "1969") && none->year == 2011 && none->day == 0);
+    song_drop(now); song_drop(own); song_drop(before); song_drop(none);
+    k = (keep){ 0 }; keep_add(&k, "/m"); keep_put(&k, filled);
+    put(&k, "/m/s/1", "x", "C", "Later", "Jazz", 1960, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/t/1", "x", "D", "Next", "Jazz", 1970, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/u/1", "x", "E", "Never", "Jazz", 0, 0, (sound){ "FLAC", 44100, 16, 2 });
+    s = shelf_make(&k, NULL, NULL);
+    assert(!strcmp(names("", s, BY_DATE), "Later|B|Next|Never") && !strcmp(names("year:1969", s, BY_DATE), "B") && !strcmp(names("year:2011", s, BY_DATE), ""));
+    { search q = search_parse(""); album **row; int n = search_row(&q, s, BY_DATE, &row); strip d = strip_make(row, n, BY_DATE); char l[40];   /* decades, never a year; without a date last */
+      assert(n == 4 && d.nshelves == 3 && d.from[1] == 2 && d.from[2] == 3 && !strcmp(shelf_name(BY_DATE, row[0], l, sizeof l), "1960s") && !strcmp(shelf_name(BY_DATE, row[1], l, sizeof l), "1960s") && !strcmp(shelf_name(BY_DATE, row[3], l, sizeof l), "No date"));
+      strip_free(&d); free(row); }
+    shelf_free(s); end(&k);
+    k = (keep){ 0 }; keep_add(&k, "/m"); put(&k, "/m/v/1", "x", "F", "Short", "Jazz", 90, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/v/2", "y", "F", "Short", "Jazz", 1991, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/w/1", "x", "G", "Bad", "Jazz", 90, 0, (sound){ "FLAC", 44100, 16, 2 });   /* "90" is no year, in an index from before too */
+    s = shelf_make(&k, NULL, NULL);
+    for (int i = 0; i < s->n; i++) assert(s->a[i].year == (strcmp(s->a[i].title, "Bad") ? 1991 : 0));
+    assert(s->n == 2 && !eta_date("90") && !eta_date("0190") && eta_date("1780") == 17800000);
+    shelf_free(s); end(&k);
     static char OLD[] = "ETA library 1\nF\t/m\nS\t/m/a/1\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tFLAC\t44100\t16\t2\nL\t/m/a\tb\t0.5\t0.5\t1\nend\n";
     f = fmemopen(OLD, sizeof OLD - 1, "rb"); c = (keep){ 0 }; assert(keep_load(&c, f)); fclose(f);
     y = *map_at(&c.looks, "/m/a\nb", false);
