@@ -154,7 +154,7 @@ import UniformTypeIdentifiers
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         func n(_ i: Int) -> Int { Int(t(i)) ?? 0 }
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("Please update ETA: ETA Player and ETA Meta are from different versions.") }
+        case "eta-meta": if t(1) != "1" { finish(MetaEngine.mismatch(exe)) }
         case "at": if t(1) == "songs" { count = "\(t(2)) of \(t(3)) songs read" }
         case "art": coming.append(Entry(id: n(1), has: t(2) != "none", shared: t(2) == "shared", artist: t(4), title: t(5), folder: t(6), find: Self.plain("\(t(4)) \(t(5)) \((t(6) as NSString).lastPathComponent)")))
         case "option":

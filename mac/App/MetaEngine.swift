@@ -1,5 +1,6 @@
 // ETA Player's side of ETA Meta, for the Mac: starts it, sends orders, hears answers. SPDX-License-Identifier: MIT
 import Foundation
+import Security
 
 @MainActor final class MetaEngine {
     private let process = Process(), orders = Pipe()
@@ -22,6 +23,32 @@ import Foundation
             }
         }
     }
+
+    // MARK: which one: the player's own, or the add-on with live search in a folder that updates of the player leave alone
+
+    nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "ETA/Add-ons")
+    static let own = Bundle.main.url(forAuxiliaryExecutable: "eta-meta")
+    private static let addOn = usable(folder.appending(path: "eta-meta"))
+    private static var old = false
+    static var here: URL? { old ? own : addOn ?? own }
+
+    /// It is made for another version of the player: from now on its own one is used. What to tell the user.
+    static func mismatch(_ exe: URL) -> String {
+        guard exe == addOn, !old else { return "Please update ETA: ETA Player and ETA Meta are from different versions." }
+        old = true
+        return "The live search add-on needs an update. Close this window and open it again to go on without it."
+    }
+    /// Only one that has live search, and only from ETA: it runs with the player's permission to read the music.
+    nonisolated static func usable(_ exe: URL, by who: String = "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"") -> URL? {
+        var code: SecStaticCode?, rule: SecRequirement?
+        guard knows("options-online", exe), FileManager.default.isExecutableFile(atPath: exe.path),
+              SecStaticCodeCreateWithPath(exe as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(who as CFString, [], &rule) == errSecSuccess, let rule,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), rule) == errSecSuccess else { return nil }
+        return exe
+    }
+    /// Whether an ETA Meta knows an order, without starting it: an older one is a file without that word.
+    nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
 
     private final class Weak: @unchecked Sendable { weak var engine: MetaEngine?; init(_ e: MetaEngine) { engine = e } }
 
