@@ -7,5 +7,5 @@ OUT=${TMPDIR:-/tmp}/eta-player-tests; mkdir -p "$OUT"
 C="${CC:-cc} -Wall -Wextra -Werror -fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all -g"
 $C -std=c11 tests/test_modes.c -o "$OUT/test_modes" -lm
 echo "== modes"; "$OUT/test_modes"
-$C -std=gnu11 -D_GNU_SOURCE -D_Nullable= -D_Nonnull= -Ieta-library tests/test_library.c windows/tags.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
+$C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
 echo "== library"; "$OUT/test_library"

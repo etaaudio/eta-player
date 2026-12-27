@@ -285,7 +285,7 @@ void listen_to(const char *path, double seconds, double *bpm, int *key)
         if (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) break;
     }
     *bpm = tempo_of(x, n);
-    *key = key_of(x, n);
+    *key = eta_key(x, n);
 out:
     if (t) IMFMediaType_Release(t);
     IMFSourceReader_Release(r);

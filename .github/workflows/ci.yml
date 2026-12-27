@@ -4,9 +4,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths: ['**', '!**.md', FEATURES.md]
   pull_request:
-    paths-ignore: ['**.md']
+    paths: ['**', '!**.md', FEATURES.md]
   workflow_dispatch:
     inputs:
       mac: { type: boolean, description: "Also the Mac tests, on GitHub's Mac" }
@@ -24,8 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with: { submodules: recursive, ref: '${{ inputs.ref }}' }
+        with: { submodules: recursive, ref: '${{ inputs.ref }}', fetch-depth: 0 }
       - run: for f in packaging/*.sh tests/*.sh mac/*.sh mac/Installer/*.sh mac/Installer/scripts/*; do sh -n "$f"; done
+      - name: The Mac and Windows apps have the same features, or the list says which not
+        run: sh tests/features.sh ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
       - name: The parts are there
         run: test -e eta-sender/eta-protocol/common/eta_proto.c && test -e eta-library/Library.swift
 

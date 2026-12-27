@@ -190,9 +190,9 @@ static song *unread(const char *path)   /* until its tags are read: what its nam
 {
     tags t;
     memset(&t, 0, sizeof t);
-    tags_from_name(path, &t);
+    eta_tags_from_name(path, &t);
     song *s = song_new(path, 0, &t, false);
-    tags_free(&t);
+    eta_tags_free(&t);
     return s;
 }
 static void put(song *s)   /* takes it over */
@@ -253,7 +253,7 @@ void play_row(int row)
     if (!playable(tracks[row])) {
         wchar_t f[80];
         char l[60];
-        sound_label(tracks[row]->f, l, sizeof l);
+        eta_sound_label(tracks[row]->f, l, sizeof l);
         message(F(L"%ls: %ls", W(tracks[row]->title), tracks[row]->f.channels && tracks[row]->f.channels != 2 ? L"not stereo" : wide(l[0] ? l : "can't be read", f, N(f))));
         return;
     }
@@ -476,7 +476,7 @@ static float header(view *v, float y, const song *t)
         q += 34;
     }
     char l[60];
-    sound_label(t->f, l, sizeof l);
+    eta_sound_label(t->f, l, sizeof l);
     text(v, at(x, q, w, 20), W(l), 13, SEMIBOLD, LEFT, fg(0.6f));
     q += 42;
     bool on = playing && !paused;
@@ -514,7 +514,7 @@ static void row(view *v, int i, box b, bool mixed)
     r -= 66;
     text(v, at(r, b.y, 58, b.h), len, 14, REGULAR, RIGHT, fg(0.6f));
     r -= 106;
-    sound_quality(t->f, q, sizeof q);
+    eta_sound_quality(t->f, q, sizeof q);
     text(v, at(r, b.y, 98, b.h), t->f.kind[0] && !can ? L"can't play" : W(q), 14, REGULAR, LEFT, fg(can ? 0.6f : 0.4f));
     if (mixed) { float w = fminf(190, (r - x) * 0.4f); r -= w + 14; text(v, at(r, b.y, w, b.h), W(t->album), 14, REGULAR, LEFT, fg(0.6f)); }
     if (mixed && t->artist[0]) {
@@ -1097,6 +1097,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     art = setting(L"art", 1);
     browsing = setting(L"library", 0);
     sort_by = (order)setting(L"order", BY_TEMPO);
+    if (sort_by < BY_COLOUR || sort_by > BY_KEY) sort_by = BY_TEMPO;
     load();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);

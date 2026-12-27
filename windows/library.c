@@ -1,6 +1,5 @@
 /* Songs, albums, search and order: see library.h. SPDX-License-Identifier: MIT */
 #include "library.h"
-#include "LibraryCore.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -11,9 +10,6 @@
 #include <strings.h>
 #include <wchar.h>
 #include <wctype.h>
-#endif
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
 #endif
 
 /* ---- memory: blocks that go all at once ---- */
@@ -257,74 +253,7 @@ bool keep_load(keep *k, FILE *f)
     return whole;
 }
 
-/* ---- formats ---- */
-
-static void khz(int rate, char *out, size_t cap) { int n = (rate + 50) / 100; if (n % 10) snprintf(out, cap, "%d.%d kHz", n / 10, n % 10); else snprintf(out, cap, "%d kHz", n / 10); }
-void sound_label(sound f, char *out, size_t cap)
-{
-    char k[24];
-    khz(f.rate, k, sizeof k);
-    if (f.bits == 1) {
-        if (f.rate <= 0) snprintf(out, cap, "DSD"); else if (f.rate % 2822400 == 0) snprintf(out, cap, "DSD%d", f.rate / 44100); else snprintf(out, cap, "DSD %.3f MHz", f.rate / 1e6);
-    } else if (!f.kind[0] || f.rate <= 0) out[0] = 0;
-    else if (f.bits > 0) snprintf(out, cap, "%s / %d-bit", k, f.bits);
-    else snprintf(out, cap, "%s %s", f.kind, k);
-}
-void sound_section(sound f, char *out, size_t cap)
-{
-    if (f.bits == 1) sound_label(f, out, cap); else if (!f.kind[0] || f.rate <= 0) out[0] = 0; else if (!f.bits) snprintf(out, cap, "Other"); else khz(f.rate, out, cap);
-}
-void sound_quality(sound f, char *out, size_t cap)
-{
-    if (f.bits == 1) { sound_label(f, out, cap); return; }
-    snprintf(out, cap, "%s", !f.kind[0] || f.rate <= 0 ? "" : !f.bits ? "Other" : f.rate > 48000 || f.bits > 16 ? "Hi-Res" : f.bits == 16 && f.rate >= 44100 ? "CD" : "Other");
-}
-static const char *const KINDS[] = { "DSF", "DFF", "FLAC", "ALAC", "WAV", "AIFF" };
-double sound_worth(sound f)
-{
-    size_t i = 0;
-    while (i < NEL(KINDS) && strcmp(KINDS[i], f.kind)) i++;
-    return (f.bits == 1 ? 2e13 : f.bits > 0 ? 1e13 : 0) + f.rate * 1e4 + (double)(NEL(KINDS) - i) * 100 + f.bits;
-}
-const float *sound_tint(const char *n)
-{
-    static const struct { const char *name; float c[3]; } T[] = { { "44.1 kHz", { .90f, .28f, .21f } }, { "48 kHz", { .93f, .61f, .22f } }, { "88.2 kHz", { .92f, .86f, .27f } }, { "96 kHz", { .46f, .75f, .32f } },
-        { "176.4 kHz", { .45f, .78f, .82f } }, { "192 kHz", { .29f, .45f, .76f } }, { "352.8 kHz", { .72f, .31f, .65f } }, { "384 kHz", { .52f, .41f, .73f } }, { "705.6 kHz", { .80f, .68f, .79f } }, { "768 kHz", { .80f, .68f, .79f } } };
-    static const float DSD[] = { .86f, .87f, .87f };
-    if (!strncmp(n, "DSD", 3)) return DSD;
-    for (size_t i = 0; i < NEL(T); i++) if (!strcmp(T[i].name, n)) return T[i].c;
-    return NULL;
-}
 static void bare(const char *s, char *out, size_t cap) { size_t n = 0; for (; *s && n + 1 < cap; s++) if (isalnum((unsigned char)*s) || (*s & 0x80)) out[n++] = (char)tolower((unsigned char)*s); out[n] = 0; }
-static bool sound_fits(sound f, const char *v)
-{
-    char q[40], b[40], w[100];
-    bare(v, w, sizeof w);
-    sound_quality(f, q, sizeof q); bare(q, b, sizeof b);
-    if (!strncmp(b, w, strlen(w))) return true;
-    bare(f.kind, b, sizeof b);
-    return !strncmp(b, w, strlen(w));
-}
-
-/* ---- keys ---- */
-
-int key_place(int k) { return ((k % 12 + (k < 12 ? 0 : 3)) * 7 + 7) % 12 * 2 + (k < 12); }
-const char *key_name(int k, char out[4]) { int p = key_place(k); snprintf(out, 4, "%u%c", (unsigned)(p / 2 + 1) % 100, p & 1 ? 'B' : 'A'); return out; }
-const float *key_tint(int k)
-{
-    static const float C[2][12][3] = {
-        { { .71f, 1, .88f }, { .77f, 1, .74f }, { .82f, .97f, .66f }, { .88f, .89f, .65f }, { .96f, .77f, .67f }, { .99f, .69f, .72f }, { .96f, .68f, .80f }, { .89f, .68f, .91f }, { .82f, .69f, .98f }, { .76f, .77f, .99f }, { .71f, .90f, .99f }, { .69f, .99f, .98f } },
-        { { .55f, 1, .82f }, { .63f, 1, .61f }, { .71f, .96f, .46f }, { .82f, .81f, .45f }, { .94f, .63f, .47f }, { .99f, .50f, .55f }, { .94f, .49f, .69f }, { .82f, .49f, .86f }, { .70f, .50f, .99f }, { .63f, .62f, 1 }, { .55f, .83f, .99f }, { .50f, .99f, .97f } } };
-    int p = key_place(k);
-    return C[p & 1][p / 2];
-}
-
-static double sound_rank(const char *n)   /* what format: lists, high to low */
-{
-    static const char *const R[] = { "Hi-Res", "CD", "FLAC", "ALAC", "WAV", "AIFF" };
-    for (size_t i = 0; i < NEL(R); i++) if (!strcmp(R[i], n)) return (double)i;
-    return strncmp(n, "DSD", 3) ? INFINITY : -(atof(n + 3) > 0 ? atof(n + 3) : 1);
-}
 
 /* ---- albums ---- */
 
@@ -397,13 +326,13 @@ static void fill(album *a, struct block **m)
 
     /* The format most of its songs have: first by its section, in that by type, in that by bits. */
     a->format = a->kind = a->section = (char *)""; a->worth = -1;
-    for (int i = 0; i < n; i++) { sound_section(a->songs[i]->f, v[i], sizeof *v); worth[i] = sound_worth(a->songs[i]->f); }
+    for (int i = 0; i < n; i++) { eta_sound_section(a->songs[i]->f, v[i], sizeof *v); worth[i] = eta_sound_worth(a->songs[i]->f); }
     if ((at = most(v, worth, n)) >= 0) {
         a->section = text_in(m, v[at]);
         for (int i = 0; i < n; i++) { if (!strcmp(v[i], a->section)) snprintf(v[i], sizeof *v, "%s", a->songs[i]->f.kind); else v[i][0] = 0; }
         at = most(v, worth, n);
         a->kind = a->songs[at]->f.kind;
-        for (int i = 0; i < n; i++) if (v[i][0]) { if (!strcmp(v[i], a->kind)) sound_label(a->songs[i]->f, v[i], sizeof *v); else v[i][0] = 0; }
+        for (int i = 0; i < n; i++) if (v[i][0]) { if (!strcmp(v[i], a->kind)) eta_sound_label(a->songs[i]->f, v[i], sizeof *v); else v[i][0] = 0; }
         at = most(v, worth, n);
         a->format = text_in(m, v[at]);
         a->worth = worth[at];
@@ -475,20 +404,6 @@ void album_version(const album *a, int i, int *from, int *to)
 
 /* ---- albums with the same cover are one (the Mac's SameCover.swift) ---- */
 
-/* Do two small covers differ by at most this in every spot? The same cover in another size or quality stays within 30, different covers are above 130; but those
- * with only a few small words changed can be as near as 0 to 17. */
-static bool alike(const uint8_t *a, const uint8_t *b, int limit) { for (int i = 0; i < THUMB; i++) if (abs(a[i] - b[i]) > limit) return false; return true; }
-
-/* "Kind of Blue (Legacy Edition)" begins with "Kind of Blue", but "Volume 10" not with "Volume 1". */
-static bool begins(const char *l, const char *s)
-{
-    size_t n = strlen(s);
-    if (strncmp(l, s, n)) return false;
-    const uint8_t *c = (const uint8_t *)l + n;
-    if (*c < 0x80) return !isalnum(*c);
-    return (*c == 0xE2 && c[1] == 0x80) || (*c == 0xE3 && c[1] == 0x80) || (*c == 0xEF && c[1] == 0xBC && c[2] < 0x90);   /* a dash or a quote; a bracket as in Japanese */
-}
-
 /* As Explorer sorts: "CD 2" before "CD 10". */
 static int natural(const char *a, const char *b)
 {
@@ -509,14 +424,6 @@ static int natural(const char *a, const char *b)
     return (*a != 0) - (*b != 0);
 }
 
-typedef struct { const char *key, *title, *id; int i; } named;
-static int by_named(const void *a, const void *b)   /* the shortest title first: the others may begin with it */
-{
-    const named *x = a, *y = b;
-    int c = strcmp(x->key, y->key);
-    if (!c) c = (strlen(x->title) > strlen(y->title)) - (strlen(x->title) < strlen(y->title));
-    return c ? c : strcmp(x->id, y->id);
-}
 typedef struct { album *a; bool away; int v, from, n; } part;   /* v: the version it is in; its songs in `in` */
 static int by_best(const void *a, const void *b)   /* what can be played now, then the best format, then the most songs: "Deluxe" before the plain one */
 {
@@ -540,9 +447,14 @@ static album one(part *p, int np, struct block **m)
     for (int i = 0; i < np; i++) most_ += p[i].a->n;
     song **in = malloc((size_t)most_ * sizeof *in);
     int *next = malloc((size_t)most_ * sizeof *next);
-    char **name = malloc((size_t)most_ * sizeof *name);
-    if (!names || !in || !next || !name) abort();
+    char **name = malloc((size_t)most_ * sizeof *name), **title = malloc((size_t)most_ * sizeof *title);   /* title: its album's, plain */
+    if (!names || !in || !next || !name || !title) abort();
+    bool discs = false;
     for (int i = 0; i < np; i++) {
+        char called[1100], short_[1000];
+        snprintf(short_, sizeof short_, "%s", p[i].a->title); plain_text(short_, called, sizeof called);
+        char *own_title = text_in(&tmp, called);
+        discs |= strcmp(p[i].a->title, p[0].a->title) != 0;
         p[i].from = n; p[i].n = 0;
         for (int j = 0; j < p[i].a->n; j++) {   /* a song that is there already in the same type, sample rate and bits stays out; its file isn't touched */
             song *s = p[i].a->songs[j];
@@ -554,11 +466,12 @@ static album one(part *p, int np, struct block **m)
             bool twice = false;
             for (int q = at ? (int)(uintptr_t)*at : 0; q && !twice; q = next[q - 1]) {
                 const song *o = in[q - 1];
-                twice = q <= p[i].from && s->f.kind[0] && !strcmp(o->f.kind, s->f.kind) && o->f.rate == s->f.rate && o->f.bits == s->f.bits && fabs(o->seconds - s->seconds) <= 2;
+                twice = q <= p[i].from && s->f.kind[0] && !strcmp(o->f.kind, s->f.kind) && o->f.rate == s->f.rate && o->f.bits == s->f.bits && fabs(o->seconds - s->seconds) <= 2
+                        && (eta_begins(title[q - 1], own_title) || eta_begins(own_title, title[q - 1]));   /* not "(Mono)" and "(Stereo)" */
             }
             if (twice) { song_drop(s); continue; }
             at = map_at(&there, w, true);
-            next[n] = (int)(uintptr_t)*at; name[n] = text_in(&tmp, w); in[n++] = s;
+            next[n] = (int)(uintptr_t)*at; name[n] = text_in(&tmp, w); title[n] = own_title; in[n++] = s;
             *at = (void *)(uintptr_t)n;
         }
         p[i].n = n - p[i].from;
@@ -594,45 +507,33 @@ static album one(part *p, int np, struct block **m)
     }
     for (int i = 0; i < k; i++) map_free(&names[i]);
     while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
-    map_free(&there); free(names); free(in); free(next); free(name);
+    map_free(&there); free(names); free(in); free(next); free(name); free(title);
     fill(&a, m);
+    if (discs) { a.title = text_in(m, a.title); a.title[eta_without_disc(a.title)] = 0; }   /* "The Wall (Disc 1)" and its others are "The Wall" */
     return a;
 }
 
-static int root(const int *into, int i) { while (into[i] != i) i = into[i]; return i; }
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
 {
     shelf *h = shelf_parts(k);
     size_t cap = (size_t)h->n + 1;
-    int *into = malloc(cap * sizeof *into), *firsts = malloc(2 * cap * sizeof *firsts), nn = 0, count = 0;
-    named *g = malloc(2 * cap * sizeof *g);
+    int *root = malloc(cap * sizeof *root), *head = malloc(2 * cap * sizeof *head), *next = head + cap, count = 0;
+    eta_cover *c = malloc(cap * sizeof *c);
     part *p = malloc(cap * sizeof *p);
     album *a = calloc(cap, sizeof *a);
     struct block *tmp = NULL;
-    char w[1101], cut[1000];
-    if (!into || !firsts || !g || !p || !a) abort();
+    char w[1100], cut[1000];
+    if (!root || !head || !c || !p || !a) abort();
     for (int i = 0; i < h->n; i++) {
-        into[i] = i;
-        if (!h->a[i].small) continue;
-        w[0] = 't';
-        snprintf(cut, sizeof cut, "%s", h->a[i].title); plain_text(cut, w + 1, sizeof w - 1);
-        char *t = text_in(&tmp, w);
-        g[nn++] = (named){ t, t + 1, h->a[i].id, i };
-        w[0] = 'a';
-        snprintf(cut, sizeof cut, "%s", h->a[i].artist); plain_text(cut, w + 1, sizeof w - 1);
-        if (w[1] && strcmp(h->a[i].artist, "Various Artists")) g[nn++] = (named){ text_in(&tmp, w), t + 1, h->a[i].id, i };
+        const album *b = &h->a[i];
+        c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .artist = "" };
+        snprintf(cut, sizeof cut, "%s", b->title); plain_text(cut, w, sizeof w); c[i].title = text_in(&tmp, w);
+        if (strcmp(b->artist, "Various Artists")) { snprintf(cut, sizeof cut, "%s", b->artist); plain_text(cut, w, sizeof w); c[i].artist = text_in(&tmp, w); }
     }
-    qsort(g, (size_t)nn, sizeof *g, by_named);
-    for (int i = 0, nf = 0; i < nn; i++) {
-        if (i && strcmp(g[i].key, g[i - 1].key)) nf = 0;
-        int f = 0;
-        while (f < nf && !alike(h->a[g[firsts[f]].i].small, h->a[g[i].i].small, begins(g[i].title, g[firsts[f]].title) ? 32 : 3)) f++;
-        if (f < nf) into[root(into, g[i].i)] = root(into, g[firsts[f]].i); else firsts[nf++] = i;
-    }
-    /* The parts of each, one after the other: firsts and into are lists now. */
-    int *head = firsts, *next = firsts + cap;
+    if (!eta_together(c, h->n, root)) abort();
+    /* The parts of each, one after the other. */
     for (int i = 0; i < h->n; i++) head[i] = -1;
-    for (int i = h->n; i-- > 0;) { int r = root(into, i); next[i] = head[r]; head[r] = i; }
+    for (int i = h->n; i-- > 0;) { int r = root[i]; next[i] = head[r]; head[r] = i; }
     for (int r = 0; r < h->n; r++) {
         if (head[r] < 0) continue;
         int np = 0;
@@ -640,7 +541,7 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
         a[count++] = np == 1 ? *p[0].a : one(p, np, &h->mem);
     }
     while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
-    free(into); free(firsts); free(g); free(p); free(h->a);
+    free(root); free(head); free(c); free(p); free(h->a);
     h->a = a; h->n = count;
     return h;
 }
@@ -650,53 +551,41 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
 static const char *const COLOURS[] = { "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white", "grey", "black" };
 static look sample(size_t i) { static const double H[] = { 0, 1, 2, 4, 6, 7.5, 9, 10.5 }, L[] = { 0.95, 0.5, 0.05 }; return i < 8 ? (look){ H[i] / 12, 0.5, true } : (look){ -1, L[i - 8], true }; }
 
-const char *look_name(look l)
-{
-    static const char *const N12[] = { "Red", "Orange", "Yellow", "Green", "Green", "Green", "Cyan", "Blue", "Blue", "Purple", "Pink", "Pink" };
-    return !l.known ? "No cover" : l.hue < 0 ? l.light > 0.7 ? "White" : l.light < 0.25 ? "Black" : "Grey" : N12[(int)((l.hue + 1.0 / 24) * 12) % 12];
-}
-/* Red first, round the colour wheel; then covers without colour, light to dark. */
-static double look_place(look l) { return !l.known ? INFINITY : l.hue >= 0 ? fmod(l.hue + 1.0 / 24, 1) : 2 - l.light; }
+const char *look_name(look l) { return l.known ? eta_colour(l.hue, l.light) : "No cover"; }
 
 const char *shelf_name(order o, const album *a, char *out, size_t cap)
 {
-    char t[40] = "No tempo";
-    if (a->bpm) snprintf(t, sizeof t, "%d\xE2\x80\x93%d BPM", (int)(a->bpm / 10) * 10, (int)(a->bpm / 10) * 10 + 9);
-    snprintf(out, cap, "%s%s%s", o == BY_GENRE ? a->genre[0] ? a->genre : "No genre" : o == BY_FORMAT ? a->section[0] ? a->section : "No format" : o == BY_COLOUR ? look_name(a->l) : t,
-             o == BY_BOTH ? " \xC2\xB7 " : "", o == BY_BOTH ? look_name(a->l) : "");
+    char k[4];
+    const char *genre = a->genre[0] ? a->genre : "No genre", *format = a->section[0] ? a->section : "No format";
+    if (o == BY_BOTH) snprintf(out, cap, "%s \xC2\xB7 %s", genre, format);
+    else if (o == BY_TEMPO && a->bpm) snprintf(out, cap, "%d\xE2\x80\x93%d BPM", (int)(a->bpm / 10) * 10, (int)(a->bpm / 10) * 10 + 9);
+    else snprintf(out, cap, "%s", o == BY_GENRE ? genre : o == BY_FORMAT ? format : o == BY_COLOUR ? look_name(a->l) : o == BY_TEMPO ? "No tempo" : a->key < 0 ? "No key" : eta_key_name(a->key, k));
     return out;
 }
 
-/* Tempo: shelves of 10 BPM, each round the Camelot wheel, then by colour where no key is known. Both: the same shelves, each by colour. Genre: A to Z, each by
- * colour. Format: the best first, each by artist, then year. What isn't known comes last. */
-static int cmp(double x, double y) { return (x > y) - (x < y); }
-static int by_order(order o, const album *a, const album *b)
+typedef struct { eta_sortable k; order o; album *a; } placed;   /* the order in each: qsort has no argument for it */
+static int by_order(const void *a, const void *b) { const placed *x = a, *y = b; return eta_compare(x->o, &x->k, &y->k); }
+static void sort_row(album **row, int n, order o)
 {
-    int c = 0;
-    double ta = a->bpm ? a->bpm : INFINITY, tb = b->bpm ? b->bpm : INFINITY, ca = look_place(a->l), cb = look_place(b->l);
-    if (o == BY_GENRE) { if (!(c = !a->genre_id[0] - !b->genre_id[0]) && !(c = strcmp(a->genre_id, b->genre_id))) c = cmp(ca, cb); }
-    else if (o == BY_FORMAT) c = cmp(b->worth, a->worth);
-    else if (o == BY_TEMPO) { if (!(c = cmp(floor(ta / 10), floor(tb / 10))) && !(c = cmp(a->key < 0 ? 99 : key_place(a->key), b->key < 0 ? 99 : key_place(b->key)))) c = a->key < 0 ? cmp(ca, cb) : cmp(ta, tb); }
-    else if (o == BY_COLOUR) { if (!(c = cmp(ca, cb))) c = cmp(ta, tb); }
-    else if (!(c = cmp(floor(ta / 10), floor(tb / 10)))) c = cmp(ca, cb);
-    if (!c) c = strcmp(a->artist, b->artist);
-    if (!c && o == BY_FORMAT) c = cmp(a->year ? a->year : 99999, b->year ? b->year : 99999);
-    if (!c) c = strcmp(a->title, b->title);
-    return c ? c : strcmp(a->id, b->id);
+    placed *p = malloc((size_t)n * sizeof *p);
+    if (!p) abort();
+    for (int i = 0; i < n; i++) {
+        album *a = row[i];
+        p[i] = (placed){ { a->artist, a->title, a->id, a->genre_id, a->bpm, a->worth, a->l.known ? eta_place(a->l.hue, a->l.light) : INFINITY, a->key, a->year }, o, a };
+    }
+    qsort(p, (size_t)n, sizeof *p, by_order);
+    for (int i = 0; i < n; i++) row[i] = p[i].a;
+    free(p);
 }
-#define SORT(o) static int sort_##o(const void *a, const void *b) { return by_order(o, *(album *const *)a, *(album *const *)b); }
-SORT(BY_COLOUR) SORT(BY_TEMPO) SORT(BY_GENRE) SORT(BY_FORMAT) SORT(BY_BOTH)
-static int (*const SORTS[])(const void *, const void *) = { sort_BY_COLOUR, sort_BY_TEMPO, sort_BY_GENRE, sort_BY_FORMAT, sort_BY_BOTH };
 
 /* ---- search ---- */
 
-enum { T_WORD, T_FORMAT, T_FIELD, T_ARTIST, T_BPM, T_YEAR, T_COLOUR };
-static const struct { const char *name, *key, *note; size_t at; } FIELDS[] = {
-    [F_COLOUR] = { "Color", "color:", "Blue covers first, then blue in names", 0 }, [F_GENRE] = { "Genre", "genre:", "Jazz, electronic and others you have", offsetof(song, genre) },
-    [F_YEAR] = { "Year", "year:", "A decade, or a year such as 1959", 0 }, [F_TEMPO] = { "Tempo", "bpm:", "Slow to fast, or beats a minute", 0 },
-    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist", offsetof(song, artist) }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD or a type such as FLAC", 0 },
-    [F_COMPOSER] = { "Composer", "composer:", "Albums with a composer's music", offsetof(song, composer) }, [F_ALBUM] = { "Album", "album:", "Only in album names", offsetof(song, album) },
-    [F_TITLE] = { "Title", "title:", "Only in song titles", offsetof(song, title) } };
+static const struct { const char *name, *key, *note; } FIELDS[] = {
+    [F_COLOUR] = { "Color", "color:", "Blue covers first, then blue in names" }, [F_GENRE] = { "Genre", "genre:", "Jazz, electronic and others you have" },
+    [F_YEAR] = { "Year", "year:", "A decade, or a year such as 1959" }, [F_TEMPO] = { "Tempo", "bpm:", "Slow to fast, or beats a minute" },
+    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist" }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD or a type such as FLAC" },
+    [F_COMPOSER] = { "Composer", "composer:", "Albums with a composer's music" }, [F_ALBUM] = { "Album", "album:", "Only in album names" },
+    [F_TITLE] = { "Title", "title:", "Only in song titles" } };
 
 /* A quote's length at p, straight or curly; 0: none. */
 static int quote(const char *p) { return *p == '"' ? 1 : !strncmp(p, "\xE2\x80\x9C", 3) || !strncmp(p, "\xE2\x80\x9D", 3) ? 3 : 0; }
@@ -722,54 +611,14 @@ static int field_of(const char *w)   /* "bpm:..." -> F_TEMPO; -1: none */
     for (size_t i = 0; i < NEL(FIELDS); i++) if (!strncmp(w, FIELDS[i].key, strlen(FIELDS[i].key))) return (int)i;
     return !strncmp(w, "colour:", 7) ? F_COLOUR : !strncmp(w, "tempo:", 6) ? F_TEMPO : -1;
 }
-static bool range(const char *s, double slack, double *lo, double *hi)
-{
-    char *e;
-    if (*s == '<' || *s == '>') {
-        double v = strtod(s + 1, &e);
-        if (e == s + 1 || *e) return false;
-        *lo = *s == '<' ? -INFINITY : nextafter(v, INFINITY); *hi = *s == '<' ? nextafter(v, -INFINITY) : INFINITY;
-        return true;
-    }
-    if (!isdigit((unsigned char)*s)) return false;
-    double a = strtod(s, &e), b = a;
-    if (*e == '-') { if (isdigit((unsigned char)e[1])) { const char *f = e + 1; b = strtod(f, &e); } else e++; slack = 0; }
-    if (*e) return false;
-    *lo = fmin(a, b) - slack; *hi = fmax(a, b) + slack;
-    return true;
-}
-static bool colour_named(const char *w) { for (size_t i = 0; i < NEL(COLOURS); i++) if (!strcmp(COLOURS[i], w)) return true; return false; }
 
 search search_parse(const char *query)
 {
     search s = { 0 };
-    char q[1100], w[100], cut[400];
+    char q[1100], cut[400];
     snprintf(cut, sizeof cut, "%s", query);
     plain_text(cut, q, sizeof q);
-    for (const char *p = q; *p && s.n < (int)NEL(s.t);) {
-        size_t n = word_at(p);
-        unquote(p, n, w, sizeof w);
-        p += n;
-        if (!w[0]) continue;
-        term *t = &s.t[s.n];
-        int f = field_of(w);
-        const char *v = f >= 0 ? strchr(w, ':') + 1 : w;
-        memset(t, 0, sizeof *t);
-        snprintf(t->word, sizeof t->word, "%s", v);
-        if (f < 0) {
-            const char *c = !strcmp(w, "gray") ? "grey" : w;
-            if (colour_named(c)) { t->kind = T_COLOUR; strcpy(t->alt, w); strcpy(t->word, c); }
-        } else if (!v[0]) continue;   /* a field that isn't finished yet ("bpm:") finds everything */
-        else if (f == F_TEMPO || f == F_YEAR) { t->kind = f == F_TEMPO ? T_BPM : T_YEAR; if (!range(v, f == F_TEMPO ? 2 : 0, &t->lo, &t->hi)) continue; }   /* heard tempos are a little off */
-        else if (f == F_COLOUR) {   /* half typed, only covers: "bl" is in too many words */
-            t->kind = T_COLOUR;
-            if (!strcmp(v, "gray")) strcpy(t->word, "grey");
-            bool part = false;
-            for (size_t i = 0; i < NEL(COLOURS); i++) part |= !strncmp(COLOURS[i], t->word, strlen(t->word));
-            if (colour_named(t->word) || !part) strcpy(t->alt, v);
-        } else { t->kind = f == F_ARTIST ? T_ARTIST : f == F_FORMAT ? T_FORMAT : T_FIELD; t->field = FIELDS[f].at; }
-        s.n++;
-    }
+    s.n = eta_terms(q, s.t);
     return s;
 }
 
@@ -803,7 +652,7 @@ static bool is_colour(const album *a, const char *c) { char n[16]; if (!a->l.kno
 bool search_colour(const search *s, const album *a)
 {
     bool any = false;
-    for (int i = 0; i < s->n; i++) if (s->t[i].kind == T_COLOUR) { any = true; if (!is_colour(a, s->t[i].word)) return false; }
+    for (int i = 0; i < s->n; i++) if (s->t[i].kind == ETA_COLOURED) { any = true; if (!is_colour(a, s->t[i].word)) return false; }
     return any;
 }
 
@@ -811,17 +660,21 @@ bool search_fits(const search *q, const album *a, int i)
 {
     const song *s = a->songs[i];
     for (int k = 0; k < q->n; k++) {
-        const term *t = &q->t[k];
+        const eta_term *t = &q->t[k];
         bool ok = false;
         switch (t->kind) {
-        case T_WORD: ok = has(s->text, t->word, q->typos); break;
-        case T_FORMAT: ok = sound_fits(s->f, t->word); break;
-        case T_FIELD: ok = has_raw(*(char *const *)((const char *)s + t->field), t->word, q->typos); break;
-        case T_ARTIST: ok = t->word[0] == '=' ? is_name(s->artist, t->word + 1) || is_name(s->album_artist, t->word + 1) || is_name(a->artist, t->word + 1)   /* the whole name: "Air" isn't Fairport Convention */
+        case ETA_WORD: ok = has(s->text, t->word, q->typos); break;
+        case ETA_SOUND: ok = eta_sound_fits(s->f, t->word); break;
+        case ETA_THING: break;   /* what is on the cover: only the Mac's neural engine sees that */
+        case ETA_TITLE: ok = has_raw(s->title, t->word, q->typos); break;
+        case ETA_ALBUM: ok = has_raw(s->album, t->word, q->typos); break;
+        case ETA_SONG_GENRE: ok = has_raw(s->genre, t->word, q->typos); break;
+        case ETA_COMPOSER: ok = has_raw(s->composer, t->word, q->typos); break;
+        case ETA_ARTIST: ok = t->word[0] == '=' ? is_name(s->artist, t->word + 1) || is_name(s->album_artist, t->word + 1) || is_name(a->artist, t->word + 1)   /* the whole name: "Air" isn't Fairport Convention */
                                : has_raw(s->artist, t->word, q->typos) || has_raw(s->album_artist, t->word, q->typos); break;
-        case T_BPM: { double b = s->bpm ? s->bpm : a->bpm; ok = b && b >= t->lo && b <= t->hi; break; }
-        case T_YEAR: ok = s->year && s->year >= t->lo && s->year <= t->hi; break;
-        case T_COLOUR: ok = is_colour(a, t->word) || (t->alt[0] && has(s->text, t->alt, q->typos)); break;
+        case ETA_BPM: { double b = s->bpm ? s->bpm : a->bpm; ok = b && b >= t->lo && b <= t->hi; break; }
+        case ETA_YEAR: ok = s->year && s->year >= t->lo && s->year <= t->hi; break;
+        case ETA_COLOURED: ok = is_colour(a, t->word) || (t->alt[0] && has(s->text, t->alt, q->typos)); break;
         }
         if (!ok) return false;
     }
@@ -837,9 +690,9 @@ int search_row(search *s, const shelf *all, order o, album ***out)
         for (int i = 0; i < all->n; i++) for (int j = 0; j < all->a[i].n; j++) if (search_fits(s, &all->a[i], j)) { row[n++] = &all->a[i]; break; }
         if (n || s->typos == 2 || !s->n) break;
     }
-    if (n) qsort(row, (size_t)n, sizeof *row, SORTS[o]);
+    if (n) sort_row(row, n, o);
     bool colour = false;
-    for (int i = 0; i < s->n; i++) colour |= s->t[i].kind == T_COLOUR;
+    for (int i = 0; i < s->n; i++) colour |= s->t[i].kind == ETA_COLOURED;
     if (colour) {   /* those whose cover has it come first */
         album **t = row + all->n + 1;
         int k = 0;
@@ -896,7 +749,7 @@ static bool formats;   /* how to sort the hints: qsort has no argument for it. O
 static int by_count(const void *a, const void *b)
 {
     const hint *x = a, *y = b;
-    if (formats) return cmp(sound_rank(x->label), sound_rank(y->label));
+    if (formats) return (eta_sound_rank(x->label) > eta_sound_rank(y->label)) - (eta_sound_rank(x->label) < eta_sound_rank(y->label));
     return x->count != y->count ? y->count - x->count : strcmp(x->label, y->label);
 }
 
@@ -947,13 +800,13 @@ int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
         case F_COMPOSER: for (int j = 0; j < a->n; j++) if (!j || strcmp(a->songs[j]->composer, a->songs[j - 1]->composer)) count_name(&t, &mem, i, a->songs[j]->composer); break;
         case F_FORMAT:
             for (int j = 0; j < a->n; j++) {
-                if (!sound_fits(a->songs[j]->f, t.v)) continue;
-                sound_quality(a->songs[j]->f, b, sizeof b);
+                if (!eta_sound_fits(a->songs[j]->f, t.v)) continue;
+                eta_sound_quality(a->songs[j]->f, b, sizeof b);
                 for (int k = 0; k < 2; k++, strcpy(b, a->songs[j]->f.kind)) {
                     char x[60], y[100];
                     bare(b, x, sizeof x); bare(t.v, y, sizeof y);
                     snprintf(c, sizeof c, "%s", b); for (char *p = c; *p; p++) *p = (char)tolower((unsigned char)*p);
-                    if (isfinite(sound_rank(b)) && !strncmp(x, y, strlen(y))) count(&t, &mem, i, x, b, c);
+                    if (isfinite(eta_sound_rank(b)) && !strncmp(x, y, strlen(y))) count(&t, &mem, i, x, b, c);
                 }
             }
             break;
@@ -993,14 +846,15 @@ int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
 static double clamp(double x, double lo, double hi) { return x < lo ? lo : x > hi ? hi : x; }
 static bool same_shelf(order o, const album *a, const album *b)   /* do they stand on the same one? */
 {
-    return o == BY_GENRE ? !strcmp(a->genre_id, b->genre_id) : o == BY_FORMAT ? !strcmp(a->section, b->section) : (a->bpm ? (int)(a->bpm / 10) : -1) == (b->bpm ? (int)(b->bpm / 10) : -1);
+    return o == BY_GENRE || o == BY_BOTH ? !strcmp(a->genre_id, b->genre_id) : o == BY_FORMAT ? !strcmp(a->section, b->section) : o == BY_KEY ? a->key == b->key
+         : (a->bpm ? (int)(a->bpm / 10) : -1) == (b->bpm ? (int)(b->bpm / 10) : -1);
 }
 strip strip_make(album *const *row, int n, order o)
 {
     strip s = { calloc((size_t)n + 1, sizeof(double)), n, NULL, 0 };
     if (!s.at) abort();
     for (int i = 0; i < n; i++) s.at[i] = (i + 0.5) / n;
-    if (o == BY_COLOUR || o == BY_BOTH) return s;
+    if (o == BY_COLOUR) return s;
     if (!(s.from = calloc((size_t)n + 1, sizeof(int)))) abort();
     for (int i = 0; i < n; i++) if (!i || !same_shelf(o, row[i], row[i - 1])) s.from[s.nshelves++] = i;
     s.from[s.nshelves] = n;
@@ -1009,161 +863,14 @@ strip strip_make(album *const *row, int n, order o)
 void strip_free(strip *s) { free(s->at); free(s->from); memset(s, 0, sizeof *s); }
 double strip_place(const strip *s, double x) { return s->n ? clamp(x * s->n - 0.5, 0, s->n - 1) : 0; }
 int strip_album(const strip *s, double x) { return (int)floor(strip_place(s, x) + 0.5); }
-void strip_hues(const strip *s, album *const *row, int n, double *hue, double *clear)
-{
-    double (*c)[3] = calloc((size_t)n, sizeof *c), *weight = malloc((size_t)n * sizeof *weight);
-    int wide = n / 24;
-    if (!c || !weight) abort();
-    for (int i = 0; i < n; i++) weight[i] = exp(-(double)(i * i) / (2 * wide * wide));   /* to both ends: a place without a colour takes the nearest one's */
-    for (int i = 0; i < s->n; i++) if (row[i]->l.known && row[i]->l.hue >= 0) { double *p = c[(int)clamp(s->at[i] * n, 0, n - 1)]; p[0] += cos(2 * M_PI * row[i]->l.hue); p[1] += sin(2 * M_PI * row[i]->l.hue); p[2]++; }
-    for (int i = 0; i < n; i++) {
-        double x = 0, y = 0, z = 0;
-        for (int k = 0; k < n; k++) { double w = weight[abs(i - k)]; x += w * c[k][0]; y += w * c[k][1]; z += w * c[k][2]; }
-        double turn = atan2(y, x) / (2 * M_PI);
-        hue[i] = z < 1e-300 ? 0 : turn < 0 ? turn + 1 : turn;
-        clear[i] = z < 1e-300 ? 0 : 0.5 + 0.5 * fmin(sqrt(x * x + y * y) / z, 1);
-    }
-    free(c); free(weight);
-}
 
-/* ---- the cover's colour (the Mac's CoverHue.swift) ---- */
+/* ---- tempo ---- */
 
-double hue_of(const uint8_t *px, int n)
-{
-    double weight[12] = { 0 }, hue[12] = { 0 };   /* twelve hues that start half a step early, so that red isn't split at zero */
-    for (int k = 0; k < n; k++, px += 4) {
-        double r = px[2] / 255.0, g = px[1] / 255.0, b = px[0] / 255.0, top = fmax(r, fmax(g, b)), span = top - fmin(r, fmin(g, b));
-        if (span <= 0.12) continue;
-        double h = top == r ? (g - b) / span : top == g ? 2 + (b - r) / span : 4 + (r - g) / span, v = span * span / top;   /* the vivid parts decide: a red car, not its brown seats */
-        h = fmod(h / 6 + 1 + 1.0 / 24, 1);
-        weight[(int)(h * 12) % 12] += v; hue[(int)(h * 12) % 12] += h * v;
-    }
-    int i = 0;
-    for (int k = 1; k < 12; k++) if (weight[k] > weight[i]) i = k;
-    return weight[i] > 0 ? fmod(hue[i] / weight[i] - 1.0 / 24 + 1, 1) : -1;
-}
-look look_of(const uint8_t *px, int n)
-{
-    double light = 0;
-    int coloured = 0;
-    for (int k = 0; k < n; k++) {
-        const uint8_t *p = px + 4 * k;
-        int hi = p[0] > p[1] ? p[0] : p[1], lo = p[0] < p[1] ? p[0] : p[1];
-        if (p[2] > hi) hi = p[2];
-        if (p[2] < lo) lo = p[2];
-        light += (0.3 * p[2] + 0.59 * p[1] + 0.11 * p[0]) / 255;
-        coloured += hi - lo > 30;
-    }
-    return (look){ coloured * 6 < n ? -1 : hue_of(px, n), light / n, true };   /* a white cover with a little gold text stands with the white ones */
-}
-void small_of(const uint8_t *px, uint8_t out[THUMB])
-{
-    enum { ROW = 2 * SPOTS * 4 };
-    for (int i = 0; i < SPOTS * SPOTS; i++) for (int c = 0; c < 3; c++) {   /* the mean of 2 x 2 */
-        const uint8_t *p = px + i / SPOTS * 2 * ROW + i % SPOTS * 8 + 2 - c;
-        out[3 * i + c] = (uint8_t)((p[0] + p[4] + p[ROW] + p[ROW + 4]) / 4);
-    }
-}
-
-/* ---- tempo and key (the Mac's Tempo.swift) ---- */
-
-enum { SPAN = 1024, HOP = 256, KEY_SPAN = 8192, KEY_HOP = 4096 };
-static void fft(double *re, double *im, int size)
-{
-    for (int i = 1, j = 0; i < size; i++) {
-        int b = size >> 1;
-        for (; j & b; b >>= 1) j ^= b;
-        j ^= b;
-        if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
-    }
-    for (int len = 2; len <= size; len <<= 1) {
-        double cr = cos(2 * M_PI / len), ci = -sin(2 * M_PI / len);
-        for (int i = 0; i < size; i += len) {
-            double wr = 1, wi = 0;
-            for (int k = i; k < i + len / 2; k++) {
-                int m = k + len / 2;
-                double xr = re[m] * wr - im[m] * wi, xi = re[m] * wi + im[m] * wr, t = wr * cr - wi * ci;
-                re[m] = re[k] - xr; im[m] = im[k] - xi; re[k] += xr; im[k] += xi;
-                wi = wr * ci + wi * cr; wr = t;
-            }
-        }
-    }
-}
 double tempo_of(const float *x, int n)
 {
-    int frames = (n - SPAN) / HOP;
-    if (frames <= 500) return 0;
-    float peak = 0;
-    for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(x[i]));
-    if (peak <= 1e-4f) return 0;   /* silence */
-    double *starts = calloc((size_t)frames, sizeof *starts), last[SPAN / 2] = { 0 }, re[SPAN], im[SPAN], mean = 0;
-    if (!starts) return 0;
-    for (int f = 0; f < frames; f += 1) {   /* how much louder each moment is than the one before, over all pitches: where notes start */
-        for (int i = 0; i < SPAN; i++) re[i] = x[f * HOP + i] / peak * (0.5 - 0.5 * cos(2 * M_PI * i / SPAN)), im[i] = 0;
-        fft(re, im, SPAN);
-        for (int i = 0; i < SPAN / 2; i++) { double l = log1p(2 * hypot(re[i], im[i])); if (f && l > last[i]) starts[f] += l - last[i]; last[i] = l; }   /* 2: as the Mac's vDSP scales it, for the thresholds below */
-        mean += starts[f] / frames;
-    }
-    for (int f = 0; f < frames; f++) starts[f] -= mean;
-    double fps = 22050.0 / HOP, best = 0, bpm = 0, same[400];
-    int most_lag = (int)(4 * fps) + 2;
-    for (int lag = 0; lag <= most_lag; lag++) { double d = 0; for (int f = 0; f + lag < frames; f++) d += starts[f] * starts[f + lag]; same[lag] = d / (frames - lag); }
-    free(starts);
-    if (same[0] <= 45) return 0;   /* measured on the Mac: a steady tone up to 23, the softest song 98 */
-    for (double b = 60; b <= 200; b += 0.5) {   /* the beat is the distance at which the starts of the notes repeat best */
-        double sum = 0;
-        for (int k = 1; k <= 4; k++) { double l = fps * 60 / b * k, d = l - floor(l); sum += (same[(int)l] * (1 - d) + same[(int)l + 1] * d) / 4; }
-        double e = log2(b / 120) / 0.8, score = sum * exp(-0.5 * e * e);   /* of a tempo, its half and its double: the one nearest to 120 */
-        if (score > best) best = score, bpm = b;
-    }
-    return best > 0.08 * same[0] ? bpm : 0;
-}
-
-/* Which of the twelve notes sound how much, low and high apart, compared with what each key has. Measured on the Mac: 65% right, 70% the right Camelot number. */
-int key_of(const float *x, int n)
-{
-    /* From C on, for C major and C minor: below 52 (E3), then above. */
-    static const double FITS[2][24] = {
-        { 5.75, 1.04, -1.18, 0.48, -0.11, -0.87, 2.01, 1.27, -0.03, 1.34, -1.58, -3.35, 21.77, -20.63, -4.23, -22.01, 26.40, -11.02, -1.02, 25.80, -7.58, -14.43, 4.28, 1.99 },
-        { 8.79, -3.94, -2.78, -1.89, -0.60, -3.77, 1.10, 1.86, -1.49, 0.39, -1.58, -0.84, 17.54, -13.01, 5.50, 15.48, -4.17, -7.30, -6.01, 17.46, -8.74, -21.64, 9.82, -4.25 } }, BIAS[] = { -1.475, 1.475 };
-    const double step = 22050.0 / KEY_SPAN;
-    const int low = (int)(50 / step), high = (int)(2100 / step), wide = high - low + 3, frames = (n - KEY_SPAN) / KEY_HOP;
-    float peak = 0;
-    for (int i = 0; i < n; i++) peak = fmaxf(peak, fabsf(x[i]));
-    if (frames <= 20 || peak <= 1e-4f) return NO_KEY;
-    double *m = malloc((size_t)frames * (size_t)wide * sizeof *m), *re = malloc(2 * KEY_SPAN * sizeof *re), *im = re + KEY_SPAN, top = 0, tx = 0, ty = 0, notes[2][12] = { 0 }, had[24];
-    if (!m || !re) { free(m); free(re); return NO_KEY; }
-    for (int f = 0; f < frames; f++) {   /* how loud each pitch from one below `low` to one above `high` is */
-        for (int i = 0; i < KEY_SPAN; i++) re[i] = x[f * KEY_HOP + i] * (0.5 - 0.5 * cos(2 * M_PI * i / KEY_SPAN)), im[i] = 0;
-        fft(re, im, KEY_SPAN);
-        for (int i = 0; i < wide; i++) { double l = hypot(re[low - 1 + i], im[low - 1 + i]); m[f * wide + i] = l; top = fmax(top, l); }
-    }
-    free(re);
-    double tuning = 0;
-    for (int pass = 0; pass < 2; pass++) {   /* first how far from 440 Hz its A is, then the notes */
-        for (int f = 0; f < frames; f++) {
-            double now[2][12] = { 0 };
-            for (int i = 1; i < wide - 1; i++) {
-                double a = m[f * wide + i - 1], b = m[f * wide + i], c = m[f * wide + i + 1];
-                if (b <= 0.004 * top || b <= a || b < c) continue;
-                double pitch = 69 + 12 * log2((i + low - 1 + 0.5 * (a - c) / (a - 2 * b + c)) * step / 440), loud = sqrt(b);   /* between two bins, as MIDI counts */
-                if (!pass) { tx += loud * cos(2 * M_PI * pitch); ty += loud * sin(2 * M_PI * pitch); continue; }
-                double note = round(pitch - tuning), off = cos(M_PI * (pitch - tuning - note));
-                now[note >= 52][((int)note % 12 + 12) % 12] += loud * off * off;
-            }
-            for (int b = 0; b < 2; b++) { double t = 0; for (int i = 0; i < 12; i++) t += now[b][i]; if (t > 0) for (int i = 0; i < 12; i++) notes[b][i] += now[b][i] / sqrt(t); }   /* a loud moment counts for less than it is loud */
-        }
-        if (!pass) tuning = atan2(ty, tx) / (2 * M_PI);
-    }
-    free(m);
-    double sum = 0, best = -INFINITY;
-    for (int b = 0; b < 2; b++) { double t = 0; for (int i = 0; i < 12; i++) t += notes[b][i]; sum += t; for (int i = 0; i < 12; i++) had[12 * b + i] = sqrt(notes[b][i] / fmax(t, 1e-9)); }
-    if (sum <= 0) return NO_KEY;
-    int key = NO_KEY;
-    for (int k = 0; k < 24; k++) {
-        double s = BIAS[k / 12];
-        for (int i = 0; i < 24; i++) s += FITS[k / 12][i] * had[i / 12 * 12 + (i + k) % 12];
-        if (s > best) best = s, key = k;
-    }
-    return key;
+    int frames = eta_frames(n);
+    float *s = frames > 0 ? malloc((size_t)frames * sizeof *s) : NULL;
+    double bpm = s && eta_starts(x, n, s) ? eta_tempo(s, frames) : 0;
+    free(s);
+    return bpm;
 }

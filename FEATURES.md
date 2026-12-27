@@ -1,0 +1,28 @@
+# What ETA Player does, on the Mac and on Windows
+
+Both are made from the same code where it is about music: reading tags, tempo and key, the orders, the search and which covers are the same are in [eta-library](https://github.com/etaaudio/eta-library)'s C, and both are tested with its `tests/answers.txt`. The windows, menus and drawing are each system's own, so those can differ.
+
+A pull request that adds or changes a feature changes its row here: **yes**, **no** (it isn't planned, or can't be there) or **to do**. `tests/features.sh` checks the table, and reminds you when a change is in one app only.
+
+| Feature | Mac | Windows |
+|---|---|---|
+| Library as a row of covers | yes | yes |
+| Order by color, tempo, genre, format | yes | yes |
+| Another click on Tempo: by key | yes | yes |
+| Double-click on Genre or Format: by both | yes | yes |
+| Faster scrolling after 20 albums | yes | yes |
+| Double-click on a cover plays the album | yes | to do |
+| Search with typos, colors, fields and suggestions | yes | yes |
+| Search for what is on a cover (`cover:`) | yes | no |
+| Albums with the same cover are one, formats as versions | yes | yes |
+| Copies without a cover join their album | yes | yes |
+| Many files at once while reading folders | yes | to do |
+| Tempo and key of songs without tags | yes | yes |
+| Tempo and key of DSD files | to do | to do |
+| Playlist | yes | yes |
+| Play modes and the receiver's details | yes | yes |
+| Small player | yes | yes |
+| Media keys | yes | yes |
+| Widget for the desktop | yes | no |
+| Plays along with Apple's Music app | yes | no |
+| Updates for ETA Player and the receiver | yes | yes |

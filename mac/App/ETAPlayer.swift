@@ -27,13 +27,12 @@ struct Track: Identifiable, Hashable {
     init(_ url: URL) {
         self.url = url
         title = url.deletingPathExtension().lastPathComponent
-        if ["dsf", "dff"].contains(url.pathExtension.lowercased()), let dsd = DSDHeader(url) {   // DSF/DFF: etad reads these itself (decode.c), AudioToolbox can't
-            (format, seconds, playable) = ("\(dsd.format.label) \(dsd.channels == 2 ? "(beta)" : "not stereo")", dsd.seconds, dsd.channels == 2 && dsd.format.rate > 0)
-            let tags = DSDTags.read(url)
-            let named = DSDTags.fromName(url)
-            title = tags.title.map(DSDTags.clean) ?? named.title ?? title
-            artist = tags.artist ?? named.artist ?? ""
-            album = tags.album ?? named.album ?? ""
+        if ["dsf", "dff"].contains(url.pathExtension.lowercased()), let t = SongTags(url) {   // DSF/DFF: etad reads these itself (decode.c), AudioToolbox can't
+            (format, seconds, playable) = ("\(t.format.label) \(t.channels == 2 ? "(beta)" : "not stereo")", t.seconds, t.channels == 2 && t.format.rate > 0)
+            let named = SongTags.named(url)
+            title = t.title.isEmpty ? named.title : SongTags.clean(t.title)
+            artist = t.artist.isEmpty ? named.artist : t.artist
+            album = t.album.isEmpty ? named.album : t.album
             return
         }
         var af: AudioFileID?
