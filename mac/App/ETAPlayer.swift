@@ -426,7 +426,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(folders: library.folders) { library.scan() })) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
