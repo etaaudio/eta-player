@@ -13,7 +13,7 @@ WIDGETSRC := App/Widget.swift App/Moment.swift App/Etad.swift App/CoverHue.swift
 LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
-# META=<path to eta-meta> puts ETA Meta beside the player. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
+# META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
 # "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
 TIDY := App/Tidy.swift App/ArtPicker.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift
@@ -32,7 +32,7 @@ app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"   # not the driver's: a changed driver restarts Core Audio
 	cp App/ETAPlayer.icns App/Assets.car "$(APP)/Contents/Resources/"   # the icon: tools/app_icon.py
 	cp $(OUT)/eta-player "$(APP)/Contents/MacOS/ETA Player"
-	[ -z "$(META)" ] || { cp "$(META)" "$(APP)/Contents/MacOS/eta-meta" && sh ../packaging/mac-sign.sh "$(APP)/Contents/MacOS/eta-meta"; }
+	[ -z "$(META)" ] || { sh ../packaging/meta-check.sh "$(META)" && cp "$(META)" "$(APP)/Contents/MacOS/eta-meta" && cp "$(META)-LICENSE.txt" "$(APP)/Contents/Resources/" && sh ../packaging/mac-sign.sh "$(APP)/Contents/MacOS/eta-meta"; }
 	cp -R $(OUT)/ETA.driver "$(APP)/Contents/Resources/Install/"
 	cp $(OUT)/etad $(OUT)/eta Installer/install.sh Installer/uninstall.sh Installer/com.etaaudio.etad.plist "$(APP)/Contents/Resources/Install/"
 	cp $(SENDER)/Daemon/etad.conf "$(APP)/Contents/Resources/Install/etad.conf"
