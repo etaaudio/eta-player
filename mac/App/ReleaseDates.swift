@@ -8,14 +8,7 @@ import SwiftUI
 @MainActor final class ReleaseDates: ObservableObject {
     enum State { case off, reading, ready, ended }
     enum Job { case search, save, undo }
-    enum Asked { case no, busy, nothing, found, saved }
-    /// What is known about an album. Kept while the app is open, as the services are slow and nobody should ask them twice.
-    struct Find {
-        var asked = Asked.no, on = false
-        var date = "", by = "", name = "", musicbrainz = "", discogs = "", look: [String] = []
-        var words: [String] = []    // the artist and title to ask for, if the user corrected them
-        var why = ""                // it wasn't saved, or nobody could be asked
-    }
+    typealias Find = FoundDates.Find
     struct Row: Identifiable {
         let id: Int                 // the engine's number
         let year, artist, title, folder: String, shared: Bool
@@ -43,7 +36,10 @@ import SwiftUI
     @Published var shown: Int?                          // the album with its details
     var changed: ([String]) -> Void = { _ in }          // songs in these folders were written to
     var library: () -> [Album] = { [] }
-    static var kept: [String: Find] = [:]
+    static var kept = FoundDates.read(file)     // by folder and title
+    static var file = URL.applicationSupportDirectory.appending(path: "ETA Library/release-dates.json")
+    private var stored = Date()
+    private func store() { stored = Date(); FoundDates.write(Self.kept, Self.file) }
 
     private let exe: URL
     private var eng: MetaEngine?
@@ -69,6 +65,7 @@ import SwiftUI
     }
     func close() {
         if !written.isEmpty { changed(written) }
+        if job != nil { store() }
         eng?.end(); eng = nil
         orders = []; rows = []; coming = []; place = [:]; todo = []; written = []; saves = []; job = nil; at = nil; cut = false; stopping = false; shown = nil; note = ""; state = .off
     }
@@ -81,7 +78,7 @@ import SwiftUI
     /// One album, with other words. While all are searched, it is the next one.
     func search(_ id: Int, _ artist: String, _ title: String) {
         guard state == .ready, job == nil || job == .search, !stopping else { return }
-        put(id) { $0.words = [artist, title]; $0.asked = .no; $0.on = false; $0.why = "" }
+        put(id) { $0.words = [artist, title]; $0.asked = .no; $0.on = false; $0.why = ""; $0.when = nil }
         if job == nil { begin(.search, [id]) } else { todo.removeAll { $0 == id }; todo.insert(id, at: 0); progress.of = max(progress.of, progress.done + 1 + todo.count) }
     }
     func save() {
@@ -121,6 +118,7 @@ import SwiftUI
     }
     private func over(_ j: Job, _ wrong: String = "") {
         let stopped = stopping
+        store()
         job = nil; at = nil; stopping = false; todo = []
         switch j {
         case .search:
@@ -166,7 +164,9 @@ import SwiftUI
         case "at": if t(1) == "songs" { count = "\(t(2)) of \(t(3)) songs read" }
         case "unfinished": cut = true
         case "dated":
-            let old = Self.kept[t(7) + "\n" + t(6).lowercased()]
+            let key = t(7) + "\n" + t(6).lowercased(), tags = [t(5), t(6), t(2) == "0" ? "" : t(2)]
+            let old = Self.kept[key].flatMap { FoundDates.holds($0, tags) ? $0 : nil }
+            if old == nil { Self.kept[key] = nil }
             if t(3) == "have", old?.asked != .saved { have += 1; break }
             if t(3) == "no-format" { cannot += 1; break }
             var r = Row(id: n(1), year: t(2) == "0" ? "" : t(2), artist: t(5), title: t(6), folder: t(7), shared: false)
@@ -179,8 +179,9 @@ import SwiftUI
                 g.date = t(3); g.by = t(4); g.look = t(5).split(separator: ",").map(String.init); g.musicbrainz = t(6); g.discogs = t(7); g.name = t(12)
                 g.asked = g.date.isEmpty ? .nothing : .found
                 g.on = !g.date.isEmpty && g.look.isEmpty
-                g.why = ""
+                g.why = ""; g.when = Date()
             }
+            if let i = place[n(1)] { let w = rows[i]; put(w.id) { $0.tags = [w.artist, w.title, w.year] } }
         case "untagged": not += 1; if not == 1 { why = "\((t(1) as NSString).lastPathComponent): \(Self.why(t(2)))" }
         case "wrote": wrote = n(1)
         case "unmoved": why = t(1)
@@ -215,8 +216,9 @@ import SwiftUI
                 if again.insert(id).inserted { todo.append(id) }
             } else {
                 busy = 0
-                if !wrong.isEmpty, wrong != "busy" { put(id) { $0.asked = .nothing; $0.date = ""; $0.why = Self.why(wrong) } }
+                if !wrong.isEmpty, wrong != "busy" { put(id) { $0.asked = .nothing; $0.date = ""; $0.why = Self.why(wrong); $0.when = nil } }
             }
+            if Date().timeIntervalSince(stored) > 30 { store() }   // the player may be closed at any time
             next()
             return
         case "write-released":

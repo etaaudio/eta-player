@@ -8,11 +8,15 @@ enum Cover {
     static let kept: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 500; return c }()
     private static let none = NSImage()   // looked, and there is none
 
-    /// Files have other covers now: what is kept for the session is read again, and the views that show one are told. `album`: the address of the one that changed, whose sample may be of another cover by now.
+    /// Files have other covers now: what is kept for the session is read again, and the views that show one are told. `album`: the address of the one that changed; nil: any may have.
+    /// Until the library has seen it, an album has the address of its cover before, so from here on its samples are neither used nor made, until the next start.
     static func forget(_ album: URL? = nil) {
-        if let f = album.flatMap(sample) { try? FileManager.default.removeItem(at: f) }
+        if let f = album.flatMap(sample) { try? FileManager.default.removeItem(at: f) } else if album == nil { try? FileManager.default.removeItem(at: samples) }
+        lock.withLock { if let album { stale?.insert(album.path) } else { stale = nil } }
         kept.removeAllObjects(); NotificationCenter.default.post(name: changed, object: nil)
     }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stale: Set<String>? = []   // songs whose album has another cover since the start; nil: all
     static let changed = Notification.Name("ETACoverChanged")
 
     static func of(_ url: URL) async -> NSImage? {
@@ -35,7 +39,7 @@ enum Cover {
     nonisolated(unsafe) static var samples = URL.cachesDirectory.appending(path: "ETA Player Covers")   // the tests have their own
     /// Only for an album in the library: its address ends with the cover's colour (Album.cover), so another cover has another sample.
     private static func sample(_ url: URL) -> URL? {
-        url.fragment == nil ? nil : samples.appending(path: SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg")
+        url.fragment == nil || lock.withLock({ stale?.contains(url.path) ?? true }) ? nil : samples.appending(path: SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg")
     }
 
     /// For the top of the window: sharp, and not kept.
