@@ -317,7 +317,10 @@ static void added_here(added *a)
     loading--;
     for (int i = 0; i < a->n && albums < 2; i++) { album_id(a->s[i], other, sizeof other); if (!albums || strcmp(id, other)) { albums++; strcpy(id, other); } }
     if (!a->n) message(a->folders ? L"There is no music in this folder that ETA Player can play." : L"ETA Player can't play this file.");
-    else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
+    else if (a->dropped == ON_PLAYLIST && a->folders) {   /* the songs join it as they were dropped; then the folders that have any join the library, in the background */
+        add_songs(a->s, a->n);
+        for (int i = 0; i < a->ndirs; i++) for (int k = 0; k < a->n; k++) if (path_inside(a->s[k]->path, a->dirs[i])) { library_add(a->dirs[i]); break; }
+    } else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
         for (int i = 0; i < a->ndirs; i++) library_add(a->dirs[i]);
         if (albums == 1 && !a->files) { covers_open(id); browse(true); } else { add_songs(a->s, a->n); browse(false); }
     } else { add_songs(a->s, a->n); if (a->dropped) browse(false); }
@@ -366,7 +369,7 @@ static void add(bool folders)
 {
     char **p = NULL;
     int n = pick_paths(folders, &p);
-    if (n) { loading++; add_paths(p, n, false); redraw(); } else free(p);
+    if (n) { loading++; add_paths(p, n, 0); redraw(); } else free(p);
 }
 static void dropped(HDROP d)
 {
@@ -378,7 +381,7 @@ static void dropped(HDROP d)
     DragFinish(d);
     SetForegroundWindow(win);
     if (k == 1 && rx_file(p[0])) { free(p[0]); k = 0; }
-    if (k) { loading++; add_paths(p, k, true); } else free(p);
+    if (k) { loading++; add_paths(p, k, browsing ? ON_LIBRARY : ON_PLAYLIST); } else free(p);
 }
 
 /* ---- what plays ---- */

@@ -173,9 +173,14 @@ void keep_remove(keep *k, const char *f)
     for (int i = 0; i < k->nfolders; i++) if (strcmp(k->folders[i], f)) k->folders[j++] = k->folders[i]; else free(k->folders[i]);
     k->nfolders = j;
 }
+#ifdef _WIN32
+static bool same_folder(const char *a, const char *b) { return !_stricmp(a, b); }   /* \\NAS\music, \\nas\music */
+#else
+static bool same_folder(const char *a, const char *b) { return !strcmp(a, b); }
+#endif
 bool keep_add(keep *k, const char *f)
 {
-    for (int i = 0; i < k->nfolders; i++) if (!strcmp(k->folders[i], f) || path_inside(f, k->folders[i])) return false;
+    for (int i = 0; i < k->nfolders; i++) if (same_folder(k->folders[i], f) || path_inside(f, k->folders[i])) return false;
     for (int i = k->nfolders; i-- > 0;) if (path_inside(k->folders[i], f)) { free(k->folders[i]); memmove(k->folders + i, k->folders + i + 1, (size_t)(--k->nfolders - i) * sizeof(char *)); }   /* now part of the new one */
     if (!(k->folders = realloc(k->folders, (size_t)(k->nfolders + 1) * sizeof(char *))) || !(k->folders[k->nfolders++] = strdup(f))) abort();
     return true;

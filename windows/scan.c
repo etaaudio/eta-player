@@ -84,7 +84,7 @@ song *read_song(const char *path, double changed)
 
 void added_free(added *a) { for (int i = 0; i < a->n; i++) song_drop(a->s[i]); for (int i = 0; i < a->ndirs; i++) free(a->dirs[i]); free(a->s); free(a->dirs); free(a); }
 
-typedef struct { char **p; int n; bool dropped; } paths;
+typedef struct { char **p; int n, dropped; } paths;
 static DWORD WINAPI add_thread(void *arg)
 {
     paths *j = arg;
@@ -107,7 +107,7 @@ static DWORD WINAPI add_thread(void *arg)
     if (!PostMessageW(win, WM_APP_ADDED, 0, (LPARAM)a)) added_free(a);
     return 0;
 }
-void add_paths(char **p, int n, bool dropped)
+void add_paths(char **p, int n, int dropped)
 {
     paths *j = malloc(sizeof *j);
     if (!j) abort();

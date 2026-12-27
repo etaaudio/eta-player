@@ -123,9 +123,10 @@ song *read_song(const char *path, double changed);
 double changed_at(const char *path);
 typedef struct { shelf *s; char **folders; int nfolders, nmissing; } news;   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
-typedef struct { song **s; int n; bool folders, files, dropped; int from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
+typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
 void added_free(added *a);
-void add_paths(char **paths, int n, bool dropped);   /* files and folders, on a thread; takes them over */
+enum { ON_PLAYLIST = 1, ON_LIBRARY };
+void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; 0: the Add button */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
 void library_start(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
