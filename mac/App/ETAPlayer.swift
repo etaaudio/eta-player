@@ -102,7 +102,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var watched = false   // by a phone (Remote.swift)
     private var asked = 0   // songs asked for so far
     @Published private var starting: Track?   // the last one, on its way to etad
-    private var stopped: Track?   // Stop was pressed during this song: Play starts it again,
+    private(set) var stopped: Track?   // Stop was pressed during this song: Play starts it again,
     var picked = false            // unless another row was selected since a song was started
     var send = Etad.play, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
@@ -418,6 +418,7 @@ struct ContentView: View {
         .onChange(of: p.player == nil || p.paused ? nil : Set(p.tracks.map(\.url.path)), initial: true) { library.playing = $1 }   // the covers of other albums are looked at later
         .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
         .onChange(of: sel) { p.picked = true }
+        .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
         .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; SmallPlayer.shared.p = p; WidgetFeed.shared.p = p }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
     }
