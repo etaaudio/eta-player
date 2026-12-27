@@ -54,8 +54,8 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
         Task {
             packed = await Task.detached(priority: .utility) {
                 let a = all.sorted { $0.id < $1.id }
-                let (one, home) = Album.together(a), looks = Dictionary(one.map { ($0.id, $0.look) }) { a, _ in a }   // the same look for all that are one: so they are at the other end, without the small covers
-                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in (home[a.id].flatMap { looks[$0] ?? nil } ?? a.look).map { l in var l = l; l.small = nil; return (a.id, l) } }) { a, _ in a }))
+                let (one, home) = Album.together(a), looks = Dictionary(one.map { ($0.id, $0.look) }) { a, _ in a }   // the same look for all that are one: so they are at the other end, without the small covers. None for a folder without a picture: its cover would be asked for
+                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in a.look.map { own in var l = home[a.id].flatMap { looks[$0] ?? nil } ?? own; l.small = nil; return (a.id, l) } }) { a, _ in a }))
             }.value ?? packed
             packing = false; packedAt = .now
         }
