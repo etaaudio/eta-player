@@ -74,7 +74,7 @@ final class Here: @unchecked Sendable {
     func play(_ urls: [URL], start: Int) -> String? {
         one.withLock {
             let fresh = child == nil
-            if fresh, !launch() { return "ETA Player couldn't start its second process" }
+            if fresh, !launch() { return "ETA Player couldn't start playing. Quit ETA Player, then open it again." }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
@@ -137,7 +137,7 @@ final class Here: @unchecked Sendable {
     func state() -> State {
         one.withLock {
             guard let s = talk("status") else { return State(trouble: lost, at: lostAt) }
-            if s["stuck"] as? Bool == true { lose("the driver doesn't answer. Unplug the device and plug it in again, then press play."); return State(trouble: lost, at: lostAt) }
+            if s["stuck"] as? Bool == true { lose("the device isn't responding. Unplug it and plug it in again. Then press play."); return State(trouble: lost, at: lostAt) }
             return State(player: (s["player"] as? [String: Any]).map { Self.asEtad($0, exact: s["exact"] as? Bool != false) }, trouble: s["trouble"] as? String ?? "", at: s["trouble_at"] as? Int ?? 0, volume: s["volume"] as? Double ?? -1)
         }
     }
@@ -182,13 +182,13 @@ final class Here: @unchecked Sendable {
         var sent = 0, got = Data(), buf = [UInt8](repeating: 0, count: 16384)
         while sent < bytes.count {
             let k = bytes[sent...].withUnsafeBytes { write(to, $0.baseAddress, $0.count) }
-            if k <= 0 { lose("ETA Player's second process stopped. Press play to try again."); return nil }
+            if k <= 0 { lose("The music stopped because of a problem. Press play to try again."); return nil }
             sent += k
         }
         while got.last != 10 {
             var f = pollfd(fd: from, events: Int16(POLLIN), revents: 0)
             let k = poll(&f, 1, ms) > 0 ? read(from, &buf, buf.count) : 0
-            if k <= 0 { lose("the driver stopped working. Press play to try again."); return nil }
+            if k <= 0 { lose("the device's driver stopped working. Press play to try again."); return nil }
             got.append(buf, count: k)
         }
         return (try? JSONSerialization.jsonObject(with: got)) as? [String: Any] ?? Etad.fail("no answer")

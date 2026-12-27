@@ -67,10 +67,10 @@ static inline int drops_recent(const dropouts *d, double now) { return !d->any ?
 static inline bool fit_plays(int buffer, int cycle) { return buffer > 1000 && (buffer > 2000 || 4 * cycle <= buffer); }
 
 typedef struct { int us; const char *name; } size_row;
-static const size_row CYCLES[] = { { 125, "125 \xC2\xB5s: for small buffers" }, { 250, "250 \xC2\xB5s: steadiest wired" }, { 500, "500 \xC2\xB5s: default" }, { 1000, "1 ms" }, { 2000, "2 ms: lighter load" }, { 3000, "3 ms" }, { 4000, "4 ms: Wi-Fi" } };
+static const size_row CYCLES[] = { { 125, "125 \xC2\xB5s: for small buffers" }, { 250, "250 \xC2\xB5s: steadiest on cable" }, { 500, "500 \xC2\xB5s: default" }, { 1000, "1 ms" }, { 2000, "2 ms: less work for the PC" }, { 3000, "3 ms" }, { 4000, "4 ms: Wi-Fi" } };
 static const size_row BUFFERS[] = { { 1500, "1.5 ms: may click" }, { 2000, "2 ms: may click" }, { 3000, "3 ms: may click" }, { 4000, "4 ms: may click" }, { 5000, "5 ms: may click" }, { 6000, "6 ms: may click" },
-                                    { 10000, "10 ms: real-time kernel" }, { 12000, "12 ms" }, { 20000, "20 ms" }, { 24000, "24 ms" }, { 30000, "30 ms: quiet wired" }, { 48000, "48 ms" }, { 50000, "50 ms: default" },
-                                    { 96000, "96 ms" }, { 100000, "100 ms: busy network" }, { 150000, "150 ms" }, { 200000, "200 ms: Wi-Fi" }, { 300000, "300 ms: weak Wi-Fi" }, { 500000, "500 ms: most robust" } };
+                                    { 10000, "10 ms: real-time kernel" }, { 12000, "12 ms" }, { 20000, "20 ms" }, { 24000, "24 ms" }, { 30000, "30 ms: cable, quiet network" }, { 48000, "48 ms" }, { 50000, "50 ms: default" },
+                                    { 96000, "96 ms" }, { 100000, "100 ms: busy network" }, { 150000, "150 ms" }, { 200000, "200 ms: Wi-Fi" }, { 300000, "300 ms: weak Wi-Fi" }, { 500000, "500 ms: most reliable" } };
 typedef struct { int us; char name[48]; } size_choice;
 
 static inline int rows_put(size_choice *out, int n, int us, const char *name)   /* in order; name NULL: just its size */
@@ -132,11 +132,11 @@ static inline const char *fit_ratio(int cycle, int usb, char *out, size_t cap)
 /* What clashes, the worst first; NULL: nothing. 3 ms: measured on a Pi 4 over the cable, 2 gaps in 20 s, and 35 with 2 ms. */
 static inline const char *fit_problem(int buffer, int cycle, int usb)
 {
-    return 2 * cycle > buffer ? "Each send is over half the memory buffer. Pick a shorter send cycle or a bigger buffer."
-         : 2 * usb > buffer ? "Each USB piece is over half the memory buffer. Pick a shorter USB cycle or a bigger buffer."
-         : buffer <= 3000 ? "The memory buffer is very small. 3 ms and less gave gaps in our tests."
-         : buffer % cycle ? "The sends don't fill the buffer evenly. It can still play."
-         : usb && buffer % usb ? "The USB pieces don't fill the buffer evenly. It can still play." : NULL;
+    return 2 * cycle > buffer ? "Each send is more than half the buffer. Choose a shorter send cycle or a larger buffer."
+         : 2 * usb > buffer ? "Each USB piece is more than half the buffer. Choose a shorter USB cycle or a larger buffer."
+         : buffer <= 3000 ? "The buffer is very small. In our tests, the sound had gaps at 3 ms or less."
+         : buffer % cycle ? "The sends don't fill the buffer evenly. Music can still play."
+         : usb && buffer % usb ? "The USB pieces don't fill the buffer evenly. Music can still play." : NULL;
 }
 /* The next size down (dir -1) or up (1) that holds whole sends, two at least; whole ms from 10 up. 0: none. */
 static inline int fit_near(int us, int cycle, int min, int dir)
@@ -149,10 +149,10 @@ static inline int fit_near(int us, int cycle, int min, int dir)
 static inline const char *fit_card(int buffer, int cycle, int min, char *out, size_t cap)
 {
     int lo = fit_near(buffer, cycle, min, -1), hi = fit_near(buffer, cycle, min, 1);
-    if (buffer < 2 * cycle) snprintf(out, cap, "Too small: it must hold two sends, %g ms or more. Or pick a shorter send cycle.", 2 * cycle / 1000.0);
+    if (buffer < 2 * cycle) snprintf(out, cap, "This buffer is too small for two sends. Choose %g ms or more, or a shorter send cycle.", 2 * cycle / 1000.0);
     else if (buffer % cycle == 0) out[0] = 0;
-    else if (lo && hi) snprintf(out, cap, "The last send is cut. It still plays; %g or %g ms fits evenly.", lo / 1000.0, hi / 1000.0);
-    else snprintf(out, cap, "The last send is cut. It still plays; %g ms fits evenly.", (lo ? lo : hi) / 1000.0);
+    else if (lo && hi) snprintf(out, cap, "Music still plays, but the sends don't fit evenly. %g or %g ms would fit.", lo / 1000.0, hi / 1000.0);
+    else snprintf(out, cap, "Music still plays, but the sends don't fit evenly. %g ms would fit.", (lo ? lo : hi) / 1000.0);
     return out;
 }
 static inline int fit_samples(int us, int rate) { return (int)(((long long)us * rate + 500000) / 1000000); }

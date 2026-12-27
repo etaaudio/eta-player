@@ -45,7 +45,7 @@ int main(void)
     n = rows_cycle(20000, 750, r); assert(r[3].us == 750);
     assert(!rows_usb(20000, 0, true, 2000, r) && rows_usb(4000, 1000, true, 2000, r) == 6 && r[0].us == 0 && !strcmp(r[0].name, "Automatic: now 1 ms"));
 
-    assert(!fit_problem(20000, 500, 1000) && fit_problem(20000, 3000, 0) && strstr(fit_problem(5000, 4000, 0), "over half") && strstr(fit_problem(3000, 500, 0), "very small"));
+    assert(!fit_problem(20000, 500, 1000) && fit_problem(20000, 3000, 0) && strstr(fit_problem(5000, 4000, 0), "more than half") && strstr(fit_problem(3000, 500, 0), "very small"));
     assert(!strcmp(fit_ratio(500, 1000, t, sizeof t), "2 sends make 1 USB piece") && !strcmp(fit_ratio(1000, 250, t, sizeof t), "1 send makes 4 USB pieces"));
     assert(fit_window(20000, 500, 1000) == 4000 && fit_window(3000, 4000, 0) == 3000 && fit_window(20000, 4000, 125) == 4000);
     /* 4 ms sends: 6 ms doesn't fit, 8 does (and 4 can't hold two) */

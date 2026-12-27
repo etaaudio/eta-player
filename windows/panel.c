@@ -57,19 +57,19 @@ static void judge(const char *j)
         return;
     }
 #define SAY(k, t, x, q, l) do { now.kind = k; now.title = t; swprintf(now.text, N(now.text), L"%ls", x); now.quiet = q; now.lost = l; } while (0)
-    if (!up) SAY(BAD, L"ETA isn't running", L"It starts at logon: Task Scheduler, \"ETA sender\".", false, true);
-    else if (!paired) SAY(READY, L"No receiver yet", L"Switch one on. To pair this PC, choose Allow in ETA Player on a computer that's paired, or use eta-tui on the receiver (key p).", false, true);
-    else if (updating) SAY(READY, L"Updating the receiver", L"Leave it switched on. The music stays off until it's done.", false, false);
-    else if (!strcmp(sm, "standby")) SAY(READY, L"Standby", L"Nothing is sent until you press play", true, false);
+    if (!up) SAY(BAD, L"ETA isn't running", L"It starts when you sign in to Windows. To start it now, run \"ETA sender\" in Task Scheduler.", false, true);
+    else if (!paired) SAY(READY, L"No receiver yet", L"Switch on a receiver. To pair this PC, choose Allow in ETA Player on a computer that's paired, or use eta-tui on the receiver (key p).", false, true);
+    else if (updating) SAY(READY, L"Updating the receiver", L"Keep it switched on. The music stays off until the update finishes.", false, false);
+    else if (!strcmp(sm, "standby")) SAY(READY, L"Standby", L"No music is sent until you press play", true, false);
     else if (!strcmp(st, "STREAMING") && jbool(rx, "output_running")) {
         int recent = drops_recent(&drops, now_s());
         mode m = playing_as();
         bool smooth = m == SMOOTH || m == STORED;
-        if (recent == 1) SAY(BAD, L"The sound dropped out", smooth ? wifi == 1 ? L"Plug in the cable" : L"The network may be busy" : wifi == 1 ? L"Try Smooth, or plug in the cable" : L"Try Smooth", false, false);
+        if (recent == 1) SAY(BAD, L"The sound dropped out", smooth ? wifi == 1 ? L"Use a network cable" : L"The network may be busy" : wifi == 1 ? L"Try Smooth, or use a network cable" : L"Try Smooth", false, false);
         else SAY(GOOD, L"Playing well", recent < 0 ? L"No dropouts" : L"No new dropouts", true, false);
     } else if (!strcmp(st, "STREAMING") || !strcmp(st, "PROBING") || !strcmp(st, "OPENING")) SAY(READY, L"Starting", L"The music is on its way", true, false);
-    else if (!strcmp(st, "DISCOVERING")) SAY(BAD, L"Looking for the receiver", L"Is it switched on?", false, true);
-    else if (!strcmp(st, "FAULT")) SAY(BAD, L"The receiver is gone", L"Check its power and network", false, true);
+    else if (!strcmp(st, "DISCOVERING")) SAY(BAD, L"Looking for the receiver", L"Check that it is switched on", false, true);
+    else if (!strcmp(st, "FAULT")) SAY(BAD, L"The receiver isn't responding", L"Check its power and network", false, true);
     else SAY(READY, L"Ready", L"Press play", true, false);
 #undef SAY
 }
@@ -116,14 +116,14 @@ static void receivers(const char *j)
             wchar_t d[100];
             if (!in || !jstr(s, "detail", d, N(d))[0]) { if (l || !jstr(o, "dac", d, N(d))[0]) swprintf(d, N(d), L"%ls", r->paired ? dac_name : L""); }
             MORE(L"%ls", d);
-            if (strcmp(r->status, "paired")) MORE(L"%ls", !strcmp(r->status, "refused") ? L"paired to another sender" : wide(r->status, d, N(d)));
+            if (strcmp(r->status, "paired")) MORE(L"%ls", !strcmp(r->status, "refused") ? L"paired with another computer" : wide(r->status, d, N(d)));
             if (!l) {
                 double off = jnum(o, "sync_error_us"), slips = jnum(o, "slips");
                 MORE(L"%ls", jstr(o, "role", d, N(d)));
                 if (isfinite(off)) MORE(L"sync %+.0f \u00b5s", off);
                 if (isfinite(slips)) MORE(L"%g slips", slips);
                 MORE(L"%ls", jstr(o, "last_error", d, N(d)));
-            } else if (r->on && !strcmp(state, "FAULT")) MORE(L"not answering");
+            } else if (r->on && !strcmp(state, "FAULT")) MORE(L"not responding");
 #undef MORE
         }
 }
@@ -189,7 +189,7 @@ void panel_status(const char *j)
     jstr(j, "dac", dac_name, N(dac_name));
     jstr(j, "last_error", problem_text, N(problem_text));
     switched[0] = notice[0] = 0;
-    if (jstr(j, "switched_from", w, N(w))[0]) swprintf(switched, N(switched), L"Switched to %ls: %ls is gone", rx_name, w);   /* SPEC 11.5: said for 10 minutes */
+    if (jstr(j, "switched_from", w, N(w))[0]) swprintf(switched, N(switched), L"Now using %ls. %ls stopped responding.", rx_name, w);   /* SPEC 11.5: said for 10 minutes */
     jstr(j, "notice", notice, N(notice));
     if (jstr(j, "interface", w, N(w))[0]) wifi = over_air(w);
     jsub(j, "update", s, sizeof s);
@@ -238,7 +238,7 @@ const wchar_t *panel_waiting(void)
     for (int i = 0; i < nwait; i++) if (!strstr(told, waits[i].id)) {
         snprintf(told + strlen(told), sizeof told - strlen(told), "%.39s ", waits[i].id);
         if (strlen(told) > sizeof told - 50) told[0] = 0;
-        return F(L"%ls asks to pair with %ls. Open ETA Player to allow it.", waits[i].name, rx_name[0] ? rx_name : L"the receiver");
+        return F(L"%ls wants to pair with %ls. To allow it, open ETA Player.", waits[i].name, rx_name[0] ? rx_name : L"the receiver");
     }
     return NULL;
 }
@@ -321,8 +321,8 @@ static void stop_at(view *v, float x, float y, int i, wchar_t code, const wchar_
 }
 
 static const wchar_t *const MODES[] = { L"Quick", L"Everyday", L"Smooth", L"Stored" };
-static const wchar_t *const ABOUT[] = { L"For video and games. Shortest delay, best with a cable.", L"For music. The normal choice, fitted to your cable or Wi-Fi.",
-                                        L"For weak Wi-Fi. Starts half a second later, so not for video.", L"For songs on weak Wi-Fi. The receiver stores them whole, and plays on without a network." };
+static const wchar_t *const ABOUT[] = { L"For video and games. It has the shortest delay and works best with a cable.", L"For everyday listening. It adjusts to your cable or Wi-Fi.",
+                                        L"For weak Wi-Fi. Sound starts half a second later, so don't use it for video.", L"For songs on weak Wi-Fi. The receiver stores whole songs, so they keep playing if the network stops." };
 static const wchar_t MODE_ICONS[] = { 0xE945, 0xEC4F, 0xE9E9, 0xEDA2 };
 static float modes_x, modes_w;
 static const wchar_t *why_not(void) { static wchar_t w[200]; jstr(status_j, "ahead_why", w, N(w)); if (w[0]) w[0] = (wchar_t)towupper(w[0]); return w; }
@@ -392,7 +392,7 @@ static float reading(view *v, box b, wchar_t code, const wchar_t *name, const wc
     para(v, b.x + 8, b.y + 50, b.w - 14, note, 11.5f, REGULAR, LEFT, 2, fg(0.6f));
     return b.y + b.h;
 }
-static const wchar_t *const DSD_NAMES[] = { L"Auto", L"Native", L"DoP" }, *const SENDER_NAMES[] = { L"Priority", L"Normal", L"Standby" };
+static const wchar_t *const DSD_NAMES[] = { L"Automatic", L"Native", L"DoP" }, *const SENDER_NAMES[] = { L"Priority", L"Normal", L"Standby" };
 static const char *const DSD_WORDS[] = { "auto", "native", "dop" }, *const SENDER_WORDS[] = { "priority", "normal", "standby" };
 static int word_of(const char *key, const char *const *words, int n, int otherwise) { char s[16]; jraw(status_j, key, s, sizeof s); for (int i = 0; i < n; i++) if (!strcmp(s, words[i])) return i; return otherwise; }
 static float setting_row(view *v, float x, float y, float w, wchar_t code, const wchar_t *name, const wchar_t *value, int id)
@@ -424,23 +424,23 @@ static float expert(view *v, float x, float y, float w)
     int gaps = (int)jnum_or(r, "gaps", 0), dry = (int)jnum_or(r, "underruns", 0), late = (int)jnum_or(status_j, "late_cycles", 0);
     float tw = (w - 16) / 3;
     bool far_off = isfinite(ppm) && fabs(ppm) > 200;   /* no real DAC clock is further off */
-    swprintf(t, N(t), L"%d gap%ls, %d dry, %d late", gaps, gaps == 1 ? L"" : L"s", dry, late);
+    swprintf(t, N(t), L"%d gap%ls, %d empty, %d late", gaps, gaps == 1 ? L"" : L"s", dry, late);
     reading(v, at(x, y, tw, 88), 0xE9D9, L"Dropouts", gaps + dry ? F(L"%d", gaps + dry) : L"None", t, gaps + dry ? BAD : GOOD);
-    reading(v, at(x + tw + 8, y, tw, 88), 0xE916, L"Clock", isfinite(ppm) ? F(L"%+.1f ppm", ppm) : L"\u2014", !isfinite(ppm) ? L"" : far_off ? L"Far off the DAC's" : L"In step with the DAC", !isfinite(ppm) ? READY : far_off ? BAD : GOOD);
+    reading(v, at(x + tw + 8, y, tw, 88), 0xE916, L"Clock", isfinite(ppm) ? F(L"%+.1f ppm", ppm) : L"\u2014", !isfinite(ppm) ? L"" : far_off ? L"Differs from the DAC" : L"Matches the DAC", !isfinite(ppm) ? READY : far_off ? BAD : GOOD);
     swprintf(u, N(u), L"of %g ms%ls%ls", buffer / 1000.0, samples(buffer)[0] ? L", " : L"", samples(buffer));
     reading(v, at(x + 2 * tw + 16, y, tw, 88), 0xE950, L"Buffer", level > 0 ? F(L"%.1f ms", level) : L"\u2014", level > 0 ? u : L"Nothing is playing", READY);
     y += 98;
     y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of("dsd", DSD_WORDS, 3, 0)], up && jfind(status_j, "dsd") ? R_DSD : 0);
     if (jstr(status_j, "interface", u, N(u))[0]) {
         bool any = jfind(status_j, "ahead");   /* an eta-send that can change it */
-        y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Auto (%ls)", u) : u, up && any ? R_NET : 0);
+        y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
     }
     y = setting_row(v, x, y, w, 0xE724, L"Sender", SENDER_NAMES[word_of("sender_mode", SENDER_WORDS, 3, 1)], up ? R_SENDER : 0);
     if (up && jfind(status_j, "auto_switch")) {
-        spot_add(v, at(x, y, w, 40), R_MOVE, 0, ROLE_CHECK, L"Move to another receiver when this one is gone. The other amp may be louder")->on = auto_switch;
+        spot_add(v, at(x, y, w, 40), R_MOVE, 0, ROLE_CHECK, L"Switch receivers automatically if this one stops responding. The other amplifier may be louder")->on = auto_switch;
         tile(v, x, y + 7, 0xE8AB);
-        text(v, at(x + 36, y + 2, w - 80, 20), L"Move to another receiver", 14, REGULAR, LEFT, fg(1));
-        text(v, at(x + 36, y + 21, w - 80, 17), L"The other amp may be louder", 12, REGULAR, LEFT, fg(0.6f));
+        text(v, at(x + 36, y + 2, w - 80, 20), L"Switch receivers automatically", 14, REGULAR, LEFT, fg(1));
+        text(v, at(x + 36, y + 21, w - 80, 17), L"The other amplifier may be louder", 12, REGULAR, LEFT, fg(0.6f));
         switch_box(v, x + w - 34, y + 10, auto_switch);
         y += 44;
     }
@@ -451,7 +451,7 @@ static float dac_row(view *v, float x, float y, float w, int i)
 {
     spot *s = spot_add(v, at(x, y, w, 30), R_DAC, i, ROLE_CHECK, dacs[i].name);
     s->on = dacs[i].on; s->off = dacs[i].on && ndacon == 1;
-    text(v, at(x, y, w - 44, 30), F(L"%ls%ls", dacs[i].name, dacs[i].leads && ndacon > 1 ? L" (leads)" : L""), 14, REGULAR, LEFT, fg(1));
+    text(v, at(x, y, w - 44, 30), F(L"%ls%ls", dacs[i].name, dacs[i].leads && ndacon > 1 ? L" (sets the timing)" : L""), 14, REGULAR, LEFT, fg(1));
     switch_box(v, x + w - 34, y + 5, dacs[i].on);
     return y + 32;
 }
@@ -485,7 +485,7 @@ static float update_row(view *v, float x, float y, float w)
 static float receiver_rows(view *v, float x, float y, float w)
 {
     y = heading(v, x, y, L"Receivers");
-    if (!nrx) return y + para(v, x, y, w, L"No receivers heard in the last minute", 14, REGULAR, LEFT, 2, fg(0.6f)) + 10;
+    if (!nrx) return y + para(v, x, y, w, L"No receivers found in the last minute", 14, REGULAR, LEFT, 2, fg(0.6f)) + 10;
     for (int i = 0; i < nrx; i++) {
         const heard *r = &rxs[i];
         bool can = strcmp(r->status, "discovered") && strcmp(r->status, "refused");   /* those need Allow at the receiver's side */
@@ -525,7 +525,7 @@ static void set_volume(int v)
 static float inside(view *v, float x, float y, float w)
 {
     if (nwait) {
-        y = heading(v, x, y, F(L"Waiting to Pair with %ls", rx_name[0] ? rx_name : L"the receiver"));
+        y = heading(v, x, y, F(L"Asking to Pair with %ls", rx_name[0] ? rx_name : L"the receiver"));
         for (int i = 0; i < nwait; i++) {
             text(v, at(x, y, w - 90, 32), waits[i].name, 14, REGULAR, LEFT, fg(1));
             box b = at(x + w - 76, y + 1, 76, 30);
@@ -706,7 +706,7 @@ void panel_draw(view *v, box b)
     text(v, at(x, b.y + 8, w - 40, 36), out_here ? L"Output" : L"Receiver", 15, SEMIBOLD, LEFT, fg(1));
     box c = at(all.x + all.w - 42, b.y + 10, 32, 32);
     round_box(v, c, 16, fg(0.1f));
-    click_button(v, c, R_CLOSE, 0, L"Hide the receiver");
+    click_button(v, c, R_CLOSE, 0, L"Close the settings");
     icon(v, c.x + 16, c.y + 16, 0xE711, 12, fg(1));
     box in = at(all.x, b.y + 50, all.w, h - 50 - foot - warn_h);
     clip_push(v, in);
@@ -774,7 +774,7 @@ void panel_nets(char *j)
     static wchar_t t[25][240];
     char o[1024], names[25][100], mode[100];
     wchar_t n[100], l[120];
-    const wchar_t *items[25] = { L"Auto" };
+    const wchar_t *items[25] = { L"Automatic" };
     int ids[25], k = 1;
     jsub(j, "interfaces", list, sizeof list);
     jraw(j, "mode", mode, sizeof mode);
@@ -783,12 +783,12 @@ void panel_nets(char *j)
         if (!jstr(o, "name", n, N(n))[0]) continue;
         utf8(n, names[k], sizeof names[k]);
         jstr(o, "label", l, N(l));
-        swprintf(t[k], N(t[k]), L"%ls%ls%ls%ls%ls", n, l[0] && wcscmp(l, n) ? L" (" : L"", l[0] && wcscmp(l, n) ? l : L"", l[0] && wcscmp(l, n) ? L")" : L"", jbool(o, "link") ? L"" : L", no link");
+        swprintf(t[k], N(t[k]), L"%ls%ls%ls%ls%ls", n, l[0] && wcscmp(l, n) ? L" (" : L"", l[0] && wcscmp(l, n) ? l : L"", l[0] && wcscmp(l, n) ? L")" : L"", jbool(o, "link") ? L"" : L", not connected");
         items[k] = t[k];
         k++;
     }
     for (int i = 0; i < k; i++) ids[i] = strcmp(names[i], mode) ? i + 1 : -i - 1;
-    if (!j[0]) message(L"ETA's service isn't running.");
+    if (!j[0]) message(L"ETA's background service isn't running.");
     else { int r = menu(win, items, ids, k); if (r) run("interface %s", names[r - 1]); }
     free(j);
 }
@@ -835,7 +835,7 @@ void panel_outs(const outs *o)
             drivers += asio;
             ITEM(!o->d[i].can ? 0 : out_here && !wcscmp(out_id, o->d[i].id) ? -id : id, L"%ls%ls", o->d[i].name, !asio ? L"" : o->d[i].can ? L" (ASIO)" : L" (ASIO, only 32-bit: can't be used)");
         }
-        if (asio && !drivers) { items[k] = L"No ASIO drivers installed"; ids[k++] = 0; }
+        if (asio && !drivers) { items[k] = L"No ASIO drivers are installed"; ids[k++] = 0; }
         if (!asio && !items[k - 1]) { items[k] = L"No outputs on this PC"; ids[k++] = 0; }
     }
 #undef ITEM

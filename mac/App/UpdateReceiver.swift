@@ -8,7 +8,7 @@ extension Etad {
     /// Hands an update file to etad. ask: starts nothing, only says which version it would install. The version, or the error.
     static func update(_ url: URL, ask: Bool) -> (version: String?, error: String?) {
         let fd = open(url.path, O_RDONLY)
-        guard fd >= 0 else { return (nil, "The file can't be read.") }
+        guard fd >= 0 else { return (nil, "ETA Player can't read this file.") }
         let m = xpc_dictionary_create(nil, nil, 0)
         xpc_dictionary_set_string(m, "type", "update")
         xpc_dictionary_set_bool(m, "ask", ask)
@@ -19,7 +19,7 @@ extension Etad {
         xpc_connection_resume(c)
         defer { xpc_connection_cancel(c) }
         let r = xpc_connection_send_message_with_reply_sync(c, m)
-        guard xpc_get_type(r) == XPC_TYPE_DICTIONARY else { return (nil, "ETA's service isn't running.") }
+        guard xpc_get_type(r) == XPC_TYPE_DICTIONARY else { return (nil, "ETA's background service isn't running.") }
         if let e = xpc_dictionary_get_string(r, "error") { return (nil, String(cString: e)) }
         return (xpc_dictionary_get_string(r, "version").map { String(cString: $0) }, nil)
     }
@@ -64,13 +64,13 @@ struct UpdateReceiver: View {
     @ViewBuilder var choose: some View {
         let name = p.status["receiver"] as? String ?? ""
         if system.isEmpty {
-            Text(p.status["paired"] as? Bool == true ? "\(name.isEmpty ? "This receiver" : name) can't be updated from here. Write its card by hand once, with a newer version."
+            Text(p.status["paired"] as? Bool == true ? "\(name.isEmpty ? "This receiver" : name) can't be updated from here yet. First, write a newer version to its card on your computer."
                                                      : "No receiver is connected.").fixedSize(horizontal: false, vertical: true)
         } else {
             LabeledContent(name.isEmpty ? "Receiver" : name, value: "\(system) \(running)")
             if let version {
                 Label("\(system) \(running) becomes \(version)", systemImage: "arrow.right.circle.fill").font(.headline)
-                Text("The music stops, and the receiver restarts. It takes about a minute. If the new version doesn't work, the old one comes back by itself.")
+                Text("The music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Button(file == nil ? "Choose an update file…" : "Choose another file…") { pick() }
@@ -94,10 +94,10 @@ struct UpdateReceiver: View {
             let pc = u["percent"] as? Int ?? 0
             ProgressView(value: Double(pc), total: 100) { Text("Sending version \(new)") } currentValueLabel: { Text("\(pc)%").monospacedDigit() }
         default:
-            ProgressView { Text(["writing": "The receiver writes its card", "restarting": "The receiver restarts", "keeping": "The new version runs; keeping it"][st] ?? "Asking the receiver") }
+            ProgressView { Text(["writing": "The receiver is saving the update", "restarting": "The receiver is restarting", "keeping": "The new version works. Finishing the update"][st] ?? "Checking the receiver") }
                 .frame(maxWidth: .infinity)
         }
-        if busy { Text("Leave the receiver switched on.").foregroundStyle(.secondary) }
+        if busy { Text("Keep the receiver switched on.").foregroundStyle(.secondary) }
     }
 
     func pick() {
