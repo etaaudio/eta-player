@@ -1,17 +1,34 @@
 // The covers of the songs, and the colours they give the window. SPDX-License-Identifier: MIT
 import AVFoundation
 import AppKit
+import CryptoKit
 
-/// Album covers, small: the one in the file, else a picture in the album's folder. Kept for the session.
+/// Album covers, small: the one in the file, else a picture in the album's folder. Kept for the session, and the library's on this Mac: from a NAS each takes 20 times as long, and more while it wakes up.
 enum Cover {
-    private static let kept: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 500; return c }()
+    static let kept: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 500; return c }()
     private static let none = NSImage()   // looked, and there is none
 
     static func of(_ url: URL) async -> NSImage? {
         if let i = kept.object(forKey: url as NSURL) { return i === none ? nil : i }
-        let i = await Task.detached(priority: .utility) { await read(url) }.value
+        let i = await Task.detached(priority: .utility) {
+            guard let f = sample(url) else { return await read(url) }
+            if let i = small(CGImageSourceCreateWithURL(f as CFURL, nil), 160) { return i }
+            let i = await read(url)
+            if let c = i?.cgImage(forProposedRect: nil, context: nil, hints: nil), let d = NSBitmapImageRep(cgImage: c).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) {
+                try? FileManager.default.createDirectory(at: samples, withIntermediateDirectories: true); try? d.write(to: f, options: .atomic)
+            }
+            return i
+        }.value
         kept.setObject(i ?? none, forKey: url as NSURL)
         return i
+    }
+
+    /// About 11 KB each. macOS empties this folder when the disk is full.
+    // ponytail: the samples of covers that changed stay there; remove old ones if that ever adds up
+    nonisolated(unsafe) static var samples = URL.cachesDirectory.appending(path: "ETA Player Covers")   // the tests have their own
+    /// Only for an album in the library: its address ends with the cover's colour (Album.cover), so another cover has another sample.
+    private static func sample(_ url: URL) -> URL? {
+        url.fragment == nil ? nil : samples.appending(path: SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg")
     }
 
     /// For the top of the window: sharp, and not kept.

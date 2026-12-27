@@ -48,6 +48,17 @@ import AppKit
         let normal = await cover(600), huge = await cover(8000)
         ck("a normal cover is shown, small", normal?.size == NSSize(width: 160, height: 160))
         ck("one of 64 million pixels counts as none", huge == nil)
+        // The library's covers are kept on this Mac: shown while the NAS is off, and anew when the cover is another.
+        Cover.samples = FileManager.default.temporaryDirectory.appendingPathComponent("eta-samples-\(getpid())"); let nas = Cover.samples.appendingPathExtension("nas")
+        defer { for d in [Cover.samples, nas] { try? FileManager.default.removeItem(at: d) } }
+        try! FileManager.default.createDirectory(at: nas, withIntermediateDirectories: true)
+        let c = CGContext(data: nil, width: 600, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, file = nas.appendingPathComponent("cover.png")
+        let d = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil)!; CGImageDestinationAddImage(d, c.makeImage()!, nil); precondition(CGImageDestinationFinalize(d))
+        let song = nas.appendingPathComponent("song.wav"), old = URL(string: "#0.1,0.5", relativeTo: song)!.absoluteURL, new = URL(string: "#0.7,0.5", relativeTo: song)!.absoluteURL
+        func files() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: Cover.samples.path).count) ?? 0 }
+        let first = await Cover.of(old), plain = await Cover.of(song); ck("a library's cover is kept, another song's isn't", first != nil && plain != nil && files() == 1)
+        try! FileManager.default.removeItem(at: file); Cover.kept.removeAllObjects()
+        let off = await Cover.of(old), other = await Cover.of(new); ck("it shows without the NAS, and only for the cover it was", off?.size == NSSize(width: 160, height: 160) && other == nil && files() == 1)
         print(bad == 0 ? "ok   a cover's colour" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
 }

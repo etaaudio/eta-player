@@ -33,6 +33,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A Stop button in the player, which releases the output | yes | to do |
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | to do |
+| Small covers of the library are kept on this computer, so that they show at once | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
