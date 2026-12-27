@@ -1,4 +1,4 @@
-/* ETA Player's side of ETA Meta, for Windows: starts it, sends orders, hears answers. ETA Meta is closed, and a program of its own. SPDX-License-Identifier: MIT */
+/* ETA Player's side of ETA Meta, for Windows: starts it, sends orders, hears answers. ETA Meta is a program of its own. SPDX-License-Identifier: MIT */
 #ifndef ENGINE_H
 #define ENGINE_H
 #include <stdbool.h>

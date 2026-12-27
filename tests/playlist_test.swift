@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // The saved playlist shows as it is read, and a change made meanwhile loses nothing. Run by mac/App/build.mk (test-app), after ETAPlayer.swift's model.
 
 func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_000); close(fd) }

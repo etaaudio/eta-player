@@ -12,7 +12,7 @@ import SwiftUI
         var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
         var about: String {
             ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Puts albums split over several folders together",
-             "Asks MusicBrainz for missing names and numbers", "Puts songs in folders: Artist / Album / Song", "Asks Discogs and MusicBrainz for missing covers"][rawValue]
+             "Asks MusicBrainz for missing names and numbers", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
     }
@@ -223,7 +223,7 @@ import SwiftUI
         case .merge: order("merges")
         case .fix: order("tags")
         case .sort: order(Self.lists[part])
-        case .covers: order("covers"); order("search", "discogs"); order("search", "musicbrainz")
+        case .covers: order("covers"); order("search", "musicbrainz")
         }
         state = .looking
     }
@@ -508,7 +508,7 @@ struct TidyView: View {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Discogs Key…") { t.openKey() }.buttonStyle(Filled())
-                        Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
+                        Text("Fix tags and Covers search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } }
@@ -614,7 +614,7 @@ struct TidyView: View {
     private var keyPage: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Discogs key").font(.title3.weight(.semibold))
-            Text("Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.").foregroundStyle(.secondary)
+            Text("Release Dates also asks Discogs when an album first came out. It is free, but you need your own key.").foregroundStyle(.secondary)
             Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
             Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }.buttonStyle(Filled())
             Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)

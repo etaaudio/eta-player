@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Development install of the ETA Mac side (design item 48). Run from the repo, after `make -C mac`:
 #   sudo sh mac/dev_install.sh            install or update
 #   sudo sh mac/dev_install.sh --remove   remove everything it installed (keeps nothing)

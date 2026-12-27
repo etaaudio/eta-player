@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build the macOS installer package:  sh packaging/macos-pkg.sh [outdir]
 # For this Mac's chip; for the other one: ARCH=x86_64 (Intel) or ARCH=arm64 (Apple Silicon).
 # Double-click to install: ETA Player in Applications, then the driver, etad and the commands.
