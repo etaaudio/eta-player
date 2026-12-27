@@ -65,8 +65,9 @@ static void enter(state s)
 
 /* The player has an ETA Meta of its own beside it, which never uses the internet. The live search is an add-on, another ETA Meta in a folder that updates of the player leave alone: if it is there and can search, it is taken instead. */
 static volatile LONG use_addon;   /* look_in_engine */
-static bool addon_old;            /* from another version: not again before the player starts anew */
+static bool addon_old;            /* from another version, or it doesn't start: not again before the player starts anew */
 static bool addon_runs;           /* eng is the add-on */
+static bool greeted;              /* eng has said which version it is */
 static bool is_file(const wchar_t *p) { DWORD a = GetFileAttributesW(p); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
 static wchar_t *addon_exe(wchar_t *out) { return app_file(L"Add-ons\\eta-meta.exe", out); }
 static bool addon_there(void) { wchar_t p[LONG_PATH]; return !addon_old && is_file(addon_exe(p)); }
@@ -95,7 +96,7 @@ HBITMAP tidy_mark(int side)   /* logo/cd-mark-light-small.svg, 168 wide: Windows
 }
 bool tidy_there(void) { return is_file(own_exe()) || (use_addon && addon_there()); }
 static volatile LONG knows_online;   /* set when the window opens: look_in_engine */
-bool tidy_online(void) { return knows_online && (use_addon ? addon_there() : is_file(own_exe())); }
+bool tidy_online(void) { return knows_online && (use_addon ? addon_there() && (!eng || addon_runs) : is_file(own_exe())); }
 static bool step_there(int i) { return (i != FIX && i != COVERS) || tidy_online(); }
 static answer *answer_new(char **f, int n)
 {
@@ -163,6 +164,11 @@ static void finish(const wchar_t *title, const wchar_t *more)
     if (moved_any) library_look(LOOK_CHANGED);   /* the library has to know where its songs are now */
     moved_any = false;
 }
+static bool step_online(int i) { return i == FIX || i == COVERS; }
+static void step_order(void)
+{
+    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); }
+}
 static void next_step(bool skip)
 {
     char f[LONG_PATH * 3];
@@ -176,16 +182,20 @@ static void next_step(bool skip)
     archive_at[0] = 0; closed = 0;
     wait_for = 0;
     if (!opened) ORDER("open", utf8(folder, f, sizeof f));
-    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); }
+    if (greeted || !step_online(step)) step_order();   /* else once its version is known */
     enter(LOOKING);
 }
 static HANDLE looking;   /* look_in_engine, while it may still read */
+static void addon_off(const wchar_t *why);
 static engine *start_engine(bool own)   /* own: the player's, if it has one */
 {
     wchar_t p[LONG_PATH];
     if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; }
     addon_runs = use_addon && addon_there() && !(own && is_file(own_exe()));
-    return engine_start(addon_runs ? addon_exe(p) : own_exe(), hears, NULL);
+    greeted = false;
+    engine *e = engine_start(addon_runs ? addon_exe(p) : own_exe(), hears, NULL);
+    if (!e && addon_runs) addon_off(L"ETA Meta didn't start");
+    return e;
 }
 static void key_order(int did, const char *k)   /* one order, then the engine ends again */
 {
@@ -243,7 +253,7 @@ static void key_open(void)
     SendMessageW(key_edit, EM_SETLIMITTEXT, 250, 0);
     key_page = true; key_there = false;
     key_order(K_LOOK, NULL);
-    SetFocus(key_edit);
+    if (key_edit) SetFocus(key_edit);
 }
 static void start(void)
 {
@@ -1363,11 +1373,30 @@ static const wchar_t *R(const char *path)   /* without the music folder in front
     while (folder[n] && (towlower(folder[n]) == towlower(w[n]) || (folder[n] == '\\' && w[n] == '/'))) n++;
     return n && !folder[n] && w[n] == '/' ? w + n + 1 : n && !folder[n] && w[n - 1] == '/' ? w + n : w;
 }
+static void addon_off(const wchar_t *why)   /* it can't be used, and nothing was changed yet: the player's own from now on */
+{
+    addon_old = true;
+    key_close();
+    finish(why, L"Nothing changes until you press Start");
+    for (int i = 0; i < STEPS; i++) result[i][0] = 0;
+    look_in_engine(tidy_win);
+    wcscpy(note, L"The live search add-on needs an update.");
+    again();
+}
 static void hear(answer *a)
 {
     char **f = a->f;
     int n = a->n;
     if (!eng) return;
+    if (!greeted && !a->own) {
+        greeted = true;
+        if (n > 1 && !strcmp(f[0], "eta-meta") && !strcmp(f[1], "1")) {
+            if (is == LOOKING && step_online(step) && !page && !stopping) step_order();
+            return;
+        }
+        if (addon_runs) { addon_off(n ? L"Different versions" : L"ETA Meta stopped"); return; }
+        if (n) { finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); return; }
+    }
     if (!n && page == DATES) { finish(L"ETA Meta stopped", L"There was a problem. Open Release Dates to try again"); return; }
     if (!n && page) {
         if (is == DOING && cur < narts) new_cover(arts[cur].folder);   /* it may be there */
@@ -1375,16 +1404,7 @@ static void hear(answer *a)
         return;
     }
     if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
-    if (!strcmp(f[0], "eta-meta")) { 
-        if (n > 1 && !strcmp(f[1], "1")) return;
-        if (!addon_runs) { finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); return; }
-        addon_old = true;   /* nothing was changed yet */
-        key_close();
-        finish(L"Ready", L"Nothing changes until you press Start");
-        look_in_engine(tidy_win);
-        wcscpy(note, L"The live search add-on needs an update.");
-    }
-    else if (page == DATES) dates_hear(a);
+    if (page == DATES) dates_hear(a);
     else if (page) art_hear(a);
     else if (a->own) {}
     else if (!strcmp(f[0], "unfinished")) { finish(L"First, press Undo", L""); lstrcpynW(note, UNFINISHED, N(note)); return; }
