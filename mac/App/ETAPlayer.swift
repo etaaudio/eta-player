@@ -505,18 +505,24 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library, ground: AnyView(Ground(p: p))))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
-            Menu {
-                if Remote.used { Button("iPhone Remote…") { phone = true } }
-                Button("Update Receiver from a File…") { updateFile = nil; updating = true }
-                Toggle("Show Album Art", isOn: $art)
-                Button("Small Player") { SmallPlayer.shared.show() }
-            } label: { Label("More", systemImage: "ellipsis") }.menuIndicator(.hidden).popover(isPresented: $phone) { RemoteView(r: .shared) }
+            if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            Group {   // one More menu; over the library it starts with the folders
+                if browsing { LibraryFolders(library: library, more: AnyView(Group { TidyItem(library: library, ground: AnyView(Ground(p: p))); Section { more } })) { p.remove(folder: $0) } }
+                else { Menu { more } label: { Label("More", systemImage: "ellipsis") } }
+            }.menuIndicator(.hidden).popover(isPresented: $phone) { RemoteView(r: .shared) }
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) { way }.sharedBackgroundVisibility(folded ? .automatic : .hidden)
         } else { ToolbarItem(placement: .primaryAction) { way } }
+    }
+
+    /// What More has over the playlist and the library alike.
+    @ViewBuilder var more: some View {
+        if Remote.used { Button("iPhone Remote…") { phone = true } }
+        Button("Update Receiver from a File…") { updateFile = nil; updating = true }
+        Toggle("Show Album Art", isOn: $art)
+        Button("Small Player") { SmallPlayer.shared.show() }
     }
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.
