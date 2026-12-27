@@ -33,5 +33,5 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
-| Tidy Up Library (beta), with the ETA Meta engine | yes | to do |
+| Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |

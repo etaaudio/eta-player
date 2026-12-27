@@ -14,7 +14,7 @@
 
 enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE };
 /* What can be clicked: each part has its own hundred. */
-enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300 };
+enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300, ID_TIDY = 400 };
 enum { PRESS, MOVE, RELEASE };
 
 extern HWND win;
@@ -181,6 +181,13 @@ extern HWND small_win;
 void small_show(bool on);
 void small_redraw(void);
 void small_press(int id);
+
+/* ---- tidy.c ---- */
+bool tidy_there(void);                               /* is ETA Meta installed? */
+void tidy_show(void);
+HBITMAP tidy_mark(int side);                         /* the CD as an outline, for the menu */
+void tidy_end(void);                                 /* closes the window, and stops what it does */
+void tidy_press(int id, int arg);
 
 /* ---- system.c ---- */
 void keys_start(void);
