@@ -12,13 +12,13 @@
 
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
-       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_DISCOGS,
+       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE,
        T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
     { L"Merge", L"Puts albums split over several folders together", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names and numbers", L"tidyFix" },
-    { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks Discogs and MusicBrainz for missing covers", L"tidyCovers" } };
+    { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks MusicBrainz for missing covers", L"tidyCovers" } };
 typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
 typedef struct { char **f; int n; uint8_t *body; size_t size; bool own; double changed; picture *big, *tiny; int w, h; } answer;   /* own: from a thread of this window's */
 typedef enum { IDLE, LOOKING, REVIEW, DOING } state;
@@ -168,7 +168,7 @@ static void next_step(bool skip)
     archive_at[0] = 0; closed = 0;
     wait_for = 0;
     if (!opened) ORDER("open", utf8(folder, f, sizeof f));
-    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "discogs"); ORDER("search", "musicbrainz"); }
+    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); }
     enter(LOOKING);
 }
 static void key_order(int did, const char *k)   /* one order, then the engine ends again */
@@ -266,8 +266,8 @@ static void do_it(void)
 }
 static const wchar_t *reason(const char *r)
 {
-    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later." }, { "no-key", L"To search Discogs too, add your own key with the Discogs Key button." },
-        { "key-refused", L"Discogs doesn't accept your key." }, { "no-folder", L"Can't find the folder." }, { "unread", L"Nothing was moved, because some of the folder can't be read." }, { "unfinished", UNFINISHED } };
+    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later." },
+        { "no-folder", L"Can't find the folder." }, { "unread", L"Nothing was moved, because some of the folder can't be read." }, { "unfinished", UNFINISHED } };
     for (size_t i = 0; i < N(R); i++) if (!strcmp(R[i].r, r)) return R[i].t;
     return F(L"It didn't work (%ls).", W(r));
 }
@@ -318,7 +318,7 @@ static void discogs_open(const char *page_) { ShellExecuteW(tidy_win, L"open", W
  * wait the first `stale` are ones nobody wants any more, and the first `other` were for another album: their pictures don't count. */
 enum { FIND, ARTIST, TITLE, EDITS, MOST_ALBUMS = 100000, MOST_CHOICES = 40, MOST_SHOWN = 24, MOST_BYTES = 20 << 20 };
 typedef struct { int number; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why */
-typedef struct { int n, w, h; bool online; char *file, page[120]; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; page: where Discogs has it, empty: not from there; file: the user's own instead */
+typedef struct { int n, w, h; bool online; char *file; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; file: the user's own instead */
 static enum { NO_ART, GRID, ALBUM, DATES } page;
 static art_album *arts, *coming;
 static int narts, ncoming, cur, *row, nrow, across = 1, stale, other, seeking, grid_turn, album_turn;   /* turns: an answer to an earlier one is for nobody */
@@ -587,8 +587,8 @@ static void want_song(art_album *a)
 
 static const wchar_t *art_reason(const char *r)   /* the engine's words for what went wrong, in plain ones */
 {
-    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"MusicBrainz or Discogs is busy, or there is no internet. You can use the covers shown here, or try again later." },
-        { "key-refused", L"Discogs doesn't accept your key. You can use the covers shown here." }, { "no-picture", L"This file can't be used. Choose a JPEG or PNG picture." }, { "too-large", L"This picture is too large. Choose one up to 20 MB and 50 million pixels." },
+    static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"MusicBrainz is busy, or there is no internet. You can use the covers shown here, or try again later." },
+        { "no-picture", L"This file can't be used. Choose a JPEG or PNG picture." }, { "too-large", L"This picture is too large. Choose one up to 20 MB and 50 million pixels." },
         { "unreadable", L"This file can't be opened." }, { "not-shown", L"This picture isn't there any more. Go back and open the album again." },
         { "no-room", L"Nothing was changed. There isn't enough free space." }, { "not-saved", L"Nothing was changed. The cover couldn't be saved." }, { "unfinished", UNFINISHED }, { "unknown", L"This needs a newer version of ETA Meta. Update ETA first." } };
     for (size_t i = 0; i < N(R); i++) if (!strcmp(R[i].r, r)) return R[i].t;
@@ -697,16 +697,15 @@ static void art_hear(answer *a)
         art_album *b = art_of(atoi(f[2]));
         seeking--;
         if (b) { free(b->song); b->song = f[3][0] ? _strdup(f[3]) : NULL; b->changed = a->changed; if (b->seen == ASKED) b->seen = SEEN; if (b->shared && !b->song) b->has = false; }
-    } else if (!strcmp(f[0], "option") && n > 6 && page == ALBUM && !other) {
-        bool now_ = !strcmp(f[2], "now"), disk = !strcmp(f[2], "disk"), songs = !strcmp(f[2], "songs"), dc = !strcmp(f[2], "discogs"), mb = !strcmp(f[2], "musicbrainz");
+    } else if (!strcmp(f[0], "option") && n > 6 && page == ALBUM && !other && strcmp(f[2], "discogs")) {   /* an older ETA Meta still finds covers there: their terms don't let us show them */
+        bool now_ = !strcmp(f[2], "now"), disk = !strcmp(f[2], "disk"), songs = !strcmp(f[2], "songs"), mb = !strcmp(f[2], "musicbrainz");
         const char *cut = strrchr(f[3], '/');
         choice *c = a->big ? choice_new(false) : NULL;
         came++;
         if (!c) { wcscpy(note, L"One of the covers can't be shown."); return; }
         c->n = atoi(f[1]); c->w = a->w; c->h = a->h; c->big = a->big; c->tiny = a->tiny; c->online = !now_ && !disk && !songs;
         a->big = a->tiny = NULL;
-        lstrcpynW(c->from, now_ ? L"The cover now" : disk ? L"A picture on this computer" : songs ? L"Inside the songs" : dc ? L"Discogs" : mb ? L"MusicBrainz" : W(f[2]), N(c->from));
-        if (dc) strcpy(c->page, discogs_page(f + 7, n - 7));
+        lstrcpynW(c->from, now_ ? L"The cover now" : disk ? L"A picture on this computer" : songs ? L"Inside the songs" : mb ? L"MusicBrainz" : W(f[2]), N(c->from));
         if (disk || c->online) lstrcpynW(c->more, W(disk && cut ? cut + 1 : f[3]), N(c->more));   /* a file's name, or the release in words: "1973, UK, Harvest" */
         if (now_) { used = nchoices - 1; if (chosen < 0) chosen = used; }
     } else if (a->own && !strcmp(f[0], "own") && atoi(f[1]) == album_turn && page == ALBUM && is != DOING && !loading) {
@@ -1608,20 +1607,11 @@ static void switches(view *v, box b)
         if (dates_too) { r.y += each; opens(v, r, &DATES_ICON, L"Release Dates", L"Find when each album first came out", T_DATES); }
         if (tidy_online()) button(v, at(b.x + 100, r.y + each + 8, 118, 28), T_KEY, L"Discogs Key\u2026", false);
     }
-    if (tidy_online()) para(v, b.x + 100, r.y + each + 44, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
-}
-static void discogs_link(view *v, box b, int arg, const char *page_)
-{
-    spot *s = spot_add(v, b, T_DISCOGS, arg, ROLE_BUTTON, L"Data provided by Discogs.");
-    ink c = dark ? rgba(0.5f, 0.72f, 1, 1) : rgba(0.05f, 0.33f, 0.75f, 1);
-    lstrcpynW(s->tip, W(page_), N(s->tip));
-    float w = text_width(s->name, 12, MEDIUM);
-    text(v, b, s->name, 12, MEDIUM, CENTRE, c);
-    if (is_hot(v, T_DISCOGS, arg)) fill(v, at(b.x + (b.w - w) / 2, b.y + b.h - 3, w, 1), c);
+    if (tidy_online()) para(v, b.x + 100, r.y + each + 44, b.w - 108, L"Fix tags and Covers search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
 }
 static float discogs_says(view *v, float x, float y, float w)   /* how high it is; v NULL: only that */
 {
-    return para(v, x, y, w, L"This application uses Discogs\u2019 API but is not affiliated with, sponsored or endorsed by Discogs.", 11, REGULAR, LEFT, 0, fg(0.65f));
+    return para(v, x, y, w, L"This application uses Discogs\u2019 API but is not affiliated with, sponsored or endorsed by Discogs. \u2018Discogs\u2019 is a trademark of Zink Media, LLC.", 11, REGULAR, LEFT, 0, fg(0.65f));
 }
 static void key_draw(view *v, box b)
 {
@@ -1629,7 +1619,7 @@ static void key_draw(view *v, box b)
     float x = b.x + 8, w = fminf(b.w - 16, 460), y = b.y;
     bool bad = key_is == K_REFUSED || key_is == K_FAILED;
     text(v, at(x, y, w, 24), L"Discogs key", 16, SEMIBOLD, LEFT, fg(1));
-    para(v, x, y + 30, w, L"Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.", 13, REGULAR, LEFT, 2, fg(0.75f));
+    para(v, x, y + 30, w, L"Release Dates also asks Discogs when an album first came out. It is free, but you need your own key.", 13, REGULAR, LEFT, 2, fg(0.75f));
     text(v, at(x, y + 84, w, 20), L"1.  Sign in at Discogs and press \u201cGenerate new token\u201d.", 13, MEDIUM, LEFT, fg(1));
     button(v, at(x, y + 110, 150, 28), T_KEY_WEB, L"Open discogs.com", false);
     text(v, at(x, y + 156, w, 20), L"2.  Copy the token and paste it here.", 13, MEDIUM, LEFT, fg(1));
@@ -1740,24 +1730,21 @@ static void album_draw(view *v, box b)
     if (cur >= narts) return;
     const art_album *a = &arts[cur];
     bool busy = is == DOING || loading;
-    float x = b.x + 4, w = b.w - 8, m = b.y + 46, under = 0;
-    for (int i = 0; i < nchoices; i++) if (choices[i].page[0]) under = 20;   /* room for the link, also while another is chosen: nothing jumps */
-    if (under) { float h = discogs_says(NULL, 0, 0, w); discogs_says(v, x, b.y + b.h - h + 8, w); b.h -= h; }
+    float x = b.x + 4, w = b.w - 8, m = b.y + 46;
     float low = b.y + b.h - (tidy_online() ? 92 : -8);   /* where the search begins */
     button_if(v, at(x, b.y, 74, 28), T_BACK, L"Back", false, !busy);
     text(v, at(x + 88, b.y - 3, w - 88, 20), a->title, 15, SEMIBOLD, LEFT, fg(1));
     text(v, at(x + 88, b.y + 16, w - 88, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
 
-    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 102 - under), 400));
+    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 102), 400));
     const choice *c = chosen >= 0 ? &choices[chosen] : NULL;
     box p = { x, m, side, side };
     bool none;
     picture *big = c ? c->big : !local_there && a->has && a->song ? cover(a->song, a->changed, true, &none) : NULL;
     if (big) draw_picture(v, big, p, 1); else waits(v, p);
     text(v, at(x, m + side + 4, side, 20), c ? chosen != used ? L"Not used yet" : a->doubt ? L"May be wrong" : L"The cover now" : !local_there ? L"" : nchoices ? L"No cover. Choose one" : L"No cover", 12, MEDIUM, CENTRE, a->doubt && c && chosen == used ? warn() : fg(0.8f));
-    if (c && c->page[0]) discogs_link(v, at(x, m + side + 24, side, 20), chosen, c->page);
-    button_if(v, at(x, m + side + 30 + under, side, 32), T_USE, L"Use This Cover", true, c && chosen != used && !busy && !unfinished);
-    button_if(v, at(x, m + side + 70 + under, side, 28), T_FILE, L"Choose File\u2026", false, !busy);
+    button_if(v, at(x, m + side + 30, side, 32), T_USE, L"Use This Cover", true, c && chosen != used && !busy && !unfinished);
+    button_if(v, at(x, m + side + 70, side, 28), T_FILE, L"Choose File\u2026", false, !busy);
 
     box l = { x + side + 14, m, w - side - 14, low - 14 - m };
     scroll_bar(v, at(l.x + l.w - 10, l.y, 10, l.h), &scrolled, all_high = 60 * (float)nchoices, T_SCROLL);
@@ -1786,7 +1773,7 @@ static void album_draw(view *v, box b)
         edit_draw(v, at(x + (f + 8) * (float)i, low + 18, f, 32), T_ARTIST + i, i ? L"Album title" : L"Artist", edits[ARTIST + i]);
     }
     button_if(v, at(x + w - 118, low + 18, 118, 32), T_SEARCH, L"Search Online", false, local_there && !busy);
-    para(v, x, low + 58, w, L"Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.", 12, REGULAR, LEFT, 2, fg(0.65f));
+    para(v, x, low + 58, w, L"Sends this artist and album title to MusicBrainz. Never a file.", 12, REGULAR, LEFT, 2, fg(0.65f));
 }
 static const wchar_t *art_count(void)
 {
@@ -1829,7 +1816,6 @@ static void art_press(int id, int arg)
     } else if (busy) return;
     else if (id == T_BACK) { note[0] = 0; to_grid(); }
     else if (id == T_CHOICE && arg >= 0 && arg < nchoices) chosen = arg;
-    else if (id == T_DISCOGS && page == ALBUM && arg >= 0 && arg < nchoices && choices[arg].page[0]) discogs_open(choices[arg].page);
     else if (id == T_USE) use_cover();
     else if (id == T_SEARCH) search_online();
     else if (id == T_FILE) {
