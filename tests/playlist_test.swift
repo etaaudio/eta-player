@@ -85,6 +85,21 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         await Task.detached { release(late); release(late) }.value; try await Task.sleep(nanoseconds: 500_000_000)
         check(sent == ["a.wav"], "only the song asked for last starts: \(sent)")
 
+        // The song that plays is known by what was sent, not by its place or its file's name.
+        func plays(_ i: Int, _ track: String) { r.status = ["player": ["state": "playing", "index": i, "track": track]] }
+        r.tracks = ["x/01.wav", "y/01.wav", "y/02.wav"].map { n in try? FileManager.default.createDirectory(at: dir.appendingPathComponent(n).deletingLastPathComponent(), withIntermediateDirectories: true); var t = Track(URL(fileURLWithPath: file(n))); t.playable = true; return t }
+        let (x1, y1, y2) = (r.tracks[0], r.tracks[1], r.tracks[2])
+        plays(1, "01.wav"); r.play(row: 1)
+        check(r.playing?.id != y1.id, "a song that was asked for doesn't play yet")
+        try await wait("it is sent") { sent.count == 2 }; try await Task.sleep(nanoseconds: 200_000_000)
+        plays(2, "01.wav"); check(r.playing?.id == y1.id && r.currentRow == 1 && r.coming.map(\.id) == [y1.id, y2.id], "the song that plays, and the next")
+        r.remove([x1.id]); check(r.playing?.id == y1.id && r.currentRow == 0, "also after another one is taken off the playlist")
+        r.remove([y1.id]); check(r.playing?.id == y1.id && r.currentRow == nil && r.coming.map(\.id) == [y1.id, y2.id], "and after it is taken off itself")
+        r.status = [:]; r.tracks = [x1, y1]
+        let fresh = Player(); fresh.tracks = [x1, y1, y2]
+        fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
+        fresh.status = ["player": ["state": "playing", "index": 1, "track": "02.wav"]]; check(fresh.playing?.id == y2.id, "one of that name is it")
+
         let t0 = Date(), same = sideBySide(Array(0..<64)) { i -> Int in usleep(50_000); return i }
         check(same == Array(0..<64) && -t0.timeIntervalSinceNow < 1.5, "64 slow answers take the time of a few, in order")
         check(Etad.opened([URL(fileURLWithPath: a), dir.appendingPathComponent("none.wav")]).map { $0.fd >= 0 } == [true, false], "a missing file keeps its place")

@@ -27,7 +27,7 @@ struct Told: Equatable {
 }
 
 extension Player {
-    var track: Track? { currentRow.map { tracks[$0] } }
+    var track: Track? { playing }
 }
 
 @MainActor final class MediaKeys {

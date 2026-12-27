@@ -96,7 +96,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @Published var loading = 0
     private var unread: [String] = []   // the saved playlist's files that are not in tracks yet
     private var restoring: Task<Void, Never>?
-    private var queueRows: [Int] = []   // etad's queue index -> row in tracks
+    private var queue: [Track] = []   // the songs etad has, in its order
     private var timer: Timer?
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
@@ -119,16 +119,21 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
     var currentRow: Int? {
+        guard let t = playing else { return nil }
+        return tracks.firstIndex { $0.id == t.id }
+    }
+    /// The song that plays, also when it was taken off the playlist meanwhile.
+    var playing: Track? {
         guard let pl = player else { return nil }
-        if let i = pl["index"] as? Int, i >= 1, i <= queueRows.count { return tracks.indices.contains(queueRows[i - 1]) ? queueRows[i - 1] : nil }
-        return tracks.firstIndex { $0.url.lastPathComponent == pl["track"] as? String }   // etad played on while ETA Player was closed: by the file's name
+        if let i = pl["index"] as? Int, i >= 1, i <= queue.count { return queue[i - 1] }
+        let named = tracks.filter { $0.url.lastPathComponent == pl["track"] as? String }   // etad played on while ETA Player was closed: by the file's name
+        return named.count == 1 ? named[0] : nil   // "01.flac" may be any album's
     }
 
     /// The song that plays and up to nine after it, as etad has them. For the widget (WidgetFeed.swift).
     var coming: [Track] {
-        guard let r = currentRow else { return [] }
-        let after = queueRows.firstIndex(of: r).map { queueRows[($0 + 1)...].prefix(9) } ?? []
-        return ([r] + after).filter(tracks.indices.contains).map { tracks[$0] }
+        guard let t = playing else { return [] }
+        return [t] + (queue.firstIndex { $0.id == t.id }.map { queue[($0 + 1)...].prefix(9) } ?? [])
     }
 
     /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. Only the format for a Mac's own speakers (`plain`) and what is converted or turned down. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
@@ -139,8 +144,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             return turned + "\(to == r && loud < 100 ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
-        if plain { return currentRow.map { tracks[$0].format } ?? bits }
-        if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (currentRow.map { tracks[$0].format } ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
+        if plain { return playing?.format ?? bits }
+        if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (playing?.format ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"
                        : "Bit-perfect · " + bits
@@ -175,7 +180,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// etad gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than etad takes.
     private func goOn(after was: [String: Any]?) {
-        guard player == nil, let was, was["state"] as? String == "playing", let i = was["index"] as? Int, i > 0, i == queueRows.count, let last = queueRows.last,
+        guard player == nil, !starting, let was, was["state"] as? String == "playing", let i = was["index"] as? Int, i > 0, i == queue.count, let last = tracks.firstIndex(where: { $0.id == queue[i - 1].id }),
               let at = was["position_s"] as? Double, let long = was["duration_s"] as? Double, long > 0, at > long - 3,   // not when it was stopped
               let next = tracks.indices.first(where: { $0 > last && tracks[$0].playable }) else { return }
         play(row: next)
@@ -241,7 +246,6 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func remove(_ ids: Set<Track.ID>) {
         if ids.isEmpty { return }
         tracks.removeAll { ids.contains($0.id) }
-        queueRows = []   // the playing queue no longer maps to rows
         save()
     }
 
@@ -266,7 +270,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        queueRows = rows
+        let songs = rows.map { tracks[$0] }
+        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; status["player"] = pl } }   // until then the old song plays, from the old queue
         asked += 1; starting = true
         let mine = asked, send = send, here = here, moving = moving
         Task.detached {
@@ -275,13 +280,13 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 guard await MainActor.run(body: { self.asked == mine }) else { return }
                 let e = Here.shared.play(urls, start: start)
                 if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }
-                return await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
+                return await MainActor.run { if e == nil { started() }; if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
             }
             let files = Etad.opened(urls)
             guard await MainActor.run(body: { self.asked == mine }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
             let e = send(files, start)
             if e == nil, at > 0 { _ = Etad.ask("play seek \(at)") }
-            await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
+            await MainActor.run { if e == nil { started() }; if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
         }
     }
 
@@ -437,7 +442,7 @@ struct ContentView: View {
         withAnimation(still ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: growTime)) { room = on ? 1 : 0 }
     }
 
-    var current: Track? { p.currentRow.flatMap { p.tracks.indices.contains($0) ? p.tracks[$0] : nil } }
+    var current: Track? { p.playing }
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
