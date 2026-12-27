@@ -660,6 +660,13 @@ bool cover_hue(const char *song, double changed, double *hue)
     return ok;
 }
 
+bool cover_is(const char *song, double changed, uint64_t *of)
+{
+    picture *p = find(song, changed, false);
+    bool ok = false;
+    if (p) { EnterCriticalSection(&mu); if ((ok = p->state >= THERE)) *of = p->of; LeaveCriticalSection(&mu); }
+    return ok;
+}
 bool cover_second(const char *song, double changed, double *main, float c[3], bool *two)
 {
     bool none;
