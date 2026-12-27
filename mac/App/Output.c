@@ -1,9 +1,10 @@
 /* Music on this Mac's own outputs, bit-perfect: ETA Player takes the device for itself (Core Audio's hog mode), past macOS's mixer, and gives it each song's own
- * rate and depth. It never converts: a song the device can't play is skipped.
+ * rate and depth. A song the device can't play is skipped, or, if the user wants it, converted (windows/convert.h).
  * It happens in a second ETA Player (`--play-here <uid>`): a driver that hangs takes that one with it, not the window. The queue is eta-send's player.c.
  * windows/output.c is its counterpart. SPDX-License-Identifier: MIT */
 #include "Output.h"
 #include "Pick.h"
+#include "../../windows/convert.h"
 #include "player.h"
 #include <CoreAudio/CoreAudio.h>
 #include <pthread.h>
@@ -34,7 +35,13 @@ static struct {
     _Atomic uint64_t silent;    /* frames since the music ended */
     _Atomic bool other;         /* the song due has another format */
     uint8_t mark;
+    eta_phys q;                 /* what the device gets: the song's own (p, rate), or what C makes of it */
+    uint32_t out;
 } S;
+static conv C;                  /* C.h: it converts */
+static _Atomic bool convert;   /* the user wants to hear what the device can't take as it is */
+static _Atomic uint32_t to_rate; static _Atomic int to_bits;   /* for the window; 0: what plays is as it was */
+
 
 /* The song on its way from the feeder to the device's callback, which must never wait for a file or a lock. */
 static struct {
@@ -70,33 +77,61 @@ static void command(const char *cmd, char *reply, size_t cap)
 static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr(j, "\"dop\":true"); }
 static void begin(eta_phys p, uint32_t rate)
 {
-    S.p = p; S.rate = rate; S.silent = 0; S.other = false;
+    conv_close(&C);
+    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false;
     S.lead = (int32_t)(rate / 5);
     S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
 }
-static void fill_in(uint8_t *b, uint32_t n)
+static bool begin_as(eta_phys p, uint32_t rate, eta_phys q, uint32_t out)
+{
+    begin(p, rate);
+    S.q = q; S.out = out;
+    S.lead = (int32_t)(out / 5);
+    S.mark = 0;
+    return conv_open(&C, p, rate, q, out);
+}
+static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
 {
     eta_phys p;
     uint32_t r, k = 0;
-    if (S.lead > 0) { S.lead -= (int32_t)n; quiet(S.p, b, 0, n, &S.mark); return; }
     pthread_mutex_lock(&turn);
     if (player_want(&p, &r) && p == S.p && r == S.rate) k = player_read(b, n);
     S.other = player_want(&p, &r) && (p != S.p || r != S.rate);
     pthread_mutex_unlock(&turn);
-    quiet(S.p, b, k, n, &S.mark);
-    S.silent = k ? n - k : S.silent + n;
+    return k;
+}
+static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
+{
+    uint32_t k, f = frame_bytes(S.p);
+    if (S.lead > 0) { S.lead -= (int32_t)n; quiet(S.q, b, 0, n, &S.mark); return; }
+    if (!C.h) {
+        k = song_in(b, n);
+        quiet(S.p, b, k, n, &S.mark);
+        S.silent = k ? n - k : S.silent + n;
+        return;
+    }
+    for (uint32_t m; n; n -= m, b += (size_t)m * frame_bytes(S.q)) {
+        m = n < CONV_PIECE ? n : CONV_PIECE;
+        uint32_t need = conv_need(&C, m);
+        k = need ? song_in(C.raw, need) : 0;
+        memset(C.raw + (size_t)k * f, 0, (size_t)(need - k) * f);
+        conv_run(&C, C.raw, need, b, m);
+        S.silent = k ? (uint64_t)(need - k) * S.out / S.rate : S.silent + m;
+    }
 }
 /* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || (S.other && S.silent > S.tail) || S.silent > 5ull * S.rate; }
+static bool over(void) { return quit || (C.h && !convert) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
+static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; }
 
 /* ---- from the feeder to the device ---- */
 
 static bool ring_open(void)   /* a fifth of a second: a pause is heard that late */
 {
-    R.frames = S.rate / 5;
+    R.frames = S.out / 5;
     R.in = R.out = 0;
     R.stop = false;
-    return (R.b = malloc((size_t)R.frames * frame_bytes(S.p))) != NULL;
+    return (R.b = malloc((size_t)R.frames * frame_bytes(S.q))) != NULL;
 }
 static bool feed(void)   /* one piece. false: it is full */
 {
@@ -104,7 +139,7 @@ static bool feed(void)   /* one piece. false: it is full */
     uint32_t free_ = R.frames - (uint32_t)(in - R.out), at = (uint32_t)(in % R.frames), n = R.frames / 16;
     if (free_ < n) return false;
     if (n > R.frames - at) n = R.frames - at;
-    fill_in(R.b + (size_t)at * frame_bytes(S.p), n);
+    fill_in(R.b + (size_t)at * frame_bytes(S.q), n);
     R.in = in + n;
     return true;
 }
@@ -122,7 +157,7 @@ static uint32_t take(long type, uint8_t *to, uint32_t stride, uint32_t size, uin
     if (n > there) n = (uint32_t)there;
     while (did < n) {
         uint32_t at = (uint32_t)((out + did) % R.frames), k = n - did < R.frames - at ? n - did : R.frames - at;
-        put_frames(type, S.p, R.b + (size_t)at * frame_bytes(S.p), to + (size_t)did * stride, stride, size, k);
+        put_frames(type, S.q, R.b + (size_t)at * frame_bytes(S.q), to + (size_t)did * stride, stride, size, k);
         did += k;
     }
     R.out = out + did;
@@ -212,7 +247,7 @@ static void read_volume(void)
     if (get(D.d, AT(kAudioDevicePropertyVolumeScalar, OUTWARD), &v, sizeof v) && get(D.d, &left, &v, sizeof v)) v = -1;
     volume = v;
 }
-/* The song's format on the device. false: it doesn't take it. */
+/* The song's format on the device, or the one it is converted to. false: it doesn't take it. */
 static bool set_format(void)
 {
     UInt32 size;
@@ -224,9 +259,9 @@ static bool set_format(void)
         double one = all[i].mFormat.mSampleRate;
         f[i] = form_of(&all[i].mFormat, one > 0 ? one : r.mMinimum, one > 0 ? one : r.mMaximum);
     }
-    i = f ? pick_phys(f, n, S.p, S.rate) : -1;
+    i = f ? pick_phys(f, n, S.q, S.out) : -1;
     AudioStreamBasicDescription want = { 0 }, now = { 0 };
-    if (i >= 0) { want = all[i].mFormat; want.mSampleRate = S.rate; }
+    if (i >= 0) { want = all[i].mFormat; want.mSampleRate = S.out; }
     free(f); free(all);
     if (i < 0) return false;
     get(D.stream, AT(kAudioStreamPropertyPhysicalFormat, ALL), &now, sizeof now);
@@ -236,19 +271,19 @@ static bool set_format(void)
     for (int t = 0; t < 150; t++) {   /* it changes when the device is ready, up to seconds later */
         beat = now_ms();
         if (!get(D.stream, AT(kAudioStreamPropertyPhysicalFormat, ALL), &now, sizeof now) && !get(D.d, AT(kAudioDevicePropertyNominalSampleRate, ALL), &rate, sizeof rate) &&
-            now.mSampleRate == S.rate && rate == S.rate && now.mBitsPerChannel == want.mBitsPerChannel) break;
+            now.mSampleRate == S.out && rate == S.out && now.mBitsPerChannel == want.mBitsPerChannel) break;
         rate = 0;
         if (quit) return true;
         rest(20);
     }
-    if (rate != S.rate) return false;
+    if (rate != S.out) return false;
     AudioStreamBasicDescription v;   /* what the callback writes: the same for a format that can't be mixed, else float */
     if (get(D.stream, AT(kAudioStreamPropertyVirtualFormat, ALL), &v, sizeof v)) return false;
     phys_form w = form_of(&v, 0, 0);
     D.type = wire_type(w);
     D.stride = v.mBytesPerFrame;
     D.size = (uint32_t)w.bytes;
-    return w.channels >= 2 && v.mSampleRate == S.rate && asio_bits(D.type) >= song_bits(S.p);
+    return w.channels >= 2 && v.mSampleRate == S.out && asio_bits(D.type) >= song_bits(S.q);
 }
 static OSStatus callback(AudioObjectID d, const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *in_at, AudioBufferList *out, const AudioTimeStamp *at, void *ctx)
 {
@@ -291,19 +326,19 @@ static bool play(void)
     AudioDeviceIOProcID io = NULL;
     pthread_t t;
     if (!ring_open()) { FAIL("There isn't enough memory to play."); return true; }
-    S.tail = R.frames + late + 2 * buffer + safe + in_stream;
+    S.tail = R.frames + late + 2 * buffer + safe + in_stream + in_filter();
     while (feed()) {}
     if (pthread_create(&t, NULL, feeder, NULL)) { free(R.b); FAIL("ETA Player couldn't start a thread."); return true; }
     OSStatus e = AudioDeviceCreateIOProcID(D.d, callback, NULL, &io);
     if (!e) { only_output(io); beat = now_ms(); e = AudioDeviceStart(D.d, io); }
     if (e) FAIL("%s doesn't work (macOS's error %d).", dev, (int)e);
-    else { pthread_mutex_lock(&turn); trouble[0] = 0; pthread_mutex_unlock(&turn); }
+    else { pthread_mutex_lock(&turn); trouble[0] = 0; shows(); pthread_mutex_unlock(&turn); }
     for (int k = 0; !e && !over(); k++) {
         if (k % 25 == 0) {
             UInt32 alive = 0;
             Float64 rate = 0;
             if (get(D.d, AT(kAudioDevicePropertyDeviceIsAlive, ALL), &alive, sizeof alive) || !alive) { FAIL("%s isn't connected.", dev); break; }
-            if (!get(D.d, AT(kAudioDevicePropertyNominalSampleRate, ALL), &rate, sizeof rate) && rate != S.rate) { FAIL("Another program changed the sample rate of %s. Press play to go on.", dev); break; }
+            if (!get(D.d, AT(kAudioDevicePropertyNominalSampleRate, ALL), &rate, sizeof rate) && rate != S.out) { FAIL("Another program changed the sample rate of %s. Press play to go on.", dev); break; }
             read_volume();
         }
         rest(20);
@@ -317,8 +352,31 @@ static bool play(void)
     return true;
 }
 
+/* The song in another form, the nearest that the device takes. false: it takes none of them. */
+static bool converted(eta_phys p, uint32_t rate)
+{
+    static struct { eta_phys p, q; uint32_t rate, out; } last;   /* what worked is tried first */
+    for (int i = last.rate == rate && last.p == p ? -1 : 0; !quit; i++) {
+        eta_phys q = last.q;
+        uint32_t out = last.out;
+        if (i >= 0 && !conv_try(rate, i, &q, &out)) return false;
+        if (!begin_as(p, rate, q, out) || !play()) continue;
+        last.p = p; last.q = q; last.rate = rate; last.out = out;
+        return true;
+    }
+    return true;
+}
+
 /* ---- the second process: its life ---- */
 
+/* The beginning of the player's object, with what the song is converted to. j: player_json's answer, "null" or "{...". */
+static const char *with_form(const char *j)
+{
+    static char t[80];
+    if (j[0] != '{') return "";
+    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,", (unsigned)to_rate, (int)to_bits);
+    return t;
+}
 static void *answers(void *arg)
 {
     enum { MOST = 1 << 20 };   /* `play files` with 200 long paths */
@@ -333,10 +391,11 @@ static void *answers(void *arg)
         if (!strcmp(line, "status")) {
             pthread_mutex_lock(&turn);
             player_json(j, sizeof j);
-            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s}", now_ms() > beat + 10000 ? "true" : "false",
-                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact ? "true" : "false", j);
+            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s%s}", now_ms() > beat + 10000 ? "true" : "false",
+                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !to_rate ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
             pthread_mutex_unlock(&turn);
-        } else command(line, r, sizeof r - 1);
+        } else if (!strncmp(line, "play convert ", 13)) { convert = !strcmp(line + 13, "on"); strcpy(r, "{\"ok\":true}"); }
+        else command(line, r, sizeof r - 1);
         strcat(r, "\n");
         if (write(1, r, strlen(r)) < 0) break;
     }
@@ -370,14 +429,16 @@ int out_process(const char *uid)
         idle = 0;
         begin(p, r);
         if (play()) continue;
+        bool dop = is_dop();
+        if (convert && !dop && converted(p, r)) continue;
         char why[500];
-        if (is_dop()) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        if (dop) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
         else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
         pthread_mutex_lock(&turn);
         bool still = player_want(&p2, &r2) && p2 == p && r2 == r;   /* else the user went on meanwhile */
         if (still) player_unplayable(why);
         pthread_mutex_unlock(&turn);
-        if (still) say("%s. ETA Player doesn't convert, so the song was skipped.", why);
+        if (still) say("%s. The song was skipped.%s", why, dop ? "" : convert ? " It couldn't be converted either." : " Convert and Dither, under Play To, would play it.");
     }
     give_back();
     done = true;

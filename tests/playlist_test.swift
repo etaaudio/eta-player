@@ -96,6 +96,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(Here().device?.name == "My DAC", "the choice is remembered")
         h.choose(nil)
         check(Here().device == nil, "and so is going back to a receiver")
+        h.choose(.init(id: "x", name: "My DAC"))
+        h.convert(true)
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0); _ = h.play([URL(fileURLWithPath: a)], start: 0); h.convert(false)
+        let words = try String(contentsOfFile: told, encoding: .utf8)
+        check(words == "play convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
+        h.choose(nil)
         print("this Mac's outputs:", Here.all().map(\.name))
 
         // What isn't bit-perfect plays too, and is called what it is.

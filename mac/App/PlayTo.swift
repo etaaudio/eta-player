@@ -27,11 +27,18 @@ struct PlayTo: View {
 /// In place of the receiver's settings.
 struct HereCard: View {
     @ObservedObject var p: Player
+    @AppStorage("convert") private var convert = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(p.here?.name ?? "", systemImage: "hifispeaker.fill").font(.headline).lineLimit(2).padding(.trailing, 40)   // clear of the ✕
             Text("The music goes straight to this device, past macOS's mixer. Turn your amplifier down before you press play: it may be much louder than other sound.")
+            Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Convert and Dither")
+                    Text("Songs this device can't play get a sample rate and bit depth it has. All others stay bit-perfect.").font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).controlSize(.small)
             if p.hereVolume >= 0, p.hereVolume < 0.995 { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)

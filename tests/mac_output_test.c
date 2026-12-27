@@ -86,6 +86,24 @@ int main(int argc, char **argv)
     assert(!out_exact);
     puts("ok   output: AAC plays, and isn't called bit-perfect");
 
+    /* what a device can't take: all of the song in another rate and with fewer bits, then silence */
+    start(b);
+    free(R.b);
+    assert(begin_as(ETA_PHYS_S24_3, 96000, ETA_PHYS_S16, 44100) && ring_open());
+    convert = true;
+    uint32_t first = 0, last = 0, all = 0;
+    for (int k = 0; !over() && k < 1000000; k++) {
+        uint8_t x[2048];
+        while (feed()) {}
+        for (uint32_t i = 0, n = take(A_16, x, 4, 2, 512); i < n; i++, all++) if (x[4 * i] || x[4 * i + 1]) { if (!first) first = all; last = all; }
+    }
+    assert(last - first > 150001 * 147 / 320 - 20 && last - first < 150001 * 147 / 320 + 1200);   /* the dither goes on for 1000 frames */
+    convert = false;
+    assert(over());
+    conv_close(&C);
+    free(R.b);
+    puts("ok   output: a song in another rate, whole");
+
     /* the whole second process, on a device that isn't there */
     snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
     assert(!system(cmd));

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Windows player's tests that need no Windows: play modes, the formats of this PC's outputs, tags, library, search and update check. The Mac's are in
+# The Windows player's tests that need no Windows: play modes, the formats of this PC's outputs and the converter for them, tags, library, search and update check. The Mac's are in
 # mac.sh. On a Raspberry Pi 4 (39-bit address space) AddressSanitizer can't start: run with SAN=undefined. SPDX-License-Identifier: MIT
 set -e
 cd "$(dirname "$0")/.."
@@ -10,4 +10,6 @@ echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
 echo "== device"; "$OUT/test_device"
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
+$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c -o "$OUT/test_convert" -lm
+echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"

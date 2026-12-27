@@ -4,7 +4,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -214,7 +214,8 @@ void panel_status(const char *j)
     receivers(j);
     if (out_here) {
         jsub(here_j, "player", s, sizeof s);
-        rate = (int)jnum_or(s, "rate", 0);
+        rate = (int)jnum_or(s, "to_rate", 0);
+        if (!rate) rate = (int)jnum_or(s, "rate", 0);
         dsd_rate = (int)jnum_or(s, "dsd_rate", 0);
         swprintf(dac_name, N(dac_name), L"%.99ls", out_name);
         rx_name[0] = problem_text[0] = switched[0] = notice[0] = 0;
@@ -527,9 +528,16 @@ static float inside(view *v, float x, float y, float w)
     }
     y = setting_row(v, x, y, w, 0xE7F5, L"Play To", out_here ? out_name : rx_name[0] ? rx_name : L"ETA receiver", R_OUT) + 12;
     if (out_here) {
-        y += para(v, x, y, w, L"The music goes straight to this device, bit-perfect, past Windows' mixer and volume. Set the volume on the DAC or the amplifier before you press play.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
+        y += para(v, x, y, w, L"The music goes straight to this device, past Windows' mixer and volume. Set the volume on the DAC or the amplifier before you press play.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
         char s[2048];
         jsub(here_j, "player", s, sizeof s);
+        bool conv = setting(L"convert", 0);
+        spot_add(v, at(x, y, w, 40), R_CONVERT, 0, ROLE_CHECK, L"Convert and dither. For songs this device can't play as they are")->on = conv;
+        tile(v, x, y + 7, 0xE8AB);
+        text(v, at(x + 36, y + 2, w - 80, 20), L"Convert and Dither", 14, REGULAR, LEFT, fg(1));
+        text(v, at(x + 36, y + 21, w - 80, 17), L"For songs this device can't play", 12, REGULAR, LEFT, fg(0.6f));
+        switch_box(v, x + w - 34, y + 10, conv);
+        y += 50;
         if (jbool(s, "dop")) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -785,6 +793,7 @@ void panel_click(view *v, int id, int arg)
     switch (id) {
     case R_CLOSE: panel_show(false); break;
     case R_OUT: out_list(); break;
+    case R_CONVERT: { bool on = !setting(L"convert", 0); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;

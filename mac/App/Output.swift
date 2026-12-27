@@ -51,12 +51,17 @@ final class Here: @unchecked Sendable {
     /// Plays these files, from this one. Nil, or the error.
     func play(_ urls: [URL], start: Int) -> String? {
         one.withLock {
-            if child == nil, !launch() { return "ETA Player couldn't start its second process" }
+            let fresh = child == nil
+            if fresh, !launch() { return "ETA Player couldn't start its second process" }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
+            if UserDefaults.standard.bool(forKey: "convert"), fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
         }
     }
+
+    /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
+    func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
 
     struct State { var player: [String: Any]?, trouble = "", at = 0, volume = -1.0 }
     func state() -> State {
