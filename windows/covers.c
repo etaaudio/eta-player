@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
-       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, B_FIELD };
+       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, B_FIELD, C_NAME };
 
 news *lib;
 const wchar_t *lib_doing;
@@ -29,6 +29,25 @@ static box strip_box, flow_box, songs_box, page_box;
 static int gripped;      /* 1 the bubble, 2 beside it */
 static double mark = -1;
 static float side_now = 300;
+static float field_x = 1e9f;    /* where the search field over the covers begins */
+/* The orders whose section stands large above the covers, and whose sections have their names along the bar. */
+static bool named(void) { return sort_by == BY_GENRE || sort_by == BY_BOTH || sort_by == BY_FORMAT || sort_by == BY_ARTIST || sort_by == BY_DATE; }
+enum { CELLS = 200 };   /* no bar has room for more names */
+static struct { int section; float w[2]; } names[CELLS + 1];   /* the sections that may show theirs, how wide each is, and in bold; 0: not measured yet. The last place is for the one you are in */
+static int nnames;
+static void names_pick(void)
+{
+    nnames = 0;
+    names[CELLS].section = -1;
+    if (!named()) return;
+    for (int i = 0, was = -1; i < slab.nshelves; i++) {   /* with very many the longest that begins in each part of the bar */
+        int cell = slab.nshelves <= CELLS ? i : (int)((double)slab.from[i] / nrow * CELLS);
+        if (cell != was) nnames++;
+        else if (slab.from[i + 1] - slab.from[i] <= slab.from[names[nnames - 1].section + 1] - slab.from[names[nnames - 1].section]) continue;
+        names[nnames - 1].section = i; names[nnames - 1].w[0] = names[nnames - 1].w[1] = 0;
+        was = cell;
+    }
+}
 
 static int find(const char *id) { return lib && id[0] ? shelf_find(lib->s, id) : -1; }
 static int middle(void) { int i = (int)floor(where + 0.5); return i < 0 ? 0 : i >= nshown ? nshown - 1 : i; }
@@ -110,6 +129,7 @@ void covers_sort(void)
     strip_free(&slab);
     memset(&slab, 0, sizeof slab);
     if (nrow) slab = strip_make(row, nrow, sort_by);
+    names_pick();
     lo = -1;
     narrow();
     song_pick = -1;
@@ -196,30 +216,33 @@ static void drop(view *v, ink c, float x, float y, float r)
 
 /* ---- the orders ---- */
 
-static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format", L"Artist" };
-enum { ARTIST_ = 4 };   /* its place on the slider: shows Artist or Date */
-static float orders_x, W_ = 68, order_held = -1;   /* W_: how wide each is */
+static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format", L"Artist", L"Decade" };
+static const order FIELDS_[] = { BY_COLOUR, BY_TEMPO, BY_GENRE, BY_FORMAT, BY_ARTIST, BY_DATE };
+enum { TEMPO_ = 1, GENRE_, FORMAT_, LAST_ = 5 };   /* places on the switch */
+static int field_of(order o) { for (int i = 0; i <= LAST_; i++) if (FIELDS_[i] == o) return i; return o == BY_KEY ? TEMPO_ : GENRE_; }
+static float orders_x, W_ = 60, order_held = -1;   /* W_: how wide each is */
 order half = BY_TEMPO;
 bool covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
-    W_ = fminf(68, (right - x - 6) / N(ORDERS));
+    W_ = fminf(60, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
     if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
     round_box(v, at(x, y, N(ORDERS) * W_ + 6, 34), 17, fg(0.09f));
     bool both = sort_by == BY_BOTH && order_held < 0;
-    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, (float)(both ? BY_GENRE : sort_by == BY_KEY ? BY_TEMPO : sort_by >= BY_ARTIST ? ARTIST_ : sort_by) * W_, 0.3);
-    if (order_held >= 0) { kx = fminf(fmaxf(order_held - orders_x - W_ / 2, 0), ARTIST_ * W_); gx.at = gx.from = gx.to = kx; }
+    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, (float)field_of(sort_by) * W_, 0.3);
+    if (order_held >= 0) { kx = fminf(fmaxf(order_held - orders_x - W_ / 2, 0), LAST_ * W_); gx.at = gx.from = gx.to = kx; }
     round_box(v, at(orders_x + kx, y + 3, w, 28), 14, dark ? grey(1, 0.24f) : grey(1, 1));
-    for (int i = 0; i <= ARTIST_; i++) {
-        bool on = i == ARTIST_ ? sort_by >= BY_ARTIST : (int)sort_by == i || (sort_by == BY_KEY && i == BY_TEMPO) || (sort_by == BY_BOTH && i >= BY_GENRE);
-        const wchar_t *name = i == ARTIST_ && sort_by == BY_DATE ? L"Date" : i == BY_TEMPO && half == BY_KEY ? L"Key" : ORDERS[i];
+    float size = 14;
+    for (int i = 0; i <= LAST_; i++) while (size > 11 && text_width(ORDERS[i], size, SEMIBOLD) > W_ - 3) size -= 0.5f;   /* a narrow window */
+    for (int i = 0; i <= LAST_; i++) {
+        bool on = i == field_of(sort_by) || (sort_by == BY_BOTH && i == FORMAT_);
+        const wchar_t *name = i == TEMPO_ && half == BY_KEY ? L"Key" : ORDERS[i];
         spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
-        if (i == ARTIST_) wcscpy(s->tip, L"Double-click for the date of release");
-        else if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click for genre and format");
-        else if (i == BY_TEMPO && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
-        text(v, s->b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
+        if (i == GENRE_ || i == FORMAT_) wcscpy(s->tip, L"Double-click for genre and format");
+        else if (i == TEMPO_ && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
+        text(v, s->b, name, size, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
     return true;
 }
@@ -341,13 +364,58 @@ static void artist_name(view *v, const album *a, box b, float size, int align)
 
 static double strip_x(int k) { return k >= 0 && k < slab.n ? slab.at[k] : 0; }
 static int shelf_at(int k) { if (slab.nshelves > 1) for (int i = 0; i < slab.nshelves; i++) if (k >= slab.from[i] && k < slab.from[i + 1]) return i; return -1; }   /* the genre, format, key or 10 BPM that album is in */
-static float knob_a, knob_z;
-static void strip_draw(view *v, box b)
+static int section_of(int k) { int i = 0; while (i + 1 < slab.nshelves && slab.from[i + 1] <= k) i++; return i; }
+/* The name of the section that album is in, as its first album writes it: "Hip-Hop" and "hip hop" are one. */
+static const wchar_t *section_name(int k, order o)
 {
-    enum { END = 12, S_ = 160 };
+    char n[600];
+    album a = *row[k];
+    a.genre = row[slab.from[section_of(k)]]->genre;
+    return W(shelf_name(o, &a, n, sizeof n));
+}
+static void title_draw(view *v, box b, float shows)   /* the section you are in, large, beside what floats there */
+{
+    static wchar_t t[700];
+    if (named()) swprintf(t, N(t), L"%ls", section_name(shown[middle()], sort_by));   /* else the last one, while it goes */
+    float l = b.x + (lib_doing ? text_width(lib_doing, 13, REGULAR) + 46 : 0), r = query[0] || finding ? fminf(b.x + b.w, field_x - 16) : b.x + b.w;
+    float w = fminf(text_width(t, 28, SEMIBOLD) + 4, r - l);
+    if (w > 0) text(v, at(fmaxf(fminf(b.x + (b.w - w) / 2, r - w), l), b.y, w, b.h), t, 28, SEMIBOLD, CENTRE, fg(shows));
+}
+enum { END = 12 };   /* of the bar, on each side, without an album */
+static double section_x(int s, float w) { return s <= 0 ? 0 : s >= slab.nshelves ? w : END + (double)slab.from[s] / nrow * (w - 2 * END); }   /* where it begins on a bar that is so wide */
+static void names_draw(view *v, box b, float shows)
+{
+    static eta_label l[CELLS + 1];
+    int in = nshown ? section_of(shown[middle()]) : -1, n = nnames, at_ = -1;
+    for (int i = 0; i < n; i++) if (names[i].section == in) at_ = i;
+    if (at_ < 0 && in >= 0) {
+        if (names[CELLS].section != in) { names[CELLS].section = in; names[CELLS].w[0] = names[CELLS].w[1] = 0; }
+        names[at_ = n++] = names[CELLS];
+    }
+#define NAME_(i) section_name(slab.from[names[i].section], sort_by == BY_BOTH ? BY_GENRE : sort_by)
+    for (int i = 0; i < n; i++) {
+        int s = names[i].section, bold = i == at_;
+        if (!names[i].w[bold]) names[i].w[bold] = ceilf(text_width(NAME_(i), 14, bold ? BOLD : REGULAR)) + 2;
+        l[i] = (eta_label){ .start = section_x(s, b.w), .end = section_x(s + 1, b.w), .width = names[i].w[bold] };
+    }
+    eta_labels(l, n, b.w, at_);
+    for (int i = 0; i < n; i++) if (l[i].shown > 0) {
+        int s = names[i].section, many = slab.from[s + 1] - slab.from[s];
+        const wchar_t *t = NAME_(i);
+        spot *q = spot_add(v, at(b.x + (float)l[i].x, b.y, (float)l[i].shown, b.h), C_NAME, s, ROLE_RADIO, F(L"%.120ls, %d album%ls", t, many, many == 1 ? L"" : L"s"));
+        q->on = i == at_;
+        wcscpy(q->tip, q->name);
+        text(v, q->b, t, 14, i == at_ ? BOLD : REGULAR, LEFT, fg(shows * (i == at_ || is_hot(v, C_NAME, s) ? 1 : 0.7f)));
+    }
+#undef NAME_
+}
+static float knob_a, knob_z;
+static void strip_draw(view *v, box b, float below)   /* below: how much room the names have */
+{
+    enum { S_ = 160 };
     strip_box = b;
     spot *sp = spot_add(v, b, C_STRIP, 0, ROLE_SLIDER, L"All albums");
-    if (here()) swprintf(sp->name, N(sp->name), L"All albums: %d of %d", middle() + 1, nshown);
+    if (here()) swprintf(sp->name, N(sp->name), L"All albums: %d of %d%ls%.100ls", middle() + 1, nshown, slab.nshelves ? L", " : L"", slab.nshelves ? section_name(shown[middle()], sort_by) : L"");
     box r = at(b.x, b.y + 5, b.w, 22);
     float room = b.w - 2 * END, mid = b.y + 16;
     /* Each album has the same share: by format, also within genres, in the colour of its sample rate, by tempo and by key in that of its key, by colour and genre in that of its cover. */
@@ -383,7 +451,7 @@ static void strip_draw(view *v, box b)
     if (ml >= 0) { ka = fminf(b.x + END + (float)strip_x(ml) * room, x) - 14; kz = fmaxf(b.x + END + (float)strip_x(mh) * room, x) + 14; }
     else if ((shelf_ = shelf_at(strip_album(&slab, at_))) >= 0) {
         /* As long as the one it is in; a small one is round. In the hand it reaches into the next one before the drop is there, whichever way it goes, and then draws its other end after it. */
-#define EDGE(k) ((k) <= 0 ? b.x : (k) >= slab.nshelves ? b.x + b.w : b.x + END + (float)slab.from[k] / (float)nrow * room)
+#define EDGE(k) (b.x + (float)section_x(k, b.w))
         float e = EDGE(shelf_), f = EDGE(shelf_ + 1), part = fminf(fmaxf((x - e) / (f - e), 0), 1);
         if (gripped) {
             float to_a = EDGE(shelf_ - 1), to_z = EDGE(shelf_ + 2);
@@ -401,11 +469,10 @@ static void strip_draw(view *v, box b)
     const album *m = here();
     if (m) drop(v, glass(sort_by == BY_COLOUR ? m->l : ground), x, mid, gripped ? 8 : 7);
     if (gripped && m && slab.nshelves) {   /* the name of the section you are over */
-        char n[200];
-        const wchar_t *t = W(shelf_name(sort_by, m, n, sizeof n));
-        float w = text_width(t, 13, SEMIBOLD) + 22, q = fminf(fmaxf(x, b.x + w / 2), b.x + b.w - w / 2);
-        round_box(v, at(q - w / 2, mid + 18, w, 24), 12, solid(0.2f));
-        text(v, at(q - w / 2, mid + 18, w, 24), t, 13, SEMIBOLD, CENTRE, fg(1));
+        const wchar_t *t = section_name(shown[middle()], sort_by);
+        float w = fminf(text_width(t, 13, SEMIBOLD) + 22, b.w), top = mid + 18 + below, q = fminf(fmaxf(x, b.x + w / 2), b.x + b.w - w / 2);
+        round_box(v, at(q - w / 2, top, w, 24), 12, solid(0.2f));
+        text(v, at(q - w / 2 + 8, top, w - 16, 24), t, 13, SEMIBOLD, CENTRE, fg(1));
     }
 }
 
@@ -516,6 +583,8 @@ static void empty(view *v, box b, float below)
 void covers_draw(view *v, box b, float below)
 {
     glide_row();
+    static glide_x named_;
+    float shows = glide_place(&named_, named(), 0.3), top = 38 * shows, tags_ = 18 * shows;
     static char near_id[2300];
     const album *o = opened();
     if (nshown && where == target && strcmp(near_id, here()->id)) {   /* the covers on screen, from the middle out */
@@ -528,13 +597,15 @@ void covers_draw(view *v, box b, float below)
     if (o) { page(v, o, b, below); return; }
     const album *a = here();
     if (!a) { empty(v, b, below); return; }
-    float songs = fminf(fmaxf((b.h - below) * 0.26f, 72), 190), flow = b.h - below - songs - 8 - 78 - 48;
-    flow_box = at(0, b.y, b.w, flow);
+    float songs = fminf(fmaxf((b.h - below) * 0.26f, 72), 190);
+    songs = fmaxf(songs - tags_, 72);   /* the names take theirs from the songs, what is above the covers from those */
+    float flow = b.h - below - songs - 8 - 78 - 48 - top - tags_;
+    flow_box = at(0, b.y, b.w, top + flow);
     side_now = fminf(flow / 1.3f, b.w * 0.4f);
     ink fl = covers_floor();
-    clip_push(v, at(0, 0, b.w, b.y + flow));   /* the glow may reach under the bar */
+    clip_push(v, at(0, 0, b.w, b.y + top + flow));   /* the glow may reach under the bar */
     spot_add(v, flow_box, C_FLOW, 0, ROLE_AREA, L"");
-    float my = b.y + flow / 2 - side_now * 0.1f;
+    float my = b.y + top + flow / 2 - side_now * 0.1f;
     int z = (int)where + 11 < nshown ? (int)where + 11 : nshown, f = (int)where - 9 > 0 ? (int)where - 9 : 0, m = middle();
     for (int d = 12; d >= 0; d--)   /* the far ones first */
         for (int sgn = -1; sgn <= 1; sgn += 2) {
@@ -542,7 +613,8 @@ void covers_draw(view *v, box b, float below)
             if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl);
         }
     clip_pop(v);
-    float y = b.y + flow;
+    if (top > 0) title_draw(v, at(28, b.y, b.w - 56, top), shows);
+    float y = b.y + top + flow;
     if (a == playing_album()) {   /* the icon stands before the title, which stays in the middle as long as there is room for both */
         const wchar_t *t = W(a->title);
         float x = fmaxf((b.w - text_width(t, 21, BOLD)) / 2, 56);
@@ -560,7 +632,7 @@ void covers_draw(view *v, box b, float below)
     }
     y += 78 + 8;
     box st = at(28, y, b.w - 56, 34);
-    y += 40;
+    y += 40 + tags_;
     songs_box = at(0, y, b.w, songs);
     songs_tall = 30 * (float)a->n + heads(a, a->n, HEAD_SMALL) + 8;
     songs_at = fminf(fmaxf(songs_at, 0), fmaxf(songs_tall - songs, 0));
@@ -570,7 +642,8 @@ void covers_draw(view *v, box b, float below)
     for (int i = 0; i < a->n; i++) { float ry = y + 30 * (float)i + heads(a, i, HEAD_SMALL) - songs_at; head(v, a, i, 42, ry, b.w - 84, HEAD_SMALL); if (ry + 30 > y && ry < y + songs) song_row(v, a, i, at(42, ry, b.w - 84, 30), &s, any); }
     scroll_bar(v, at(b.w - 14, y, 14, songs), &songs_at, songs_tall, C_SCROLL);
     clip_pop(v);
-    strip_draw(v, st);
+    if (named()) names_draw(v, at(st.x, st.y + 32, st.w, 20), shows);
+    strip_draw(v, st, tags_);
     if (lib_doing) {
         float w = text_width(lib_doing, 13, REGULAR) + 30;
         round_box(v, at(28, b.y + 4, w, 36), 18, solid(0.1f));
@@ -653,8 +726,9 @@ static void wheel_drag(float x, float y)
     spin = a; far_out = fminf(sqrtf(dx * dx + dy * dy) / r, 0.9f);
     hue_set(name, false);
 }
-bool covers_turn(int id, int step)
+bool covers_turn(view *v, int id, int step)
 {
+    if (id == C_ORDER) { int i = v->focus_arg + step; if (i >= 0 && i <= LAST_) { v->focus_arg = i; set_order(FIELDS_[i]); } return true; }
     if (id != B_WHEEL) return false;
     int n = (int)N(SPOTS), at_ = step > 0 ? -1 : n;
     for (int i = 0; i < n; i++) if (!strcmp(SPOTS[i].name, hue)) at_ = i;
@@ -892,6 +966,8 @@ static int field_draw(view *v, box f, float *left, float *right)   /* the glass,
 
 void search_draw(view *v, float right, float top)
 {
+    float field = fmaxf(right - 420, 8);
+    if (field != field_x) { field_x = field; go_on(); }
     if (!finding) {   /* only its field, which stays while something is searched for; a click opens the rest */
         box f = at(fmaxf(right - 420, 8) + 16, top + 4, 388, 40);
         float fx, fr;
@@ -968,10 +1044,17 @@ void covers_click(view *v, int id, int arg, bool twice)
     const album *o = opened(), *a = o ? o : here();
     switch (id) {
     case C_ORDER:
-        if (twice && arg == BY_TEMPO) break;   /* its first click did it */
-        if (arg == BY_TEMPO && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
-        set_order(arg == ARTIST_ ? twice ? BY_DATE : BY_ARTIST : twice && arg >= BY_GENRE ? BY_BOTH : arg);
+        if (twice && arg != GENRE_ && arg != FORMAT_) break;   /* its first click did it */
+        if (arg == TEMPO_ && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
+        set_order(twice ? BY_BOTH : FIELDS_[arg]);
         break;
+    case C_NAME: {   /* to its first album; if only a stretch shows that it isn't in, all of them again */
+        if (twice || arg >= slab.nshelves) break;
+        int k = slab.from[arg];
+        if (lo >= 0 && (k < lo || k > hi)) { remember(); lo = -1; narrow(); }
+        go(lo < 0 ? k : k - lo, true);
+        break;
+    }
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
@@ -1032,7 +1115,7 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
     }
     if (id == C_ORDER) {
         if (phase == MOVE && moved) order_held = x;
-        if (phase == RELEASE && order_held >= 0) { int o = (int)((order_held - orders_x) / W_); order_held = -1; o = o < 0 ? 0 : o > ARTIST_ ? ARTIST_ : o; if (o != arg) set_order(o == ARTIST_ ? BY_ARTIST : o); }
+        if (phase == RELEASE && order_held >= 0) { int o = (int)((order_held - orders_x) / W_); order_held = -1; o = o < 0 ? 0 : o > LAST_ ? LAST_ : o; if (o != arg) set_order(FIELDS_[o]); }
         redraw();
     }
     if (id == C_STRIP && slab.n) {

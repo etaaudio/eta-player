@@ -958,11 +958,12 @@ bool tab_key(view *v, WPARAM key)
     spot *s = v->ring && v->focus_id ? find(v, v->focus_id, v->focus_arg) : NULL;
     if (!s) return v->ring && v->focus_id == P_STOP && key == VK_RETURN;   /* it went: another Enter plays nothing */
     if (key == VK_ESCAPE) { v->ring = false; v->focus_id = 0; redraw(); return true; }
+    int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
+    if (s->role == ROLE_RADIO && (key == VK_LEFT || key == VK_RIGHT) && covers_turn(v, s->id, step)) return true;
     if (s->role == ROLE_SLIDER) {
-        int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
         if (!step) return false;
         if (s->id == P_SEEK || s->id >= ID_SMALL) { if (playing && duration > 0) seek(fmin(fmax(shown_at() + 10 * step, 0), duration)); return true; }
-        return covers_turn(s->id, step) || panel_key(v, s->id, s->arg, step);
+        return covers_turn(v, s->id, step) || panel_key(v, s->id, s->arg, step);
     }
     if (key == VK_RETURN || key == VK_SPACE) { press_id(v, s->id, s->arg, false); return true; }
     return false;

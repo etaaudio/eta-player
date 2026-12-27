@@ -153,7 +153,7 @@ void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
-bool covers_turn(int id, int step);                  /* the arrow keys on a slider: false if it isn't the colour wheel */
+bool covers_turn(view *v, int id, int step);         /* the arrow keys on the colour wheel and the switch for the order; false: it is neither */
 void covers_open(const char *id);                    /* one album by itself; NULL: the covers */
 bool covers_album(void);                             /* is one open? */
 bool covers_artist(const char *name);
