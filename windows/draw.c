@@ -9,6 +9,7 @@ static const IID DWRITE_FACTORY = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x
 #include <stdlib.h>
 #include <wchar.h>
 #include <wincodec.h>
+#include <winioctl.h>
 
 static ID2D1Factory *d2d;
 static IDWriteFactory *dw;
@@ -523,6 +524,26 @@ void samples_tidy(const shelf *s)
 }
 
 /* Half of these threads are for the samples, so that they show even while the others wait for a NAS that is off. */
+/* A hard disk reads covers one at a time faster than several at once: whose turn it is, or NULL for an SSD, a network folder and whatever doesn't say. */
+static SRWLOCK *turn_of(const char *song)
+{
+    static struct { volatile LONG is; SRWLOCK turn; } drive[26];   /* is: 1 a hard disk, 2 not */
+    int c = (song[0] | 32) - 'a';
+    if (c < 0 || c > 25 || song[1] != ':') return NULL;
+    if (!drive[c].is) {
+        wchar_t p[] = L"\\\\.\\A:";
+        STORAGE_PROPERTY_QUERY q = { .PropertyId = StorageDeviceSeekPenaltyProperty, .QueryType = PropertyStandardQuery };
+        DEVICE_SEEK_PENALTY_DESCRIPTOR s = { 0 };
+        DWORD n = 0;
+        p[4] = (wchar_t)(L'A' + c);
+        HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);   /* access 0: only asks about it, which needs no rights */
+        bool is = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &s, sizeof s, &n, NULL) && n >= sizeof s && s.IncursSeekPenalty;
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        drive[c].is = is ? 1 : 2;
+    }
+    return drive[c].is == 1 ? &drive[c].turn : NULL;
+}
+
 static DWORD WINAPI reader(void *arg)
 {
     bool nas = arg != NULL;
@@ -542,7 +563,10 @@ static DWORD WINAPI reader(void *arg)
         shrunk s = { .hue = 2 };
         bool sure = true, done = nas;
         if (nas) {
+            SRWLOCK *turn = song ? turn_of(song) : NULL;
+            if (turn) AcquireSRWLockExclusive(turn);
             f = song ? cover_file(song, &n) : NULL;
+            if (turn) ReleaseSRWLockExclusive(turn);
             s = shrunk_of(f, n, p->side, NULL);
             if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false);
         } else if (song && samples_here()) {
