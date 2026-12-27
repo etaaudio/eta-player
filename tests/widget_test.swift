@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // What the widget shows, and when ETA Player has to tell it. Run by mac/App/build.mk (test-app).
 import Foundation
 

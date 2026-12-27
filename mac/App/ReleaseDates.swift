@@ -160,7 +160,7 @@ import SwiftUI
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         func n(_ i: Int) -> Int { Int(t(i)) ?? 0 }
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("Please update ETA: ETA Player and ETA Meta are from different versions.") }
+        case "eta-meta": if t(1) != "1" { finish(MetaEngine.mismatch(exe)) }
         case "at": if t(1) == "songs" { count = "\(t(2)) of \(t(3)) songs read" }
         case "unfinished": cut = true
         case "dated":

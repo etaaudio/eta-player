@@ -520,7 +520,6 @@ struct ContentView: View {
     /// What More has over the playlist and the library alike.
     @ViewBuilder var more: some View {
         if Remote.used { Button("iPhone Remote…") { phone = true } }
-        Button("Update Receiver from a File…") { updateFile = nil; updating = true }
         Toggle("Show Album Art", isOn: $art)
         Button("Small Player") { SmallPlayer.shared.show() }
     }

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # The app icon in layers, for Liquid Glass: draws mac/App/ETAPlayer.icon (open it in Icon Composer to see it).
 # Then, with Xcode 26 or newer, compile it in mac/App; ETAPlayer.icns is the one for older Macs:
 #   xcrun actool ETAPlayer.icon --compile . --app-icon ETAPlayer --platform macosx --minimum-deployment-target 14.0 --output-partial-info-plist /dev/null

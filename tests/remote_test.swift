@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 // The iPhone remote's connection, on this Mac alone: only the scanned key gets in, and what a phone may say is a short list.
 import Foundation
 import Network
