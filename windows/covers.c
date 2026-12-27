@@ -20,6 +20,8 @@ static double where, from, since = -9, target;   /* 2.5: between the third and t
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
 static char middle_id[2300], open_id[2300], ask_id[2300];
 static int song_pick = -1;
+static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
+static char *plays_path;
 static float songs_at, page_at, page_tall, songs_tall;
 static box strip_box, flow_box, songs_box, page_box;
 static int gripped;      /* 1 the bubble, 2 beside it */
@@ -31,6 +33,19 @@ static int middle(void) { int i = (int)floor(where + 0.5); return i < 0 ? 0 : i 
 static const album *here(void) { return nshown ? row[shown[middle()]] : NULL; }
 static const album *opened(void) { int i = find(open_id); return i < 0 ? NULL : &lib->s->a[i]; }
 static void remember(void) { const album *a = here(); if (a) snprintf(middle_id, sizeof middle_id, "%s", a->id); }
+
+/* The album of the song that plays, found by its file, so that albums made of several folders work too. Looked up again only for another song or library. */
+static const album *playing_album(void)
+{
+    const char *p = now_row >= 0 && now_row < ntracks ? tracks[now_row]->path : NULL;
+    if (!lib || !p) return NULL;
+    if (!plays_path || strcmp(plays_path, p)) {
+        free(plays_path); plays_path = _strdup(p); plays_a = -1;
+        for (int i = 0; i < lib->s->n && plays_a < 0; i++) for (int j = 0; j < lib->s->a[i].n; j++) if (!strcmp(lib->s->a[i].songs[j]->path, p)) { plays_a = i; plays_s = j; break; }
+    }
+    return plays_a < 0 ? NULL : &lib->s->a[plays_a];
+}
+bool covers_has_playing(void) { return playing_album() != NULL; }
 
 static void go(double to, bool glides)
 {
@@ -79,6 +94,7 @@ void covers_news(news *n)
 {
     news *old = lib;
     lib = n;
+    free(plays_path); plays_path = NULL;
     int m = find(middle_id), o = find(open_id);   /* where you are stays, even if that album has just become part of another */
     if (m >= 0) snprintf(middle_id, sizeof middle_id, "%s", lib->s->a[m].id);
     if (o >= 0) snprintf(open_id, sizeof open_id, "%s", lib->s->a[o].id); else open_id[0] = 0;
