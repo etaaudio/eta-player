@@ -62,7 +62,7 @@ jobs:
     name: macOS
     if: inputs.mac || github.event.pull_request.head.repo.fork   # else on our own Mac (ETA's packaging/mac-updates.sh)
     permissions: { contents: read, statuses: write }
-    runs-on: macos-15
+    runs-on: macos-26   # the glass needs its tools
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
