@@ -3,7 +3,7 @@
 #include "app.h"
 #include <commctrl.h>
 
-enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_MARK,
+enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
        B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, B_FIELD };
 
 news *lib;
@@ -24,8 +24,6 @@ static bool bring;       /* once the album is drawn: scroll to the song that pla
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
 static char *plays_path, *plays_title;
 static double plays_long;
-static lean plays_l;                     /* its cover, as it was just drawn */
-static double plays_d;                   /* how many places from the middle; NAN: not on screen */
 static float songs_at, page_at, page_tall, songs_tall;
 static box strip_box, flow_box, songs_box, page_box;
 static int gripped;      /* 1 the bubble, 2 beside it */
@@ -238,48 +236,57 @@ static void plain_cover(view *v, const album *a, box b, float squeeze)   /* one 
     para(v, b.x + b.w * 0.08f, b.y + (b.h + h) / 2 - b.h * 0.02f, b.w * 0.84f, W(a->artist), b.h * 0.055f, REGULAR, CENTRE, 2, grey(1, 0.7f));
 }
 
+/* The highlight of the album that plays: white in dark mode, in light mode Windows' accent colour, as much darker as it takes to be seen on the floor. */
+static float light_of(ink c) { return 0.2126f * powf(c.r, 2.2f) + 0.7152f * powf(c.g, 2.2f) + 0.0722f * powf(c.b, 2.2f); }
+static ink highlight(ink floor_)
+{
+    if (dark) return grey(1, 1);
+    DWORD a = 0xFFD47800, n = sizeof a;   /* blue, if Windows has none */
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, NULL, &a, &n);
+    ink c = rgba((float)(a & 255) / 255, (float)(a >> 8 & 255) / 255, (float)(a >> 16 & 255) / 255, 1);
+    float most = (light_of(floor_) + 0.05f) / 3 - 0.05f;   /* a contrast of 3 */
+    for (int i = 0; i < 200 && light_of(c) > most; i++) { c.r *= 0.98f; c.g *= 0.98f; c.b *= 0.98f; }
+    return c;
+}
+
+/* A square of `size` in the middle of x, y, turned; half 0.5: the square itself, more or less: one around it or in it, turned with it. */
+static lean leaning(float x, float y, float size, float tilt, float half)
+{
+    float cs = cosf(tilt), sn = sinf(tilt), deep = 0.45f, near_ = 1 / (1 - deep * half * sn), far_ = 1 / (1 + deep * half * sn);   /* the edge towards the middle is the far one */
+    return (lean){ x - half * cs * size * far_, x + half * cs * size * near_, y, 2 * half * size * far_, 2 * half * size * near_ };
+}
+
 /* One cover, `d` places from the middle, leaning away, and its reflection. */
 static void cover_at(view *v, const album *a, int k, double d, float side, float mx, float my, ink floor_)
 {
     float c = (float)fmin(fmax(d, -1), 1), size = side * (1 - 0.16f * fabsf(c)), x = mx + side * (c * 0.68f + ((float)d - c) * 0.24f);
-    float tilt = still ? 0 : c * 62 * 3.14159265f / 180, cs = cosf(tilt), sn = sinf(tilt), deep = 0.45f;
+    float tilt = still ? 0 : c * 62 * 3.14159265f / 180, refl = size * 0.22f;
     const song *s = a->songs[0];
     bool none;
     picture *p = cover(s->path, s->changed, fabs(d) < 2.5, &none);
     if (!p && fabs(d) < 2.5) p = cover(s->path, s->changed, false, &none);
-    float refl = size * 0.22f, near_ = 1 / (1 - deep * 0.5f * sn), far_ = 1 / (1 + deep * 0.5f * sn);   /* the edge towards the middle is the far one */
-    lean l = { x - 0.5f * cs * size * far_, x + 0.5f * cs * size * near_, my, size * far_, size * near_ };
+    bool plays = a == playing_album();
+    ink shine = plays ? highlight(floor_) : floor_;
+    lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
     /* The floor hides the covers behind; the reflection on it fades out. */
     lean_floor(v, l, 0, 2 + refl, floor_, floor_);
     if (p) draw_lean(v, p, l, 2, refl, 0.28f);
     lean_floor(v, l, 2, refl, fade(floor_, 0.2f), floor_);
+    if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), shine);
     if (p) draw_lean(v, p, l, 0, 0, 1);
     else if (fabsf(tilt) < 0.01f) plain_cover(v, a, at(left, my - size / 2, right - left, size), 1);
     else lean_fill(v, l, grey(0.24f, 1));
-    if (fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one */
+    if (!plays && fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one, and on the one that plays */
     if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
+    if (plays) {   /* its frame, and a white line in that, which reaches under it so that nothing shows between them */
+        float w = fmaxf(3 / side, 0.02f);
+        lean in = leaning(x, my, size, tilt, 0.5f - 1.5f * w);
+        lean_ring(v, leaning(x, my, size, tilt, 0.5f - 0.5f * w), in, grey(1, 1));
+        lean_ring(v, leaning(x, my, size, tilt, 0.5f + 48 / v->dpi / size), leaning(x, my, size, tilt, 0.5f - w), shine);   /* half a pixel more, or the picture would shine through at the edge */
+    }
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));
-    if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d%ls", W(a->title), W(a->artist), k + 1, nshown, a != playing_album() ? L"" : paused ? L", paused" : L", playing"); }
-    if (a == playing_album()) { plays_l = l; plays_d = d; }
-}
-
-/* On the cover of the album that plays: whether it does, and under the mouse what a click does instead. Drawn after all the covers, so that none is in its way. At the outer edge,
- * which the next cover leaves free; from the middle to the left it goes over to the other corner before that one is hidden. */
-static void play_mark(view *v, box b)
-{
-    if (isnan(plays_d)) return;
-    lean l = plays_l;
-    float r = fminf(fmaxf(side_now * 0.055f, 9), 15), in = r + side_now * 0.035f, hit = fmaxf(r, 14), w = l.right - l.left, t = (float)fmin(fmax(1 + 2 * plays_d, 0), 1);
-    float x = l.left + in + (w - 2 * in) * t * t * (3 - 2 * t), y = l.y + fminf(l.hl + (l.hr - l.hl) * (x - r - l.left) / w, l.hl + (l.hr - l.hl) * (x + r - l.left) / w) / 2 - in;
-    if (x - hit < b.x || x + hit > b.x + b.w || y - hit < b.y) return;   /* half of it would be no button */
-    const wchar_t *does = paused ? L"Play" : L"Pause";
-    int place = (int)lround(plays_d * 100);   /* once it has moved, the mouse isn't over it until it moves too */
-    wcscpy(spot_add(v, at(x - hit, y - hit, 2 * hit, 2 * hit), C_MARK, place, ROLE_BUTTON, does)->tip, does);
-    bool hot = is_hot(v, C_MARK, place);
-    circle(v, x, y, r, grey(0, hot ? 0.85f : 0.65f));
-    ring(v, x, y, r, 1, grey(1, hot ? 0.6f : 0.3f));
-    icon(v, x, y, paused != hot ? 0xE769 : 0xF5B0, r, grey(1, 1));
+    if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d%ls", W(a->title), W(a->artist), k + 1, nshown, !plays ? L"" : paused ? L", paused" : L", playing"); }
 }
 
 /* Genre, tempo, the cover's colour and year. */
@@ -525,17 +532,15 @@ void covers_draw(view *v, box b, float below)
     flow_box = at(0, b.y, b.w, flow);
     side_now = fminf(flow / 1.3f, b.w * 0.4f);
     ink fl = covers_floor();
-    clip_push(v, flow_box);
+    clip_push(v, at(0, 0, b.w, b.y + flow));   /* the glow may reach under the bar */
     spot_add(v, flow_box, C_FLOW, 0, ROLE_AREA, L"");
     float my = b.y + flow / 2 - side_now * 0.1f;
     int z = (int)where + 11 < nshown ? (int)where + 11 : nshown, f = (int)where - 9 > 0 ? (int)where - 9 : 0, m = middle();
-    plays_d = NAN;
     for (int d = 12; d >= 0; d--)   /* the far ones first */
         for (int sgn = -1; sgn <= 1; sgn += 2) {
             int i = m + sgn * d;
             if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl);
         }
-    play_mark(v, flow_box);
     clip_pop(v);
     float y = b.y + flow;
     if (a == playing_album()) {   /* the icon stands before the title, which stays in the middle as long as there is room for both */
@@ -968,7 +973,6 @@ void covers_click(view *v, int id, int arg, bool twice)
         set_order(arg == ARTIST_ ? twice ? BY_DATE : BY_ARTIST : twice && arg >= BY_GENRE ? BY_BOTH : arg);
         break;
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
-    case C_MARK: play_pause(); break;   /* the keyboard and screen readers; the mouse: covers_drag */
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
     case C_SONG: if (a && arg < a->n) { if (twice) play_album(a, arg); song_pick = arg; } break;
@@ -1025,11 +1029,6 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
             go(drag_from - (x - x0) / (side_now * 0.3), false);
         }
         if (phase == RELEASE && moved) { if (now_s() - last_t > 0.08) speed = 0; go(floor(where - speed * 0.2 / (side_now * 0.3) + 0.5), true); v->down_id = C_KEEP; }   /* it rolls on a little; and it was no click */
-    }
-    if (id == C_MARK && phase == RELEASE) {   /* a click counts even if the mark glided on under it; the second one of a double-click doesn't */
-        const spot *s = spot_at(v, x, y);
-        if (!twice && (!moved || (s && s->id == C_MARK))) play_pause();
-        v->down_id = C_KEEP;
     }
     if (id == C_ORDER) {
         if (phase == MOVE && moved) order_held = x;

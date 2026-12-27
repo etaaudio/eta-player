@@ -435,6 +435,13 @@ void draw_picture(view *v, picture *p, box to, float alpha)
 /* ---- leaning pictures ---- */
 
 static float lean_height(lean l, float x) { return l.right - l.left < 0.01f ? l.hl : l.hl + (l.hr - l.hl) * (x - l.left) / (l.right - l.left); }
+static float lean_place(lean l, float x) { return (x - l.left) * l.hr / ((x - l.left) * l.hr + (l.right - x) * l.hl); }   /* in the picture, 0 to 1: the nearer edge has more room */
+static void four_in(ID2D1GeometrySink *k, lean l)
+{
+    ID2D1GeometrySink_BeginFigure(k, ((D2D1_POINT_2F){ l.left, l.y - l.hl / 2 }), D2D1_FIGURE_BEGIN_FILLED);
+    ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.right, l.y - l.hr / 2 })); ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.right, l.y + l.hr / 2 })); ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.left, l.y + l.hl / 2 }));
+    ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
+}
 static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D1_POINT_2F d, ID2D1Brush *with_)
 {
     ID2D1PathGeometry *g = NULL;
@@ -445,6 +452,18 @@ static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D
         ID2D1GeometrySink_AddLine(k, b); ID2D1GeometrySink_AddLine(k, c); ID2D1GeometrySink_AddLine(k, d);
         ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
         if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with_, NULL);
+        ID2D1GeometrySink_Release(k);
+    }
+    ID2D1PathGeometry_Release(g);
+}
+void lean_ring(view *v, lean out, lean in, ink c)
+{
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return;
+    if (SUCCEEDED(ID2D1PathGeometry_Open(g, &k))) {   /* filled only where the two don't both lie */
+        four_in(k, out); four_in(k, in);
+        if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with(v, c), NULL);
         ID2D1GeometrySink_Release(k);
     }
     ID2D1PathGeometry_Release(g);
@@ -477,15 +496,40 @@ void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
     bool flat = fabsf(l.hr - l.hl) < 0.01f;
     D2D1_MATRIX_3X2_F turned = { ._11 = 1, ._22 = -1 }, one = { ._11 = 1, ._22 = 1 };
     if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &turned);
-    /* A place in the picture, 0 to 1: the nearer edge has more room. */
-#define PLACE(at_) (((at_) - l.left) * l.hr / (((at_) - l.left) * l.hr + (l.right - (at_)) * l.hl))
     for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
         z = flat ? l.right : fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
         float h = lean_height(l, (a + z) / 2), part = refl > 0 ? fminf(refl / h, 1) : 1, top = l.y - h / 2;
-        D2D1_RECT_F s = { x + side * PLACE(a), y + side * (1 - part), x + side * PLACE(z), y + side }, d = { a, top, z, top + h };
+        D2D1_RECT_F s = { x + side * lean_place(l, a), y + side * (1 - part), x + side * lean_place(l, z), y + side }, d = { a, top, z, top + h };
         if (refl > 0) { d.bottom = -(l.y + h / 2 + down); d.top = d.bottom - h * part; }
         ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
     }
-#undef PLACE
     if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &one);
+}
+/* Direct2D's own blur needs a newer kind of target: a picture of it, made once for each window. The colour comes when it is drawn. */
+void lean_glow(view *v, lean l, ink c)
+{
+    enum { SIDE = 160 };
+    static ID2D1Bitmap *b;
+    static unsigned on;
+    if (l.right - l.left < 0.01f) return;
+    if (!b || on != v->target) {
+        static uint8_t px[SIDE * SIDE];
+        float g[SIDE];
+        if (b) { ID2D1Bitmap_Release(b); b = NULL; }
+        for (int i = 0; i < SIDE; i++) { double u = ((i + 0.5) / SIDE - 0.5) * (1 + 2 * GLOW_ROOM), s = 0.05 * 1.41421356; g[i] = (float)(erf((u + 0.5) / s) - erf((u - 0.5) / s)) / 2; }
+        for (int i = 0; i < SIDE * SIDE; i++) px[i] = (uint8_t)(255 * g[i % SIDE] * g[i / SIDE] + 0.5f);
+        D2D1_BITMAP_PROPERTIES q = { { DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96, 96 };
+        if (FAILED(ID2D1RenderTarget_CreateBitmap(v->t, ((D2D1_SIZE_U){ SIDE, SIDE }), px, SIDE, &q, &b))) { b = NULL; return; }
+        on = v->target;
+    }
+    float step = floorf(fmaxf(v->dpi / 96, 1)) * 96 / v->dpi;
+    bool flat = fabsf(l.hr - l.hl) < 0.01f;
+    ID2D1RenderTarget_SetAntialiasMode(v->t, D2D1_ANTIALIAS_MODE_ALIASED);   /* a mask can't be drawn otherwise; nothing is left of it at its edges */
+    for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
+        z = flat ? l.right : fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
+        float h = lean_height(l, (a + z) / 2);
+        D2D1_RECT_F s = { SIDE * lean_place(l, a), 0, SIDE * lean_place(l, z), SIDE }, d = { a, l.y - h / 2, z, l.y + h / 2 };
+        ID2D1RenderTarget_FillOpacityMask(v->t, b, with(v, c), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &d, &s);
+    }
+    ID2D1RenderTarget_SetAntialiasMode(v->t, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 }
