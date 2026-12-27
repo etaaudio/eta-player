@@ -25,6 +25,7 @@ static char trouble[600];
 static uint64_t trouble_at;
 static _Atomic uint64_t beat;   /* the device or its driver came back from its last call */
 static _Atomic bool quit, done;
+static _Atomic bool freed;     /* the user pressed Stop: other programs may have the device at once, not after the seconds that a pause has */
 static _Atomic bool floats;     /* the device takes only float, as a Mac's own speakers do: what they make of it nobody says, so the window doesn't speak of bit-perfect */
 static _Atomic float volume = -1;   /* the device's own, 0 to 1; -1: it has none */
 
@@ -135,8 +136,8 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
         S.silent = k ? (uint64_t)(need - k) * S.out / S.rate : S.silent + m;
     }
 }
-/* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+/* The stream can end: the next song needs another one, or Stop was pressed, and this one is played, or nothing came for 5 s, and other programs may have the device. */
+static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || ((S.other || freed) && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed); }
@@ -335,7 +336,7 @@ static bool play(void)
 {
     if (!take_device()) return true;
     if (!set_format()) return quit;
-    if (quit) return true;
+    if (quit || freed) return true;
     UInt32 late = 0, buffer = 0, safe = 0, in_stream = 0;
     get(D.d, AT(kAudioDevicePropertyLatency, OUTWARD), &late, sizeof late);
     get(D.d, AT(kAudioDevicePropertyBufferFrameSize, ALL), &buffer, sizeof buffer);
@@ -438,7 +439,11 @@ static void *answers(void *arg)
             pthread_mutex_unlock(&turn);
             strcpy(r, on || !strcmp(line + 10, "off") ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"crossfeed: off, or dB, Hz and microseconds\"}");
         }
-        else command(line, r, sizeof r - 1);
+        else {
+            if (!strncmp(line, "play files ", 11)) freed = false;   /* played again before it was given back: it stays */
+            command(line, r, sizeof r - 1);
+            if (!strcmp(line, "play stop")) freed = true;
+        }
         strcat(r, "\n");
         if (write(1, r, strlen(r)) < 0) break;
     }
@@ -465,6 +470,7 @@ int out_process(const char *uid)
         eta_phys p, p2;
         uint32_t r, r2;
         beat = now_ms();
+        if (atomic_exchange(&freed, false)) give_back();
         pthread_mutex_lock(&turn);
         bool due = player_want(&p, &r);
         if (player_take_started()) trouble[0] = 0;

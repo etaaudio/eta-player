@@ -1,7 +1,6 @@
 /* The library: a row of covers to flick through, the slab of glass that is all of it, an album by itself, and the search bubble (the Mac's eta-library).
  * SPDX-License-Identifier: MIT */
 #include "app.h"
-#include "glow.h"
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
@@ -305,7 +304,7 @@ static ink shine(const album *a)
     ink f = floor_of(ground);
     float c[3], back[3] = { f.r, f.g, f.b }, there = still ? 1 : (float)fmin((now_s() - since) / 0.25, 1);
     if (there < 1) go_on();
-    glow_colour(main, two ? second : NULL, back, dark, c);
+    eta_glow_colour(main, two ? second : NULL, back, dark, c);
     return fade(glide_to(&g, rgba(c[0], c[1], c[2], 1), 0, 0.8), 0.6f * there);   /* on its way together with the background */
 }
 
