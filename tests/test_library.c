@@ -225,6 +225,11 @@ static void test_same_cover(void)
       assert(n == 4 && d.nshelves == 3 && d.from[1] == 2 && d.from[2] == 3 && !strcmp(shelf_name(BY_DATE, row[0], l, sizeof l), "1960s") && !strcmp(shelf_name(BY_DATE, row[1], l, sizeof l), "1960s") && !strcmp(shelf_name(BY_DATE, row[3], l, sizeof l), "No date"));
       strip_free(&d); free(row); }
     shelf_free(s); end(&k);
+    k = (keep){ 0 }; keep_add(&k, "/m"); put(&k, "/m/v/1", "x", "F", "Short", "Jazz", 90, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/v/2", "y", "F", "Short", "Jazz", 1991, 0, (sound){ "FLAC", 44100, 16, 2 }); put(&k, "/m/w/1", "x", "G", "Bad", "Jazz", 90, 0, (sound){ "FLAC", 44100, 16, 2 });   /* "90" is no year, in an index from before too */
+    s = shelf_make(&k, NULL, NULL);
+    for (int i = 0; i < s->n; i++) assert(s->a[i].year == (strcmp(s->a[i].title, "Bad") ? 1991 : 0));
+    assert(s->n == 2 && !eta_date("90") && !eta_date("0190") && eta_date("1780") == 17800000);
+    shelf_free(s); end(&k);
     static char OLD[] = "ETA library 1\nF\t/m\nS\t/m/a/1\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tFLAC\t44100\t16\t2\nL\t/m/a\tb\t0.5\t0.5\t1\nend\n";
     f = fmemopen(OLD, sizeof OLD - 1, "rb"); c = (keep){ 0 }; assert(keep_load(&c, f)); fclose(f);
     y = *map_at(&c.looks, "/m/a\nb", false);

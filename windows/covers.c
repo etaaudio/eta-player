@@ -35,6 +35,23 @@ static bool named(void) { return sort_by == BY_GENRE || sort_by == BY_BOTH || so
 enum { CELLS = 200 };   /* no bar has room for more names */
 static struct { int section; float w[2]; } names[CELLS + 1];   /* the sections that may show theirs, how wide each is, and in bold; 0: not measured yet. The last place is for the one you are in */
 static int nnames;
+static int *spelt;       /* by genre: for each section an album that writes its name as most do */
+static void spelt_pick(void)
+{
+    free(spelt);
+    spelt = (sort_by == BY_GENRE || sort_by == BY_BOTH) && slab.nshelves ? calloc((size_t)slab.nshelves, sizeof *spelt) : NULL;
+    for (int i = 0; spelt && i < slab.nshelves; i++) {
+        struct { int first, many; } w[32];   /* more spellings of one name than that don't count */
+        int n = 0, best = 0;
+        for (int k = slab.from[i]; k < slab.from[i + 1]; k++) {
+            int j = 0;
+            while (j < n && strcmp(row[w[j].first]->genre, row[k]->genre)) j++;
+            if (j < n) w[j].many++; else if (n < (int)N(w)) { w[n].first = k; w[n++].many = 1; }
+        }
+        for (int j = 1; j < n; j++) if (w[j].many > w[best].many) best = j;
+        spelt[i] = w[best].first;
+    }
+}
 static void names_pick(void)
 {
     nnames = 0;
@@ -130,6 +147,7 @@ void covers_sort(void)
     memset(&slab, 0, sizeof slab);
     if (nrow) slab = strip_make(row, nrow, sort_by);
     names_pick();
+    spelt_pick();
     lo = -1;
     narrow();
     song_pick = -1;
@@ -365,12 +383,12 @@ static void artist_name(view *v, const album *a, box b, float size, int align)
 static double strip_x(int k) { return k >= 0 && k < slab.n ? slab.at[k] : 0; }
 static int shelf_at(int k) { if (slab.nshelves > 1) for (int i = 0; i < slab.nshelves; i++) if (k >= slab.from[i] && k < slab.from[i + 1]) return i; return -1; }   /* the genre, format, key or 10 BPM that album is in */
 static int section_of(int k) { int i = 0; while (i + 1 < slab.nshelves && slab.from[i + 1] <= k) i++; return i; }
-/* The name of the section that album is in, as its first album writes it: "Hip-Hop" and "hip hop" are one. */
+/* The name of the section that album is in, as most of its albums write it: "Hip-Hop" and "hip hop" are one. */
 static const wchar_t *section_name(int k, order o)
 {
     char n[600];
     album a = *row[k];
-    a.genre = row[slab.from[section_of(k)]]->genre;
+    if (spelt) a.genre = row[spelt[section_of(k)]]->genre;
     return W(shelf_name(o, &a, n, sizeof n));
 }
 static void title_draw(view *v, box b, float shows)   /* the section you are in, large, beside what floats there */

@@ -331,8 +331,9 @@ static void fill(album *a, struct block **m)
         const song *t = a->songs[i];
         one &= !strcmp(t->artist, s->artist);
         if (t->bpm) { all[nb++] = t->bpm; if (!t->heard) tagged[nt++] = t->bpm; }
-        if (t->year && (!a->year || t->year < a->year)) { a->year = t->year; a->day = 0; }
-        if (t->year && t->year == a->year && t->day > 0 && (!a->day || t->day < a->day)) a->day = t->day;
+        if (t->year < 1000) continue;   /* none, or "90" in an index from before */
+        if (!a->year || t->year < a->year) { a->year = t->year; a->day = 0; }
+        if (t->year == a->year && t->day > 0 && (!a->day || t->day < a->day)) a->day = t->day;
     }
     int cut = slash(s->path);
     snprintf(w, sizeof w, "%.*s", cut > 0 ? cut : 0, s->path);
