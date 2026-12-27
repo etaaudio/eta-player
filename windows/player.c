@@ -73,6 +73,8 @@ int setting(const wchar_t *name, int otherwise)
     GetPrivateProfileStringW(L"player", name, L"", v, N(v), settings_file());
     return v[0] ? _wtoi(v) : otherwise;
 }
+void setting_words(const wchar_t *name, wchar_t *out, int cap) { GetPrivateProfileStringW(L"player", name, L"", out, (DWORD)cap, settings_file()); }
+void set_setting_words(const wchar_t *name, const wchar_t *v) { WritePrivateProfileStringW(L"player", name, v, settings_file()); }
 void set_setting(const wchar_t *name, int v) { wchar_t t[20]; swprintf(t, N(t), L"%d", v); WritePrivateProfileStringW(L"player", name, t, settings_file()); }
 
 ink fg(float a) { return dark ? grey(1, a) : grey(0.05f, a); }
@@ -962,7 +964,7 @@ static void on_status(char *j)
 {
     bool up = j && jbool(j, "ok");
     panel_status(j);
-    on_player(up ? j : NULL);
+    if (!out_here) on_player(up ? j : NULL);
     if (tray_wanted()) {
         static wchar_t said[600];
         const wchar_t *w = panel_waiting();
@@ -1043,6 +1045,19 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_SHELF: covers_news((news *)lp); redraw(); return 0;
     case WM_APP_DOING: covers_doing((wchar_t *)lp); redraw(); return 0;
     case WM_APP_RELEASE: update_answer(lp); redraw(); return 0;
+    case WM_APP_OUTS: panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
+    case WM_APP_HERE:
+        if (lp && (out_here || !*(char *)lp)) {   /* it may have changed since; "": another output was chosen */
+            static double told;
+            wchar_t t[600];
+            double at_ = jnum_or((char *)lp, "trouble_at", 0);
+            on_player(*(char *)lp ? (char *)lp : NULL);
+            panel_here((char *)lp);
+            redraw();
+            if (!playing && at_ > 0 && at_ != told) { told = at_; message(jstr((char *)lp, "trouble", t, N(t))); }
+        }
+        free((char *)lp);
+        return 0;
     case WM_APP_NETS: panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing) return 0;
@@ -1064,6 +1079,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        out_close();
         tray(NIM_DELETE, NULL, NULL);
         PostQuitMessage(0);
         return 0;
@@ -1077,6 +1093,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc == 4 && !wcscmp(argv[1], L"--decode")) return decode_check(argv[2], argv[3]);   /* the check: eta-player --decode <music file> <out.wav> */
+    if (argv && argc == 3 && !wcscmp(argv[1], L"--play-here")) return out_process(argv[2]);
     bool tray_start = wcsstr(cmdline, L"--tray") != NULL;
     HWND other = FindWindowW(CLASS, NULL);
     if (other) {   /* one ETA Player: bring the running one forward */
@@ -1100,6 +1117,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     if (sort_by < BY_COLOUR || sort_by > BY_KEY) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
+    out_start();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);
     if (!h) return 1;

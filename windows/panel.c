@@ -4,7 +4,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -33,6 +33,7 @@ static double pop_since;
 static float scroll, tall = 500, knob = -1, room_from, pop_box_x;
 static double room_since = -9;
 static box whole;
+static char here_j[8192];   /* what plays on this PC; "": nothing asked yet */
 
 static bool plays_now(void) { char s[24]; return !strcmp(jraw(status_j, "state", s, sizeof s), "STREAMING"); }
 static mode playing_as(void) { return wish.on ? wish.ahead == 1 ? STORED : mode_of(wish.buffer, wish.cycle, min_us, wifi == 1) : ahead == 1 ? STORED : mode_of(buffer, cycle, min_us, wifi == 1); }
@@ -47,6 +48,12 @@ static void judge(const char *j)
     jraw(j, "sender_mode", sm, sizeof sm);
     jsub(j, "rx", rx, sizeof rx);
     now = (verdict){ READY, NONE, L"", false, false };
+    if (out_here) {   /* no receiver takes part */
+        wchar_t t[600];
+        if (jstr(here_j, "trouble", t, N(t))[0]) { now.kind = BAD; now.title = L"No sound"; swprintf(now.text, N(now.text), L"%.199ls", t); }
+        else { now.kind = playing && !paused ? GOOD : READY; now.title = playing && !paused ? L"Playing" : L"Ready"; swprintf(now.text, N(now.text), playing ? L"Straight to the device" : L"Press play"); now.quiet = true; }
+        return;
+    }
 #define SAY(k, t, x, q, l) do { now.kind = k; now.title = t; swprintf(now.text, N(now.text), L"%ls", x); now.quiet = q; now.lost = l; } while (0)
     if (!up) SAY(BAD, L"ETA isn't running", L"It starts at logon: Task Scheduler, \"ETA sender\".", false, true);
     else if (!paired) SAY(READY, L"No receiver yet", L"Switch one on. To pair this PC, choose Allow in ETA Player on a computer that's paired, or use eta-tui on the receiver (key p).", false, true);
@@ -205,6 +212,20 @@ void panel_status(const char *j)
     judge(j);
     outputs(j);
     receivers(j);
+    if (out_here) {
+        jsub(here_j, "player", s, sizeof s);
+        rate = (int)jnum_or(s, "rate", 0);
+        dsd_rate = (int)jnum_or(s, "dsd_rate", 0);
+        swprintf(dac_name, N(dac_name), L"%.99ls", out_name);
+        rx_name[0] = problem_text[0] = switched[0] = notice[0] = 0;
+    }
+}
+void panel_here(const char *j)
+{
+    static char again[sizeof status_j];
+    snprintf(here_j, sizeof here_j, "%s", j);
+    memcpy(again, status_j, sizeof again);
+    panel_status(again);
 }
 bool panel_updating(void) { return updating; }
 void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); receivers(status_j); }
@@ -233,8 +254,14 @@ void panel_pill(view *v, box b, int id, float size)
 {
     float m = b.y + b.h / 2, k = size / 14, x = b.x + b.w / 2;
     bool none = now.lost || !dac_name[0];
-    spot *s = spot_add(v, b, id, 0, ROLE_BUTTON, now.lost ? F(L"Receiver. %ls, %ls", now.title, now.text) : F(L"Receiver. %ls, %ls, %ls %ls", now.title, rx_name, dac_name, rate_name()));
+    spot *s = spot_add(v, b, id, 0, ROLE_BUTTON, out_here ? F(L"Output. %ls, %ls, %ls", now.title, dac_name, now.text) : now.lost ? F(L"Receiver. %ls, %ls", now.title, now.text) : F(L"Receiver. %ls, %ls, %ls %ls", now.title, rx_name, dac_name, rate_name()));
     (void)s;
+    if (out_here) {   /* the way is shorter */
+        icon(v, x - 22 * k, m, 0xE977, 16 * k, fg(1));
+        icon(v, x + 22 * k, m, 0xE7F5, 16 * k, fg(1));
+        round_box(v, at(x - 7 * k, m - 1.5f * k, 14 * k, 3 * k), 2, kind_ink(now.kind));
+        return;
+    }
     icon(v, x - 44 * k, m, 0xE977, 16 * k, fg(1));
     icon(v, x, m, 0xE950, 16 * k, fg(1));
     icon(v, x + 44 * k, m, 0xE7F5, 16 * k, fg(none ? 0.4f : 1));
@@ -253,6 +280,7 @@ void panel_tag(view *v, float right, float top)
 {
     const wchar_t *t[3] = { L"This PC", rx_name, dac_name }, *u[3] = { L"", path_name(), rate_name() };
     int n = now.lost ? 0 : dac_name[0] ? 3 : 2;
+    if (out_here) { n = 2; t[1] = dac_name; u[1] = rate_name(); }
     float w = -22, h = n ? 38 : 0, tw = now.quiet ? 0 : fminf(column(NULL, 0, 0, now.title, now.text, true), 330);
     float th = now.quiet ? 0 : 20 + para(NULL, 0, 0, tw, now.text, 12, REGULAR, CENTRE, 6, fg(1)) + (n ? 8 : 0);
     for (int i = 0; i < n; i++) w += column(NULL, 0, 0, t[i], u[i], true) + 22;
@@ -497,6 +525,14 @@ static float inside(view *v, float x, float y, float w)
         }
         y += 8;
     }
+    y = setting_row(v, x, y, w, 0xE7F5, L"Play To", out_here ? out_name : rx_name[0] ? rx_name : L"ETA receiver", R_OUT) + 12;
+    if (out_here) {
+        y += para(v, x, y, w, L"The music goes straight to this device, bit-perfect, past Windows' mixer and volume. Set the volume on the DAC or the amplifier before you press play.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
+        char s[2048];
+        jsub(here_j, "player", s, sizeof s);
+        if (jbool(s, "dop")) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
+        return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
+    }
     const wchar_t *more = non > 1 ? F(L" +%d", non - 1) : L"", *more_dacs = ndacon > 1 ? F(L" +%d", ndacon - 1) : L"";
     bool none = now.lost || !dac_name[0];
     float gap = (w - 3 * 94) / 2 + 94 - 48;
@@ -612,7 +648,7 @@ static void draw_pop(view *v)
 
 void panel_draw(view *v, box b)
 {
-    float k = panel_room(), foot = 48, warn_h = now.quiet || !now.title ? 0 : 24 + 20 + para(NULL, 0, 0, b.w - 74, now.text, 13, REGULAR, LEFT, 6, fg(1));
+    float k = panel_room(), foot = out_here ? 0 : 48, warn_h = now.quiet || !now.title ? 0 : 24 + 20 + para(NULL, 0, 0, b.w - 74, now.text, 13, REGULAR, LEFT, 6, fg(1));
     float need = 58 + tall + foot + warn_h, h = fminf(need, b.h);
     box all = at(b.x, b.y, b.w, h), pill = at(b.x + b.w - 132, b.y, 132, 36);
     whole = at(pill.x + (all.x - pill.x) * k, pill.y, pill.w + (all.w - pill.w) * k, pill.h + (all.h - pill.h) * k);
@@ -621,7 +657,7 @@ void panel_draw(view *v, box b)
     clip_push(v, whole);
     spot_add(v, whole, R_NOTHING, 0, ROLE_AREA, L"");
     float x = all.x + 16, w = all.w - 32;
-    text(v, at(x, b.y + 8, w - 40, 36), L"Receiver", 15, SEMIBOLD, LEFT, fg(1));
+    text(v, at(x, b.y + 8, w - 40, 36), out_here ? L"Output" : L"Receiver", 15, SEMIBOLD, LEFT, fg(1));
     box c = at(all.x + all.w - 42, b.y + 10, 32, 32);
     round_box(v, c, 16, fg(0.1f));
     click_button(v, c, R_CLOSE, 0, L"Hide the receiver");
@@ -641,13 +677,15 @@ void panel_draw(view *v, box b)
         para(v, x + 42, y + 32, w - 42, now.text, 13, REGULAR, LEFT, 6, fg(0.6f));
         y += warn_h;
     }
-    fill(v, at(all.x, y, all.w, 1), fg(0.1f));
-    spot *s = spot_add(v, at(all.x, y, all.w, foot), R_DETAILS, 0, ROLE_CHECK, L"Details for Experts");
-    s->on = details;
-    if (is_hot(v, R_DETAILS, 0)) round_box(v, at(all.x + 8, y + 6, all.w - 16, foot - 12), 10, fg(0.06f));
-    tile(v, x, y + 11, 0xE9E9);
-    text(v, at(x + 36, y, w - 60, foot), L"Details for Experts", 14, REGULAR, LEFT, fg(1));
-    icon(v, x + w - 8, y + foot / 2, details ? 0xE70D : 0xE70E, 11, fg(0.6f));
+    if (foot > 0) {
+        fill(v, at(all.x, y, all.w, 1), fg(0.1f));
+        spot *s = spot_add(v, at(all.x, y, all.w, foot), R_DETAILS, 0, ROLE_CHECK, L"Details for Experts");
+        s->on = details;
+        if (is_hot(v, R_DETAILS, 0)) round_box(v, at(all.x + 8, y + 6, all.w - 16, foot - 12), 10, fg(0.06f));
+        tile(v, x, y + 11, 0xE9E9);
+        text(v, at(x + 36, y, w - 60, foot), L"Details for Experts", 14, REGULAR, LEFT, fg(1));
+        icon(v, x + w - 8, y + foot / 2, details ? 0xE70D : 0xE70E, 11, fg(0.6f));
+    }
     clip_pop(v);
     round_line(v, whole, 18 + 2 * k, 1, grey(1, dark ? 0.16f : 0.6f));
     if (pop) draw_pop(v);
@@ -708,10 +746,45 @@ void panel_nets(char *j)
     else { int r = menu(win, items, ids, k); if (r) run("interface %s", names[r - 1]); }
     free(j);
 }
+/* Where the music goes: the receivers, this PC's outputs, and its ASIO drivers. */
+void panel_outs(const outs *o)
+{
+    static wchar_t t[N(rxs) + N(o->d)][260];
+    const wchar_t *items[N(t) + 4];
+    char sel[N(rxs)][80];
+    int ids[N(items)], k = 0, n = 0, drivers = 0;
+#define ITEM(id_, ...) do { ids[k] = id_; swprintf(t[n], N(t[n]), __VA_ARGS__); items[k++] = t[n++]; } while (0)
+    for (int i = 0; i < nrx; i++) if (useful(&rxs[i])) { strcpy(sel[n], rxs[i].sel); ITEM(!out_here && rxs[i].on ? -n - 1 : n + 1, L"%ls (ETA receiver)", rxs[i].name); }
+    int nsel = n;
+    if (!n) ITEM(out_here ? 1 : -1, L"ETA receiver");
+    for (int asio = 0; asio < 2; asio++) {
+        items[k] = NULL; ids[k++] = 0;
+        for (int i = 0; i < o->n; i++) {
+            if (out_is_asio(o->d[i].id) != asio) continue;
+            int id = 1000 + i;
+            drivers += asio;
+            ITEM(!o->d[i].can ? 0 : out_here && !wcscmp(out_id, o->d[i].id) ? -id : id, L"%ls%ls", o->d[i].name, !asio ? L"" : o->d[i].can ? L" (ASIO)" : L" (ASIO, only 32-bit: can't be used)");
+        }
+        if (asio && !drivers) { items[k] = L"No ASIO drivers installed"; ids[k++] = 0; }
+        if (!asio && !items[k - 1]) { items[k] = L"No outputs on this PC"; ids[k++] = 0; }
+    }
+#undef ITEM
+    int r = menu(win, items, ids, k);
+    if (!r) return;
+    bool same = r >= 1000 ? out_here && !wcscmp(out_id, o->d[r - 1000].id) : !out_here;
+    if (!same) { out_choose(r >= 1000 ? o->d[r - 1000].id : NULL); pop = 0; }
+    if (r < 1000 && r <= nsel) {
+        bool on = false;
+        for (int i = 0; i < nrx; i++) on |= !strcmp(rxs[i].sel, sel[r - 1]) && rxs[i].on;
+        if (!on || (same && non > 1)) run("group %s", sel[r - 1]);
+    }
+    if (!same) SendMessageW(win, WM_APP_HERE, 0, (LPARAM)_strdup(""));   /* what played is over */
+}
 void panel_click(view *v, int id, int arg)
 {
     switch (id) {
     case R_CLOSE: panel_show(false); break;
+    case R_OUT: out_list(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;

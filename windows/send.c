@@ -6,6 +6,7 @@
 int ask(const char *cmd, char *out, size_t cap) { return ask_within(2000, cmd, out, cap); }
 int ask_within(int ms, const char *cmd, char *out, size_t cap)
 {
+    if (out_here && !strncmp(cmd, "play ", 5)) return out_ask(ms, cmd, out, cap);
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     const char *base = getenv("LOCALAPPDATA");
     snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", base ? base : ".");
@@ -169,6 +170,10 @@ static DWORD WINAPI poller(void *arg)
             char *p = malloc(8192);
             if (p && ask("peers", p, 8192)) p[0] = 0;
             if (p && !PostMessageW(win, WM_APP_PEERS, 0, (LPARAM)p)) free(p);
+        }
+        if (out_here) {
+            char *h = malloc(8192);
+            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, 0, (LPARAM)h)) free(h); }
         }
         Sleep(1000);   /* each status redraws the window: once a second is enough */
     }
