@@ -1,0 +1,101 @@
+/* This Mac's own outputs, mac/App/Output.c, without a device and without a sound: every sample of a song reaches the device's buffer, and what goes wrong is said.
+ * Run by mac/App/build.mk (test-app). SPDX-License-Identifier: MIT */
+#include "../mac/App/Output.c"
+#include <assert.h>
+
+static void le(FILE *f, uint32_t v, int n) { for (int i = 0; i < n; i++) fputc((int)(v >> 8 * i & 255), f); }
+static uint8_t *song(const char *path, uint32_t rate, uint32_t bytes, uint32_t frames)
+{
+    uint32_t size = frames * 2 * bytes, x = 1;
+    uint8_t *pcm = malloc(size);
+    for (uint32_t i = 0; i < size; i++) { x = x * 1664525 + 1013904223; pcm[i] = (uint8_t)(x >> 24); }
+    pcm[0] |= 1;
+    FILE *f = fopen(path, "wb");
+    fwrite("RIFF", 1, 4, f); le(f, 36 + size, 4); fwrite("WAVEfmt ", 1, 8, f); le(f, 16, 4); le(f, 1, 2); le(f, 2, 2); le(f, rate, 4);
+    le(f, rate * 2 * bytes, 4); le(f, 2 * bytes, 2); le(f, 8 * bytes, 2); fwrite("data", 1, 4, f); le(f, size, 4); fwrite(pcm, 1, size, f);
+    fclose(f);
+    return pcm;
+}
+static void start(const char *path)
+{
+    char cmd[600], r[200];
+    snprintf(cmd, sizeof cmd, "play files 0\t%s", path);
+    command(cmd, r, sizeof r);
+    assert(strstr(r, "\"ok\":true"));
+    eta_phys p; uint32_t rate;
+    int t = 0;
+    while (!player_want(&p, &rate)) { rest(10); assert(++t < 500); }
+    begin(p, rate);
+    assert(ring_open());
+}
+/* The song as a device with this kind of sample gets it, back in its own bytes. */
+static void same(const char *path, const uint8_t *pcm, uint32_t frames, eta_phys p, uint32_t rate, long type, uint32_t size, uint32_t channels)
+{
+    start(path);
+    assert(S.p == p && S.rate == rate);
+    uint32_t b = frame_bytes(p) / 2, stride = size * channels, at = 0;
+    uint8_t *buf = malloc(512 * stride);
+    bool on = false;
+    for (int k = 0; !over() && k < 1000000; k++) {
+        while (feed()) {}
+        memset(buf, 0, 512 * stride);
+        uint32_t n = take(type, buf, stride, size, 512);
+        for (uint32_t i = 0; i < n; i++) {
+            uint8_t got[8];
+            for (uint32_t c = 0; c < 2; c++) {
+                const uint8_t *s = buf + i * stride + c * size;
+                int32_t v = 0;
+                if (type == A_FLOAT) { float f; memcpy(&f, s, 4); v = (int32_t)(f * 8388608.0f) * 256; }
+                else for (uint32_t z = 0; z < size; z++) v = (int32_t)((uint32_t)v | (uint32_t)s[z] << (32 - 8 * size + 8 * z));
+                for (uint32_t z = 0; z < b; z++) got[c * b + z] = (uint8_t)((uint32_t)v >> (32 - 8 * b + 8 * z));
+            }
+            static const uint8_t none[8];
+            if (!on && !memcmp(got, none, 2 * b)) continue;
+            on = true;
+            if (at < frames) assert(!memcmp(got, pcm + (size_t)at * 2 * b, 2 * b)); else assert(!memcmp(got, none, 2 * b));
+            at++;
+        }
+        for (uint32_t i = 0; i < n; i++) for (uint32_t z = 2 * size; z < stride; z++) assert(!buf[i * stride + z]);   /* the device's other channels */
+    }
+    assert(at >= frames && out_exact);
+    free(buf); free(R.b);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[1], "--play-here")) return out_process(argv[2]);
+    char dir[] = "/tmp/eta-output-XXXXXX", a[80], b[80], c[80], cmd[1200], text[4000];
+    assert(mkdtemp(dir));
+    snprintf(a, sizeof a, "%s/a.wav", dir); snprintf(b, sizeof b, "%s/b.wav", dir); snprintf(c, sizeof c, "%s/b.m4a", dir);
+    uint8_t *cd = song(a, 44100, 2, 50000), *hd = song(b, 96000, 3, 150001);
+    player_init();
+    same(a, cd, 50000, ETA_PHYS_S16, 44100, A_16, 2, 2);
+    same(a, cd, 50000, ETA_PHYS_S16, 44100, A_FLOAT, 4, 2);
+    same(b, hd, 150001, ETA_PHYS_S24_3, 96000, A_24, 3, 2);
+    same(b, hd, 150001, ETA_PHYS_S24_3, 96000, A_32, 4, 8);
+    same(b, hd, 150001, ETA_PHYS_S24_3, 96000, A_FLOAT, 4, 2);
+    puts("ok   output: every sample of WAV, in each form a device takes");
+    snprintf(cmd, sizeof cmd, "afconvert -f m4af -d alac %s %s", b, c);
+    assert(!system(cmd));
+    same(c, hd, 150001, ETA_PHYS_S24_3, 96000, A_32, 4, 2);
+    puts("ok   output: and of ALAC");
+    snprintf(cmd, sizeof cmd, "afconvert -f m4af -d aac %s %s", a, c);
+    assert(!system(cmd));
+    start(c);
+    for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
+    assert(!out_exact);
+    puts("ok   output: AAC plays, and isn't called bit-perfect");
+
+    /* the whole second process, on a device that isn't there */
+    snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
+    assert(!system(cmd));
+    snprintf(cmd, sizeof cmd, "%s/said", dir);
+    FILE *f = fopen(cmd, "r");
+    text[fread(text, 1, sizeof text - 1, f)] = 0;
+    fclose(f);
+    printf("%s", text);
+    assert(strstr(text, "{\"ok\":true,\"count\":1}\n") && strstr(text, "The output isn't connected.") && strstr(text, "\"stuck\":false") && strstr(text, "\"player\":null}\n"));
+    puts("ok   output: the second process answers, says what is wrong, and ends with its input");
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    return system(cmd);
+}

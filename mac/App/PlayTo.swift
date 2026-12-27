@@ -1,0 +1,47 @@
+// Where the music goes: an ETA receiver, or one of this Mac's own outputs. SPDX-License-Identifier: MIT
+import SwiftUI
+
+/// The row at the panel's foot, with the menu of what there is.
+struct PlayTo: View {
+    @ObservedObject var p: Player
+    @State private var all: [Here.Device] = []
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Tile(icon: "hifispeaker")
+            Text("Play To")
+            Spacer(minLength: 8)
+            Menu {
+                choice("ETA receiver", on: p.here == nil) { p.playTo(nil) }
+                Divider()
+                ForEach(all) { d in choice(d.name, on: p.here?.id == d.id) { p.playTo(d) } }
+            } label: { Value(text: p.here?.name ?? "ETA receiver") }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        }
+        .padding(.horizontal, 16).frame(height: 48).overlay(alignment: .top) { Divider() }
+        .task { while !Task.isCancelled { let now = await Task.detached { Here.all() }.value; if now != all { all = now }; try? await Task.sleep(for: .seconds(2)) } }   // one is plugged in
+    }
+
+    func choice(_ name: String, on: Bool, _ pick: @escaping () -> Void) -> some View { Toggle(name, isOn: Binding(get: { on }, set: { _ in if !on { pick() } })) }
+}
+
+/// In place of the receiver's settings.
+struct HereCard: View {
+    @ObservedObject var p: Player
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(p.here?.name ?? "", systemImage: "hifispeaker.fill").font(.headline).lineLimit(2).padding(.trailing, 40)   // clear of the ✕
+            Text("The music goes straight to this device, past macOS's mixer. Turn your amplifier down before you press play: it may be much louder than other sound.")
+            if p.hereVolume >= 0, p.hereVolume < 0.995 { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+    }
+}
+
+/// In the bar, in place of the way to the receiver.
+struct HerePill: View {
+    let name: String
+    var body: some View { Label(name, systemImage: "hifispeaker.fill").labelStyle(.titleAndIcon).lineLimit(1).truncationMode(.tail).frame(maxWidth: 128).padding(.horizontal, 6).contentShape(Rectangle()) }
+}

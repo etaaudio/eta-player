@@ -1,0 +1,121 @@
+// This Mac's own outputs, in place of a receiver: the window's side. A second ETA Player plays (Output.c): it gets a line with a command and answers with one,
+// as etad does on its socket. SPDX-License-Identifier: MIT
+import CoreAudio
+import Foundation
+
+final class Here: @unchecked Sendable {
+    static let shared = Here()
+    struct Device: Equatable, Identifiable, Sendable { let id: String, name: String }
+
+    private let one = NSLock()   // one command at a time; every call may wait, so none on the main thread
+    private var out: Device?, child: Process?, to: Int32 = -1, from: Int32 = -1, lost = "", lostAt = 0
+    var program = Bundle.main.executableURL   // the test has its own
+
+    init() {
+        let d = UserDefaults.standard
+        if let id = d.string(forKey: "output") { out = Device(id: id, name: d.string(forKey: "outputName") ?? id) }
+    }
+
+    /// Nil: a receiver plays.
+    var device: Device? { one.withLock { out } }
+
+    /// The music stops: the next output may be much louder.
+    func choose(_ d: Device?) {
+        one.withLock {
+            drop(); lost = ""; out = d
+            UserDefaults.standard.set(d?.id, forKey: "output"); UserDefaults.standard.set(d?.name, forKey: "outputName")
+        }
+    }
+
+    /// The devices that can play, without ETA's own: that one leads to a receiver.
+    static func all() -> [Device] {
+        func at(_ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress { .init(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain) }
+        func text(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> String? {
+            var a = at(s), size = UInt32(MemoryLayout<CFString?>.size), v: Unmanaged<CFString>?
+            return AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr ? v?.takeRetainedValue() as String? : nil
+        }
+        var a = at(kAudioHardwarePropertyDevices), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { o in
+            var s = at(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), n: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(o, &s, 0, nil, &n) == noErr, n > 0, let id = text(o, kAudioDevicePropertyDeviceUID), id != "com.etaaudio.device" else { return nil }
+            return Device(id: id, name: text(o, kAudioObjectPropertyName) ?? id)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// One `play …` command: the answer, as etad gives it.
+    func ask(_ cmd: String) -> [String: Any] { one.withLock { talk(cmd) ?? (lost.isEmpty ? ["ok": false, "error": "nothing is playing"] : ["ok": true]) } }   // lost: status says what happened
+
+    /// Plays these files, from this one. Nil, or the error.
+    func play(_ urls: [URL], start: Int) -> String? {
+        one.withLock {
+            if child == nil, !launch() { return "ETA Player couldn't start its second process" }
+            let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
+            let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
+            return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
+        }
+    }
+
+    struct State { var player: [String: Any]?, trouble = "", at = 0, volume = -1.0 }
+    func state() -> State {
+        one.withLock {
+            guard let s = talk("status") else { return State(trouble: lost, at: lostAt) }
+            if s["stuck"] as? Bool == true { lose("the driver doesn't answer. Unplug the device and plug it in again, then press play."); return State(trouble: lost, at: lostAt) }
+            return State(player: (s["player"] as? [String: Any]).map { Self.asEtad($0, exact: s["exact"] as? Bool != false) }, trouble: s["trouble"] as? String ?? "", at: s["trouble_at"] as? Int ?? 0, volume: s["volume"] as? Double ?? -1)
+        }
+    }
+
+    /// eta-send's `player` in etad's words: it counts from 0, and names formats otherwise.
+    static func asEtad(_ p: [String: Any], exact: Bool) -> [String: Any] {
+        var p = p
+        p["index"] = (p["index"] as? Int ?? 0) + 1
+        p["bit_perfect"] = exact
+        p["format"] = ["S16": "16-bit", "S24_3": "24-bit packed", "S32": "32-bit", "DSD": "DSD"][p["format"] as? String ?? ""]   // "?" while it loads
+        return p
+    }
+
+    // MARK: the second process; `one` is held
+
+    private func launch() -> Bool {
+        let p = Process(), i = Pipe(), o = Pipe()
+        guard let out, let program else { return false }
+        p.executableURL = program; p.arguments = ["--play-here", out.id]; p.standardInput = i; p.standardOutput = o
+        guard (try? p.run()) != nil else { return false }
+        (child, to, from, lost) = (p, dup(i.fileHandleForWriting.fileDescriptor), dup(o.fileHandleForReading.fileDescriptor), "")   // Pipe closes its own
+        for f in [to, from] { _ = fcntl(f, F_SETFD, FD_CLOEXEC) }
+        _ = fcntl(to, F_SETNOSIGPIPE, 1)
+        return true
+    }
+    /// Its input ends, so it gives the device back and ends itself.
+    private func drop() {
+        guard let p = child else { return }
+        close(to); close(from); child = nil
+        for _ in 0..<200 where p.isRunning { usleep(10_000) }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+    private func lose(_ what: String) {
+        if let p = child { kill(p.processIdentifier, SIGKILL) }
+        drop()
+        lost = "\(out?.name ?? "The output"): \(what)"; lostAt = Int(ProcessInfo.processInfo.systemUptime * 1000) + 1
+    }
+    /// Nil: it isn't there, or no longer. The driver isn't called on the thread that answers, so an answer that doesn't come means that the process is gone.
+    private func talk(_ cmd: String, _ ms: Int32 = 2000) -> [String: Any]? {
+        guard child != nil else { return nil }
+        let bytes = Array((cmd + "\n").utf8)
+        var sent = 0, got = Data(), buf = [UInt8](repeating: 0, count: 16384)
+        while sent < bytes.count {
+            let k = bytes[sent...].withUnsafeBytes { write(to, $0.baseAddress, $0.count) }
+            if k <= 0 { lose("ETA Player's second process stopped. Press play to try again."); return nil }
+            sent += k
+        }
+        while got.last != 10 {
+            var f = pollfd(fd: from, events: Int16(POLLIN), revents: 0)
+            let k = poll(&f, 1, ms) > 0 ? read(from, &buf, buf.count) : 0
+            if k <= 0 { lose("the driver stopped working. Press play to try again."); return nil }
+            got.append(buf, count: k)
+        }
+        return (try? JSONSerialization.jsonObject(with: got)) as? [String: Any] ?? Etad.fail("no answer")
+    }
+}
