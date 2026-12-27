@@ -300,32 +300,41 @@ uint8_t *cover_file(const char *song, size_t *n)
     return NULL;
 }
 
-/* A square of the picture's middle, `side` wide at most (exactly for `exact`), as premultiplied BGRA. NULL: it can't be opened, or has more than 50 million pixels, which
- * would need gigabytes. */
-static uint8_t *shrink(const uint8_t *file, size_t n, int side, bool exact, int *w, int *h)
+static bool scale(IWICImagingFactory *f, IWICBitmapSource *from, int w, int h, uint8_t *out)
+{
+    IWICBitmapScaler *sc = NULL;
+    bool ok = SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(f, &sc)) && SUCCEEDED(IWICBitmapScaler_Initialize(sc, from, (UINT)w, (UINT)h, WICBitmapInterpolationModeFant))
+           && SUCCEEDED(IWICBitmapScaler_CopyPixels(sc, NULL, (UINT)w * 4, (UINT)w * (UINT)h * 4, out));
+    if (sc) IWICBitmapScaler_Release(sc);
+    return ok;
+}
+/* The picture with its shorter side `side` at most, as premultiplied BGRA; tiny: also the whole of it as 24 x 24, or NULL. NULL: it can't be opened, or has more than
+ * 50 million pixels, which would need gigabytes. The 24 x 24 come from the full picture, not from the small one: that would be faster still, but up to 18 of 255 off, and
+ * the same cover may be 3 off from the ones already in the index. */
+static uint8_t *shrink(const uint8_t *file, size_t n, int side, int *w, int *h, uint8_t *tiny)
 {
     IWICImagingFactory *f = NULL;
     IWICStream *s = NULL;
     IWICBitmapDecoder *d = NULL;
     IWICBitmapFrameDecode *fr = NULL;
-    IWICBitmapScaler *sc = NULL;
     IWICFormatConverter *cv = NULL;
+    IWICBitmap *b = NULL;
     UINT W = 0, H = 0;
     uint8_t *px = NULL;
     if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f))) return NULL;
     if (SUCCEEDED(IWICImagingFactory_CreateStream(f, &s)) && SUCCEEDED(IWICStream_InitializeFromMemory(s, (BYTE *)file, (DWORD)n))
         && SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(f, (IStream *)s, NULL, WICDecodeMetadataCacheOnDemand, &d)) && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &fr))
-        && SUCCEEDED(IWICBitmapFrameDecode_GetSize(fr, &W, &H)) && W && H && (double)W * H <= 50e6) {
-        double k = exact ? 1 : fmin(1, (double)side / (W < H ? W : H));
-        *w = exact ? side : (int)fmax(1, W * k + 0.5); *h = exact ? side : (int)fmax(1, H * k + 0.5);
-        if (!exact && (*w > 4 * side || *h > 4 * side)) { *w = *w > 4 * side ? 4 * side : *w; *h = *h > 4 * side ? 4 * side : *h; }   /* a ribbon */
+        && SUCCEEDED(IWICBitmapFrameDecode_GetSize(fr, &W, &H)) && W && H && (double)W * H <= 50e6 && SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &cv))
+        && SUCCEEDED(IWICFormatConverter_Initialize(cv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))) {
+        double k = fmin(1, (double)side / (W < H ? W : H));
+        *w = (int)fmax(1, W * k + 0.5); *h = (int)fmax(1, H * k + 0.5);
+        if (*w > 4 * side || *h > 4 * side) { *w = *w > 4 * side ? 4 * side : *w; *h = *h > 4 * side ? 4 * side : *h; }   /* a ribbon */
+        if (tiny && (double)W * H <= 16e6 && FAILED(IWICImagingFactory_CreateBitmapFromSource(f, (IWICBitmapSource *)cv, WICBitmapCacheOnLoad, &b))) b = NULL;   /* opened once for both; a huge one twice, to save memory */
+        IWICBitmapSource *from = b ? (IWICBitmapSource *)b : (IWICBitmapSource *)cv;
         px = malloc((size_t)*w * (size_t)*h * 4);
-        if (px && !(SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &cv))
-                    && SUCCEEDED(IWICFormatConverter_Initialize(cv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom))
-                    && SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(f, &sc)) && SUCCEEDED(IWICBitmapScaler_Initialize(sc, (IWICBitmapSource *)cv, (UINT)*w, (UINT)*h, WICBitmapInterpolationModeFant))
-                    && SUCCEEDED(IWICBitmapScaler_CopyPixels(sc, NULL, (UINT)*w * 4, (UINT)*w * (UINT)*h * 4, px)))) { free(px); px = NULL; }
+        if (px && !(scale(f, from, *w, *h, px) && (!tiny || scale(f, from, 24, 24, tiny)))) { free(px); px = NULL; }
     }
-    if (sc) IWICBitmapScaler_Release(sc);
+    if (b) IWICBitmap_Release(b);
     if (cv) IWICFormatConverter_Release(cv);
     if (fr) IWICBitmapFrameDecode_Release(fr);
     if (d) IWICBitmapDecoder_Release(d);
@@ -339,30 +348,13 @@ static uint8_t *shrink(const uint8_t *file, size_t n, int side, bool exact, int 
 typedef struct { uint8_t *px; int w, h; double hue; uint64_t of; } shrunk;
 typedef struct { uint64_t of; double hue; uint64_t sum; } tail;   /* after the picture in a sample's file. hue: the original's own. sum: of all before it, so half a file is none */
 
-typedef struct { const uint8_t *file; size_t n; uint8_t *px; } tiny;
-static DWORD WINAPI shrink_tiny(void *arg)
-{
-    tiny *t = arg;
-    int w, h;
-    bool own = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
-    t->px = shrink(t->file, t->n, 24, true, &w, &h);
-    if (own) CoUninitialize();
-    return 0;
-}
-/* A cover's file as a picture, and for a small one its hue; look: also 24 x 24 of it, or NULL. px NULL: it can't be shown. Both sizes are made at once: a first
- * scan takes little longer than before there were samples. */
-static shrunk shrink_both(const uint8_t *file, size_t n, int side, uint8_t *look)
+/* A cover's file as a picture, and for a small one its hue; look: also 24 x 24 of it, or NULL. px NULL: it can't be shown. */
+static shrunk shrunk_of(const uint8_t *file, size_t n, int side, uint8_t *look)
 {
     shrunk s = { .hue = 2 };
-    tiny t = { file, n, NULL };
-    if (!file) return s;
-    HANDLE h = side == SMALL ? CreateThread(NULL, 0, shrink_tiny, &t, 0, NULL) : NULL;
-    if (h) SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL);
-    s.px = shrink(file, n, side, false, &s.w, &s.h);
-    if (h) { WaitForSingleObject(h, INFINITE); CloseHandle(h); } else if (side == SMALL) shrink_tiny(&t);
-    if (s.px) { s.hue = t.px ? eta_hue(t.px, 24 * 24, 2) : -1; s.of = sum_of(file, n, 0); }
-    if (t.px && look) memcpy(look, t.px, 24 * 24 * 4); else if (look) { free(s.px); s.px = NULL; }
-    free(t.px);
+    uint8_t tiny[24 * 24 * 4];
+    if (file && (s.px = shrink(file, n, side, &s.w, &s.h, side == SMALL ? tiny : NULL))) { s.hue = side == SMALL ? eta_hue(tiny, 24 * 24, 2) : -1; s.of = sum_of(file, n, 0); }
+    if (s.px && look) memcpy(look, tiny, sizeof tiny);
     return s;
 }
 
@@ -481,7 +473,7 @@ static bool renew(const char *song, double changed, const uint8_t *file, size_t 
         if (!b || t.of != s->of) {
             shrunk own = { 0 };
             if (!s->px) small = s;
-            if (!small) { own = shrink_both(file, n, SMALL, NULL); small = &own; }
+            if (!small) { own = shrunk_of(file, n, SMALL, NULL); small = &own; }
             if (small->px || !s->px) sample_write(p, small);
             free(own.px);
         }
@@ -497,7 +489,7 @@ bool cover_look(const char *song, double changed, uint8_t out[24 * 24 * 4])
 {
     size_t n = 0;
     uint8_t *f = cover_file(song, &n);
-    shrunk s = shrink_both(f, n, SMALL, out);
+    shrunk s = shrunk_of(f, n, SMALL, out);
     renew(song, changed, f, n, &s, &s, true);
     bool is = s.px;
     free(f); free(s.px);
@@ -551,12 +543,12 @@ static DWORD WINAPI reader(void *arg)
         bool sure = true, done = nas;
         if (nas) {
             f = song ? cover_file(song, &n) : NULL;
-            s = shrink_both(f, n, p->side, NULL);
+            s = shrunk_of(f, n, p->side, NULL);
             if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false);
         } else if (song && samples_here()) {
             wchar_t w[LONG_PATH];
             tail t;
-            done = (f = sample_read(sample_of(song, changed, w), &n, &t)) && (!n || (s.px = shrink(f, n, SMALL, false, &s.w, &s.h)));
+            done = (f = sample_read(sample_of(song, changed, w), &n, &t)) && (!n || (s.px = shrink(f, n, SMALL, &s.w, &s.h, NULL)));
             if (done) { s.hue = t.hue; s.of = t.of; }
         }
         EnterCriticalSection(&mu);
