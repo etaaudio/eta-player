@@ -69,6 +69,10 @@ static void test_library(void)
     int n = search_hints("", s, BY_TEMPO, h, 40);
     assert(n == 6 && !strcmp(h[0].query, "color:"));
     n = search_hints("miles for", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "miles format:"));
+    static const char *const MILES[] = { "miles d", "Miles Davis", "milesdavis", "mdavis", "mils davis", "davis", "miles davis " };
+    for (size_t i = 0; i < NEL(MILES); i++) { n = search_hints(MILES[i], s, BY_TEMPO, h, 40); assert(n >= 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" ") && !strcmp(h[0].label, "artist:\"Miles Davis\"") && h[0].count == 1 && h[0].note[0]); }
+    n = search_hints("miles davis so wh", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" so wh"));   /* it stays suggested, and what follows is kept */
+    n = search_hints("artist:bjork miles", s, BY_TEMPO, h, 40); assert(n == 0);
     n = search_hints("genre:", s, BY_TEMPO, h, 40); assert(n == 3 && h[0].count == 1 && !strcmp(h[0].query, "genre:Electronic "));
     n = search_hints("artist:mil", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" "));
     n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 4 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[3].label, "FLAC") && h[3].count == 2);
