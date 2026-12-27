@@ -109,7 +109,7 @@ import SwiftUI
         guard state == .idle, eng == nil, !folder.isEmpty else { return }
         guard begin(MetaEngine.own) else { head = "ETA Meta didn't start"; return }
         note = ""; step = nil; head = "Undo"; count = "Putting files back"
-        order("undo", folder)   // to the player's own: it goes out before an add-on could say that it is from another version
+        order("undo", folder)   // to the player's own, whatever the add-on is
         state = .doing
     }
     func tick(_ id: Int) { if state == .review, let i = place[id], items[i].under == nil { items[i].on.toggle() } }
