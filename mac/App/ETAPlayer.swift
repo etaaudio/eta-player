@@ -413,7 +413,9 @@ struct ContentView: View {
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Picker("Show", selection: $browsing) { Text("Playlist").tag(false); Text("Library").tag(true) }.pickerStyle(.segmented).labelsHidden()
+            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !again { toCovers() } } else { browsing = $0 } })) {   // a click on Album, the open one, leads back to the covers; not the second of a double-click on Library
+                Text("Playlist").tag(false); Text(browsing && library.opened != nil ? "Album" : "Library").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
         }
         if browsing {
             if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
@@ -484,6 +486,9 @@ struct ContentView: View {
             Spacer(minLength: 0)
         }.padding(.horizontal, 28).padding(.vertical, 16).contentShape(Rectangle()).onTapGesture { toCovers() }
     }
+
+    /// The second click of a double-click: the first one was for the other view. (Only a mouse's event has a count.)
+    var again: Bool { NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) && $0.clickCount > 1 } ?? false }
 
     /// A click on empty space: from the playlist or an open album to the library's covers.
     func toCovers() { withAnimation(browsing && !still ? .easeOut(duration: 0.2) : nil) { library.opened = nil }; browsing = true }
