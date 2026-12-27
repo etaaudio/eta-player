@@ -32,8 +32,8 @@ static DWORD WINAPI listen_to(void *p)
         n = 0;
         size_t size = 0;
         uint8_t *body = NULL;
-        if ((!strcmp(f[0], "found") && k == 4) || (!strcmp(f[0], "option") && k == 7)) {
-            size = strtoul(f[k - 1], NULL, 10);
+        if ((!strcmp(f[0], "found") && k == 4) || (!strcmp(f[0], "option") && k >= 7)) {   /* an option may have a page as well, before the size or after it */
+            size = strtoul(k == 4 ? f[3] : k > 7 && (f[6][0] < '0' || f[6][0] > '9') ? f[7] : f[6], NULL, 10);
             if (!size || size > PICTURE || !(body = malloc(size))) break;
             size_t i = 0;
             while (i < size && next(e, &c)) body[i++] = (uint8_t)c;

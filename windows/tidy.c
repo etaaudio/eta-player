@@ -11,7 +11,7 @@
 
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
-       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE };
+       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_DISCOGS };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
@@ -296,13 +296,22 @@ static void ended(char **f, int n)   /* an order did */
     count[0] = 0;
     enter(REVIEW);
 }
+/* What Discogs asks of programs that use it: its name with a link where something of it shows, and this sentence. Shared by the screens. */
+#define DISCOGS "https://www.discogs.com/"
+static const char *discogs_page(char **f, int n)   /* the first of these fields that is an address there, else its front page */
+{
+    for (int i = 0; i < n; i++) if (!strncmp(f[i], DISCOGS, sizeof DISCOGS - 1) && strlen(f[i]) < 120 && f[i][strspn(f[i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-_")] == 0) return f[i];
+    return DISCOGS;
+}
+static void discogs_open(const char *page_) { ShellExecuteW(tidy_win, L"open", W(page_), NULL, NULL, SW_SHOWNORMAL); }   /* only what discogs_page gave */
+
 /* ---- album art ---- */
 
 /* The user picks an album, then one of the pictures ETA Meta has for it, or a file. The engine runs from Open to Done. Its orders end one after the other, so of those that
  * wait the first `stale` are ones nobody wants any more, and the first `other` were for another album: their pictures don't count. */
 enum { FIND, ARTIST, TITLE, EDITS, MOST_ALBUMS = 100000, MOST_CHOICES = 40, MOST_SHOWN = 24, MOST_BYTES = 20 << 20 };
 typedef struct { int number; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why */
-typedef struct { int n, w, h; bool online; char *file; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; file: the user's own instead */
+typedef struct { int n, w, h; bool online; char *file, page[120]; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; page: where Discogs has it, empty: not from there; file: the user's own instead */
 static enum { NO_ART, GRID, ALBUM } page;
 static art_album *arts, *coming;
 static int narts, ncoming, cur, *row, nrow, across = 1, stale, other, seeking, grid_turn, album_turn;   /* turns: an answer to an earlier one is for nobody */
@@ -611,6 +620,7 @@ static void art_ended(char **f, int n)
     if (!wait_for) return;
     wait_for--;
     stale -= stale > 0; other -= other > 0;
+    if (!strcmp(o, "key")) key_there = ok;
     if (!strcmp(o, "check-art")) { if (page == GRID) count[0] = 0; if (ok || !old) checked = unsorted = true; }
     if (old) { if (!wait_for && is == LOOKING) enter(IDLE); return; }
     if (!strcmp(o, "open")) {
@@ -641,6 +651,8 @@ static void art_ended(char **f, int n)
         else { wcscpy(count, L"The cover wasn't saved"); if (!note[0]) say(why); }
         saving = -1;
     } else if (!strcmp(o, "undo")) {
+        if (unfinished) all_anew();
+        else for (int i = nwere; i-- && were[i].nth == changes;) new_cover(were[i].folder);   /* also if it failed: some songs may be back */
         if (ok) {
             for (; !unfinished && nwere && were[nwere - 1].nth == changes; free(were[nwere].folder)) nwere--;
             if (!unfinished && changes) changes--;
@@ -651,8 +663,6 @@ static void art_ended(char **f, int n)
         enter(LOOKING);
     }
     if (!wait_for && (is == LOOKING || is == DOING)) enter(IDLE);
-        if (unfinished) all_anew();
-        else for (int i = nwere; i-- && were[i].nth == changes;) new_cover(were[i].folder);   /* also if it failed: some songs may be back */
 }
 static void art_hear(answer *a)
 {
@@ -690,6 +700,7 @@ static void art_hear(answer *a)
         c->n = atoi(f[1]); c->w = a->w; c->h = a->h; c->big = a->big; c->tiny = a->tiny; c->online = !now_ && !disk && !songs;
         a->big = a->tiny = NULL;
         lstrcpynW(c->from, now_ ? L"The cover now" : disk ? L"A picture on this computer" : songs ? L"Inside the songs" : dc ? L"Discogs" : mb ? L"MusicBrainz" : W(f[2]), N(c->from));
+        if (dc) strcpy(c->page, discogs_page(f + 6, n - 6));
         if (disk || c->online) lstrcpynW(c->more, W(disk && cut ? cut + 1 : f[3]), N(c->more));   /* a file's name, or the release in words: "1973, UK, Harvest" */
         if (now_) { used = nchoices - 1; if (chosen < 0) chosen = used; }
     } else if (a->own && !strcmp(f[0], "own") && atoi(f[1]) == album_turn && page == ALBUM && is != DOING && !loading) {
@@ -760,6 +771,7 @@ static void art_open(void)
     page = GRID; loading = true; step = -1; wait_for = 0; scrolled = 0;
     choices_free();
     wcscpy(head, L"Album Art"); wcscpy(count, L"Reading the folder");
+    ORDER("key", "discogs");   /* only whether there is one */
     ORDER("open", utf8(folder, f, sizeof f));
     enter(LOOKING);
 }
@@ -1030,6 +1042,19 @@ static void switches(view *v, box b)
     }
     para(v, b.x + 100, r.y + 96, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
 }
+static void discogs_link(view *v, box b, int arg, const char *page_)
+{
+    spot *s = spot_add(v, b, T_DISCOGS, arg, ROLE_BUTTON, L"Data provided by Discogs");
+    ink c = dark ? rgba(0.5f, 0.72f, 1, 1) : rgba(0.05f, 0.33f, 0.75f, 1);
+    lstrcpynW(s->tip, W(page_), N(s->tip));
+    float w = text_width(s->name, 12, MEDIUM);
+    text(v, b, s->name, 12, MEDIUM, CENTRE, c);
+    if (is_hot(v, T_DISCOGS, arg)) fill(v, at(b.x + (b.w - w) / 2, b.y + b.h - 3, w, 1), c);
+}
+static float discogs_says(view *v, float x, float y, float w)   /* how high it is; v NULL: only that */
+{
+    return para(v, x, y, w, L"This application uses Discogs\u2019 API but is not affiliated with, sponsored or endorsed by Discogs.", 11, REGULAR, LEFT, 0, fg(0.65f));
+}
 static void key_draw(view *v, box b)
 {
     static const wchar_t *const SAYS[] = { L"One moment\u2026", L"You haven't added a key yet.", L"You have a saved key. A new key replaces it.", L"The key works and is saved.", L"Discogs doesn't accept that key. Nothing was changed.", L"The key is saved, but Discogs can't be reached now to check it.", L"That didn't work. Please try again." };
@@ -1046,6 +1071,7 @@ static void key_draw(view *v, box b)
     button(v, at(x + w - 80, y + 230, 80, 32), T_KEY_BACK, L"Back", false);
     text(v, at(x, y + 276, w, 20), SAYS[key_is], 13, MEDIUM, LEFT, bad ? warn() : fg(1));
     para(v, x, y + 304, w, L"Windows saves the key with your other passwords. ETA sends it only to Discogs.", 12, REGULAR, LEFT, 2, fg(0.6f));
+    discogs_says(v, x, y + 346, w);
 }
 static void review(view *v, box b)
 {
@@ -1104,6 +1130,7 @@ static void grid_draw(view *v, box b)
 {
     static const wchar_t *const SHOW[] = { L"All", L"No Cover" };
     float x = b.x + 4;
+    if (key_there) { float h = discogs_says(NULL, 0, 0, b.w - 8); discogs_says(v, x, b.y + b.h - h + 8, b.w - 8); b.h -= h; }
     for (int i = 0; i < 2; i++) {
         box r = { x, b.y, i ? 88 : 48, 30 };
         spot *s = spot_add(v, r, T_SHOW, i, ROLE_RADIO, SHOW[i]);
@@ -1146,20 +1173,24 @@ static void album_draw(view *v, box b)
     if (cur >= narts) return;
     const art_album *a = &arts[cur];
     bool busy = is == DOING || loading;
-    float low = b.y + b.h - 92, x = b.x + 4, w = b.w - 8, m = b.y + 46;
+    float x = b.x + 4, w = b.w - 8, m = b.y + 46, under = 0;
+    if (key_there) { float h = discogs_says(NULL, 0, 0, w); discogs_says(v, x, b.y + b.h - h + 8, w); b.h -= h; }
+    float low = b.y + b.h - 92;
+    for (int i = 0; i < nchoices; i++) if (choices[i].page[0]) under = 20;   /* room for the link, also while another is chosen: nothing jumps */
     button_if(v, at(x, b.y, 74, 28), T_BACK, L"Back", false, !busy);
     text(v, at(x + 88, b.y - 3, w - 88, 20), a->title, 15, SEMIBOLD, LEFT, fg(1));
     text(v, at(x + 88, b.y + 16, w - 88, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
 
-    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 102), 400));
+    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 102 - under), 400));
     const choice *c = chosen >= 0 ? &choices[chosen] : NULL;
     box p = { x, m, side, side };
     bool none;
     picture *big = c ? c->big : !local_there && a->has && a->song ? cover(a->song, a->changed, true, &none) : NULL;
     if (big) draw_picture(v, big, p, 1); else waits(v, p);
     text(v, at(x, m + side + 4, side, 20), c ? chosen != used ? L"Not used yet" : a->doubt ? L"May be wrong" : L"The cover now" : !local_there ? L"" : nchoices ? L"No cover. Choose one" : L"No cover", 12, MEDIUM, CENTRE, a->doubt && c && chosen == used ? warn() : fg(0.8f));
-    button_if(v, at(x, m + side + 30, side, 32), T_USE, L"Use This Cover", true, c && chosen != used && !busy && !unfinished);
-    button_if(v, at(x, m + side + 70, side, 28), T_FILE, L"Choose File\u2026", false, !busy);
+    if (c && c->page[0]) discogs_link(v, at(x, m + side + 24, side, 20), chosen, c->page);
+    button_if(v, at(x, m + side + 30 + under, side, 32), T_USE, L"Use This Cover", true, c && chosen != used && !busy && !unfinished);
+    button_if(v, at(x, m + side + 70 + under, side, 28), T_FILE, L"Choose File\u2026", false, !busy);
 
     box l = { x + side + 14, m, w - side - 14, low - 14 - m };
     scroll_bar(v, at(l.x + l.w - 10, l.y, 10, l.h), &scrolled, all_high = 60 * (float)nchoices, T_SCROLL);
@@ -1230,6 +1261,7 @@ static void art_press(int id, int arg)
     } else if (busy) return;
     else if (id == T_BACK) { note[0] = 0; to_grid(); }
     else if (id == T_CHOICE && arg >= 0 && arg < nchoices) chosen = arg;
+    else if (id == T_DISCOGS && page == ALBUM && arg >= 0 && arg < nchoices && choices[arg].page[0]) discogs_open(choices[arg].page);
     else if (id == T_USE) use_cover();
     else if (id == T_SEARCH) search_online();
     else if (id == T_FILE) {
@@ -1282,6 +1314,7 @@ static void choose(void)
     if (n) { t[n] = NULL; ids[n++] = 0; }
     t[n] = L"Another Folder\u2026"; ids[n++] = 1;
     int r = menu(tidy_win, t, ids, n);
+    moved_last = false;   /* this may be another folder */
     if (r >= 10) lstrcpynW(folder, names[r - 10], N(folder));
     if (r == 1) {
         char **p = NULL;
@@ -1314,7 +1347,6 @@ void tidy_press(int id, int arg)
         if (arg < 0 || arg >= STEPS) break;
         on[arg] = !on[arg];
         set_setting(STEP[arg].key, on[arg]);
-    moved_last = false;   /* this may be another folder */
         if (is == IDLE) result[arg][0] = 0;
         break;
     case T_TICK: if (is == REVIEW && arg >= 0 && arg < nitems) items[arg].on = !items[arg].on; break;
