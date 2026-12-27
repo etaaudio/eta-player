@@ -45,9 +45,9 @@ enum Cover {
     static func hue(_ url: URL) async -> Double? { await of(url)?.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap(CoverHue.of) }
 
     private static func read(_ url: URL, _ most: Int = 160) async -> NSImage? {
-        if let d = SongTags(url, picture: true)?.picture, let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
+        if let d = SongTags(url, picture: true)?.picture, !SongTags.chosen(url), let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
         let tags = (try? await AVURLAsset(url: url).load(.metadata)) ?? []   // macOS knows some others
-        if let art = AVMetadataItem.metadataItems(from: tags, filteredByIdentifier: .commonIdentifierArtwork).first, let d = try? await art.load(.dataValue),
+        if let art = AVMetadataItem.metadataItems(from: tags, filteredByIdentifier: .commonIdentifierArtwork).first, let d = try? await art.load(.dataValue), !SongTags.chosen(url),
            let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
         let dir = url.deletingLastPathComponent()
         for n in ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg"] {
