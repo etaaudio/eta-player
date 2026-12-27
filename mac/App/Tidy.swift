@@ -248,6 +248,7 @@ import SwiftUI
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"
         case "unfinished": keepNote = true; note = "The last change didn't finish. Press Stop, then Undo Last Move."
         case "looks": count = "\(t(2)) of \(t(3)) albums"
+        case "again": count = "MusicBrainz is busy. Trying \(t(1)) again\u{2026}"
         case "twice":
             i.songs = n(2); i.head = relative(t(4)); i.sub = "\(songs(i.songs)), \(size(t(3))). Stays in \(relative(t(5)))"
             add(i)
