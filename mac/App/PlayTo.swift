@@ -37,7 +37,7 @@ struct HereCard: View {
             Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Convert and Dither")
-                    Text("Songs this device can't play get a sample rate and bit depth it has. All others stay bit-perfect.").font(.caption).foregroundStyle(.secondary)
+                    Text("Songs this device can't play get a sample rate and bit depth it has. All others stay bit-perfect at 100 % volume.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small)
             if convert {
