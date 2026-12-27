@@ -88,6 +88,15 @@ static inline bool rel_sum(const char *sums, const char *file, char out[65], cha
     }
     return false;
 }
+/* ETA's installer for Windows: with the beta driver on a PC that has it, if the release has that one, or else the normal one. */
+static inline bool rel_setup(const char *sums, const char *version, bool driver, char out[65], char name[100])
+{
+    for (int d = driver; d >= 0; d--) {
+        snprintf(name, 100, "ETA-%.38s-windows-setup%s.exe", version, d ? "-tester-driver" : "");
+        if (rel_sum(sums, name, out, name)) return true;
+    }
+    return false;
+}
 /* The same for the update file from GitHub's description of a release, for those without SHA256SUMS. In an asset the name comes before the digest. */
 static inline bool rel_described(const char *json, char out[65], char name[100])
 {

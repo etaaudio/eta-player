@@ -164,6 +164,7 @@ void small_press(int id);
 /* ---- system.c ---- */
 void keys_start(void);
 void keys_tell(void);
+bool has_driver(void);
 void update_check(void);
 void update_answer(LPARAM lp);
 void rx_check(const char *system, const char *version);   /* a newer version of the receiver's system; panel.c shows what comes of it */
