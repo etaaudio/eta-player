@@ -355,6 +355,7 @@ struct ContentView: View {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }
         .onChange(of: p.player == nil || p.paused ? nil : Set(p.tracks.map(\.url.path)), initial: true) { library.playing = $1 }   // the covers of other albums are looked at later
+        .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
         .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; SmallPlayer.shared.p = p; WidgetFeed.shared.p = p }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
     }
@@ -381,7 +382,7 @@ struct ContentView: View {
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
         LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, search: finding ? nil : { finding = true })
-            .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: nil).padding(.horizontal, 28).padding(.bottom, 16) }
+            .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: nil, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
@@ -487,6 +488,12 @@ struct ContentView: View {
     /// A click on empty space: from the playlist or an open album to the library's covers.
     func toCovers() { withAnimation(browsing && !still ? .easeOut(duration: 0.2) : nil) { library.opened = nil }; browsing = true }
 
+    /// From the song that plays to its album in the library; nil if it isn't there.
+    var toPlaying: (() -> Void)? {
+        guard let song = current?.url.path, library.album(with: song) != nil else { return nil }
+        return { if library.show(song: song) { browsing = true } }
+    }
+
     /// One song. An album alone has numbers, a mixed list the covers and the albums.
     func row(_ i: Int, _ t: Track, mixed: Bool) -> some View {
         let now = t.id == current?.id
@@ -526,7 +533,7 @@ struct ContentView: View {
             }
         }
         .listStyle(.inset).scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow).padding(.horizontal, 28).padding(.bottom, 16) }
+        .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
         .contextMenu(forSelectionType: Track.ID.self) { actions($0) } primaryAction: { play($0) }   // double-click
         .onDeleteCommand { p.remove(sel) }
         .dropDestination(for: URL.self) { u, _ in drop(u); return true } isTargeted: { dropping = $0 }
@@ -794,6 +801,7 @@ struct Wash: View {
 struct NowPlaying: View {
     @ObservedObject var p: Player
     let track: Track?, selected: Int?
+    var show: (() -> Void)?   // the way to its album
     @State private var scrub: Double?
     @AppStorage("albumArt") private var art = true
 
@@ -811,10 +819,7 @@ struct NowPlaying: View {
             if art { Button { SmallPlayer.shared.show() } label: { CoverView(url: track?.url, side: 40) }.buttonStyle(.plain).help("Small player").accessibilityLabel("Small Player") }
             VStack(spacing: 1) {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(track?.title ?? pl?["track"] as? String ?? "Not Playing").fontWeight(.semibold)
-                        Text([track?.artist, track?.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")).font(.callout)
-                    }
+                    if let show { Button(action: show) { names.contentShape(Rectangle()) }.buttonStyle(.plain).help("Show the album that plays") } else { names }
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 0) {
                         Text("\(mmss(scrub ?? pos)) / \(mmss(dur))").monospacedDigit()
@@ -831,6 +836,13 @@ struct NowPlaying: View {
             }
         }
         .padding(.leading, 26).padding(.trailing, 30).frame(height: 66).frame(maxWidth: 860).modifier(Floating())
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(track?.title ?? p.player?["track"] as? String ?? "Not Playing").fontWeight(.semibold)
+            Text([track?.artist, track?.album].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")).font(.callout)
+        }
     }
 }
 

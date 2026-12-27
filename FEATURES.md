@@ -30,6 +30,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | Small player | yes | yes |
+| The song's name in the player opens its album; the song and its album are marked in the library | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
