@@ -132,6 +132,43 @@ static void gradient(view *v, box b, float r, const D2D1_GRADIENT_STOP *s, int n
 void round_down(view *v, box b, float r, ink top, ink bottom) { D2D1_GRADIENT_STOP s[] = { { 0, top }, { 1, bottom } }; gradient(v, b, r, s, 2, false); }
 void round_across(view *v, box b, float r, const D2D1_GRADIENT_STOP *s, int n) { gradient(v, b, r, s, n, true); }
 void circle(view *v, float x, float y, float r, ink c) { D2D1_ELLIPSE e = { { x, y }, r, r }; ID2D1RenderTarget_FillEllipse(v->t, &e, with(v, c)); }
+/* Direct2D has no gradient that goes round: a picture of it, made once for each size and window. */
+static float along(const float (*s)[2], double p) { while (s[1][0] < p) s++; return s[0][1] + (s[1][1] - s[0][1]) * (float)((p - s[0][0]) / (s[1][0] - s[0][0])); }
+void wheel_pixels(uint8_t *px, int side)
+{
+    static const struct { int at; uint32_t c; } S[] = { { 0, 0xb9e27c }, { 20, 0x45cd9c }, { 50, 0x43c0c4 }, { 82, 0x2f8cff }, { 112, 0x5a66ee }, { 138, 0x7d4fc4 }, { 168, 0xff2f9c }, { 204, 0xff3030 }, { 248, 0xff7a2a }, { 280, 0xffb02e }, { 314, 0xffe92e }, { 360, 0xb9e27c } };
+    static const float LIGHT[][2] = { { 0, 1 }, { 0.09f, 0.82f }, { 0.34f, 0.42f }, { 0.64f, 0.08f }, { 0.82f, 0 }, { 1, 0.28f }, { 9, 0.28f } };
+    double r = side / 2.0;
+    for (int i = 0; i < side * side; i++) {
+        double x = i % side + 0.5 - r, y = i / side + 0.5 - r, d = sqrt(x * x + y * y), a = atan2(x, -y) * 57.29577951308232, in = fmin(fmax(r - d + 0.5, 0), 1);
+        int k = 0;
+        if (a < 0) a += 360;
+        while (k < (int)N(S) - 2 && S[k + 1].at < a) k++;
+        double f = (a - S[k].at) / (S[k + 1].at - S[k].at), w = along(LIGHT, d / r);
+        for (int c = 0; c < 3; c++) { double p = (S[k].c >> 8 * c) & 255, q = (S[k + 1].c >> 8 * c) & 255, m = p + (q - p) * f; px[4 * i + c] = (uint8_t)((m + (255 - m) * w) * in + 0.5); }
+        px[4 * i + 3] = (uint8_t)(255 * in + 0.5);
+    }
+}
+void wheel(view *v, float x, float y, float r)
+{
+    static ID2D1Bitmap *b;
+    static unsigned on;
+    static int had;
+    int side = (int)(2 * r * v->dpi / 96 + 0.5f);
+    if (!b || on != v->target || had != side) {
+        uint8_t *px = malloc((size_t)side * (size_t)side * 4);
+        if (b) { ID2D1Bitmap_Release(b); b = NULL; }
+        if (!px) return;
+        wheel_pixels(px, side);
+        D2D1_BITMAP_PROPERTIES q = { { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED }, 96, 96 };
+        if (FAILED(ID2D1RenderTarget_CreateBitmap(v->t, ((D2D1_SIZE_U){ (UINT32)side, (UINT32)side }), px, (UINT32)side * 4, &q, &b))) b = NULL;
+        free(px);
+        on = v->target; had = side;
+        if (!b) return;
+    }
+    D2D1_RECT_F d = { x - r, y - r, x + r, y + r };
+    ID2D1RenderTarget_DrawBitmap(v->t, b, &d, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, NULL);
+}
 void ring(view *v, float x, float y, float r, float w, ink c) { D2D1_ELLIPSE e = { { x, y }, r - w / 2, r - w / 2 }; ID2D1RenderTarget_DrawEllipse(v->t, &e, with(v, c), w, NULL); }
 /* Layers of a little black each: Direct2D's blur needs a newer kind of target. */
 void shadow(view *v, box b, float r, float size, float down, float dark)
