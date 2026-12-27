@@ -153,26 +153,28 @@ static void drop(view *v, ink c, float x, float y, float r)
 
 /* ---- the orders ---- */
 
-static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format" };
-static float orders_x, order_held = -1;
+static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format", L"Artist" };
+enum { ARTIST_ = 4 };   /* its place on the slider: shows Artist or Date */
+static float orders_x, W_ = 68, order_held = -1;   /* W_: how wide each is */
 order half = BY_TEMPO;
-bool covers_order(view *v, float x, float y)
+bool covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
-    enum { W_ = 68 };
+    W_ = fminf(68, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
     if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
-    round_box(v, at(x, y, 4 * W_ + 6, 34), 17, fg(0.09f));
+    round_box(v, at(x, y, N(ORDERS) * W_ + 6, 34), 17, fg(0.09f));
     bool both = sort_by == BY_BOTH && order_held < 0;
-    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, (float)(both ? BY_GENRE : sort_by == BY_KEY ? BY_TEMPO : sort_by) * W_, 0.3);
-    if (order_held >= 0) { kx = fminf(fmaxf(order_held - orders_x - W_ / 2, 0), 3 * W_); gx.at = gx.from = gx.to = kx; }
+    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, (float)(both ? BY_GENRE : sort_by == BY_KEY ? BY_TEMPO : sort_by >= BY_ARTIST ? ARTIST_ : sort_by) * W_, 0.3);
+    if (order_held >= 0) { kx = fminf(fmaxf(order_held - orders_x - W_ / 2, 0), ARTIST_ * W_); gx.at = gx.from = gx.to = kx; }
     round_box(v, at(orders_x + kx, y + 3, w, 28), 14, dark ? grey(1, 0.24f) : grey(1, 1));
-    for (int i = 0; i < 4; i++) {
-        bool on = (int)sort_by == i || (sort_by == BY_KEY && i == BY_TEMPO) || (sort_by == BY_BOTH && i >= BY_GENRE);
-        const wchar_t *name = i == BY_TEMPO && half == BY_KEY ? L"Key" : ORDERS[i];
+    for (int i = 0; i <= ARTIST_; i++) {
+        bool on = i == ARTIST_ ? sort_by >= BY_ARTIST : (int)sort_by == i || (sort_by == BY_KEY && i == BY_TEMPO) || (sort_by == BY_BOTH && i >= BY_GENRE);
+        const wchar_t *name = i == ARTIST_ && sort_by == BY_DATE ? L"Date" : i == BY_TEMPO && half == BY_KEY ? L"Key" : ORDERS[i];
         spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
-        if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click for genre and format");
+        if (i == ARTIST_) wcscpy(s->tip, L"Double-click for the date of release");
+        else if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click for genre and format");
         else if (i == BY_TEMPO && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
         text(v, s->b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
@@ -225,7 +227,9 @@ static const wchar_t *facts(const album *a, wchar_t *out, size_t cap)
     if (a->genre[0] || sort_by == BY_GENRE || sort_by == BY_BOTH) ADD(L"%ls", a->genre[0] ? W(a->genre) : L"No genre");
     if (a->bpm > 0) ADD(L"%ls%d BPM", a->heard ? L"\u2248 " : L"", (int)(a->bpm + 0.5)); else ADD(L"No tempo");
     if (a->l.known) ADD(L"%ls", W(look_name(a->l)));
-    if (a->year) ADD(L"%d", a->year);
+    if (sort_by == BY_DATE && a->year) { char d[24]; eta_date_name(a->year, a->day, d); ADD(L"%ls", W(d)); }
+    else if (sort_by == BY_DATE) ADD(L"No date");
+    else if (a->year) ADD(L"%d", a->year);
 #undef ADD
     return out;
 }
@@ -276,7 +280,7 @@ static void strip_draw(view *v, box b)
     box r = at(b.x, b.y + 5, b.w, 22);
     float room = b.w - 2 * END, mid = b.y + 16;
     /* Each album has the same share: by format, also within genres, in the colour of its sample rate, by tempo and by key in that of its key, by colour and genre in that of its cover. */
-    bool keyed = false, heard = sort_by == BY_TEMPO || sort_by == BY_KEY, each = sort_by == BY_COLOUR || sort_by == BY_GENRE;
+    bool keyed = false, heard = sort_by == BY_TEMPO || sort_by == BY_KEY, each = sort_by == BY_COLOUR || sort_by == BY_GENRE || sort_by >= BY_ARTIST;
     for (int i = 0; i < nrow && heard; i++) keyed |= row[i]->key >= 0;
     if (heard && !keyed) each = true;   /* until the first key is heard */
     double a = -1, z = 2;
@@ -866,7 +870,7 @@ void covers_click(view *v, int id, int arg, bool twice)
     case C_ORDER:
         if (twice && arg == BY_TEMPO) break;   /* its first click did it */
         if (arg == BY_TEMPO && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
-        set_order(twice && arg >= BY_GENRE ? BY_BOTH : arg);
+        set_order(arg == ARTIST_ ? twice ? BY_DATE : BY_ARTIST : twice && arg >= BY_GENRE ? BY_BOTH : arg);
         break;
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
@@ -928,7 +932,7 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
     }
     if (id == C_ORDER) {
         if (phase == MOVE && moved) order_held = x;
-        if (phase == RELEASE && order_held >= 0) { int o = (int)((order_held - orders_x) / 68); order_held = -1; o = o < 0 ? 0 : o > 3 ? 3 : o; if (o != arg) set_order(o); }
+        if (phase == RELEASE && order_held >= 0) { int o = (int)((order_held - orders_x) / W_); order_held = -1; o = o < 0 ? 0 : o > ARTIST_ ? ARTIST_ : o; if (o != arg) set_order(o == ARTIST_ ? BY_ARTIST : o); }
         redraw();
     }
     if (id == C_STRIP && slab.n) {

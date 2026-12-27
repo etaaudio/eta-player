@@ -143,7 +143,7 @@ extern bool finding;
 void covers_news(news *n);
 void covers_doing(wchar_t *text);
 void covers_draw(view *v, box b, float below);       /* below: how much of its end the player covers */
-bool covers_order(view *v, float x, float y);
+bool covers_order(view *v, float x, float y, float right);
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 bool covers_wheel(float x, float y, float notches);

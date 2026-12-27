@@ -617,8 +617,8 @@ static void bar(view *v)
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
     segment(v, at(101, 12, 82, 28), P_LIBRARY, L"Library", browsing);
-    if (browsing) covers_order(v, 198, 9);
     float x = pill_right() - 132 - 12;
+    if (browsing) covers_order(v, 198, 9, x - 3 * 38 - 8);
     static const wchar_t *const NAMES[] = { L"More", L"Add files or folders", L"Search your music (Ctrl+F)" };
     int ids[] = { P_MORE, browsing ? P_FOLDERS : P_ADD, P_SEARCH };
     wchar_t codes[] = { 0xE712, browsing ? 0xE8B7 : 0xE710, 0xE721 };
@@ -1131,7 +1131,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     art = setting(L"art", 1);
     browsing = setting(L"library", 0);
     sort_by = (order)setting(L"order", BY_TEMPO);
-    if (sort_by < BY_COLOUR || sort_by > BY_KEY) sort_by = BY_TEMPO;
+    if (sort_by < BY_COLOUR || sort_by > BY_DATE) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
     out_start();

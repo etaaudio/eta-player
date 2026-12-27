@@ -212,7 +212,7 @@ static void test_same_cover(void)
     static char OLD[] = "ETA library 1\nF\t/m\nS\t/m/a/1\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tFLAC\t44100\t16\t2\nL\t/m/a\tb\t0.5\t0.5\t1\nend\n";
     f = fmemopen(OLD, sizeof OLD - 1, "rb"); c = (keep){ 0 }; assert(keep_load(&c, f)); fclose(f);
     y = *map_at(&c.looks, "/m/a\nb", false);
-    assert(((song *)*map_at(&c.songs, "/m/a/1", false))->key == UNHEARD && y->l.known && !y->has);
+    assert(((song *)*map_at(&c.songs, "/m/a/1", false))->key == UNHEARD && ((song *)*map_at(&c.songs, "/m/a/1", false))->day == UNDATED && y->l.known && !y->has);
     end(&c);
     printf("ok   library: albums with the same cover are one\n");
 }
@@ -303,7 +303,7 @@ static void test_key(void)   /* I, IV, V, I in every one, a little out of tune *
 /* The songs of eta-library's answers.txt, which the Mac is tested with too. */
 static void test_answers(void)
 {
-    static const char *const O[] = { [BY_COLOUR] = "color", [BY_TEMPO] = "tempo", [BY_GENRE] = "genre", [BY_FORMAT] = "format", [BY_BOTH] = "both", [BY_KEY] = "key" };
+    static const char *const O[] = { [BY_COLOUR] = "color", [BY_TEMPO] = "tempo", [BY_GENRE] = "genre", [BY_FORMAT] = "format", [BY_BOTH] = "both", [BY_KEY] = "key", [BY_ARTIST] = "artist", [BY_DATE] = "date" };
     FILE *in = fopen("eta-library/tests/answers.txt", "rb");
     keep k = { 0 };
     shelf *s = NULL;
@@ -319,7 +319,7 @@ static void test_answers(void)
         snprintf(said, sizeof said, "%s", line);
         while (p && nf < 16) { f[nf++] = p; if ((p = strchr(p, '|'))) *p++ = 0; }
         if (nf == 16 && !strcmp(f[0], "song")) {
-            tags t = { .title = f[2], .artist = f[3], .album = f[4], .album_artist = f[5], .genre = f[6], .composer = f[7], .year = atoi(f[8]), .track = atoi(f[9]), .seconds = atof(f[10]), .bpm = atof(f[11]), .f = { .rate = atoi(f[14]), .bits = atoi(f[15]), .channels = 2 } };
+            tags t = { .title = f[2], .artist = f[3], .album = f[4], .album_artist = f[5], .genre = f[6], .composer = f[7], .year = eta_date(f[8]) / 10000, .day = eta_date(f[8]) % 10000, .track = atoi(f[9]), .seconds = atof(f[10]), .bpm = atof(f[11]), .f = { .rate = atoi(f[14]), .bits = atoi(f[15]), .channels = 2 } };
             snprintf(t.f.kind, sizeof t.f.kind, "%s", f[13]); snprintf(path, sizeof path, "/m/%s", f[1]);
             song *w = song_new(path, 0, &t, false), *h = song_heard(w, 0, atoi(f[12]));
             song_drop(w); keep_put(&k, h);
