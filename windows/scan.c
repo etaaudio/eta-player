@@ -6,7 +6,7 @@
 #include <shlwapi.h>
 
 typedef struct { char *path; double changed; } file;
-typedef struct { file *f; int n, cap; char **unread; int nunread; } files;   /* unread: folders that couldn't be listed: what was known of them stays */
+typedef struct { file *f; int n, cap; char **unread; int nunread; map beside; } files;   /* unread: folders that couldn't be listed: what was known of them stays; beside: for cover_look, of each folder that was */
 
 static double seconds_of(FILETIME t) { return (double)(((ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime) / 10000) / 1000; }   /* whole ms, as library.txt keeps it: else every start reads all songs again */
 double changed_at(const char *path)
@@ -28,7 +28,7 @@ static void put_file(files *o, const char *path, double changed)
     }
     if ((o->f[o->n].path = _strdup(path))) o->f[o->n++].changed = changed;
 }
-static void files_free(files *o) { for (int i = 0; i < o->n; i++) free(o->f[i].path); for (int i = 0; i < o->nunread; i++) free(o->unread[i]); free(o->f); free(o->unread); memset(o, 0, sizeof *o); }
+static void files_free(files *o) { for (int i = 0; i < o->n; i++) free(o->f[i].path); for (int i = 0; i < o->nunread; i++) free(o->unread[i]); free(o->f); free(o->unread); map_free(&o->beside); memset(o, 0, sizeof *o); }
 
 /* A folder's music, in Explorer's order. Hidden folders, @eaDir (a Synology's own copies) and links are left out: a link could lead round in a circle. */
 static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *stop)
@@ -39,11 +39,13 @@ static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *s
     int n = 0, cap = 0;
     if (deep > 40 || (stop && *stop) || swprintf(p, N(p), L"%ls\\*", dir) < 0) return;
     WIN32_FIND_DATAW d;
+    uint64_t beside = NO_COVER_FILES;
     HANDLE h = FindFirstFileExW(p, FindExInfoBasic, &d, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
     DWORD err = 0;
     if (h != INVALID_HANDLE_VALUE) {
         do {
             bool sub = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+            for (int i = 0; i < 5; i++) if (!_wcsicmp(d.cFileName, COVER_FILES[i])) beside += (uint64_t)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime;
             if (d.cFileName[0] == '.' || !wcscmp(d.cFileName, L"@eaDir") || (d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) || (sub && (d.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && d.dwReserved0 != IO_REPARSE_TAG_CLOUD)) continue;
             if (!sub && !is_music(utf8(d.cFileName, u, sizeof u))) continue;
             if (n == cap) { entry *t = realloc(e, (size_t)(cap ? 2 * cap : 64) * sizeof *t); if (!t) break; e = t; cap = cap ? 2 * cap : 64; }
@@ -56,6 +58,7 @@ static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *s
         char **t = realloc(o->unread, (size_t)(o->nunread + 1) * sizeof *t);
         if (t) { o->unread = t; if ((t[o->nunread] = _strdup(utf8(dir, u, sizeof u)))) o->nunread++; }
     }
+    else { void **v = map_at(&o->beside, utf8(dir, u, sizeof u), true); if (v) *v = (void *)(uintptr_t)beside; }
     if (n) qsort(e, (size_t)n, sizeof *e, by_name);
     for (int i = 0; i < n; i++) {
         if (swprintf(p, N(p), L"%ls\\%ls", dir, e[i].name) < 0) continue;   /* longer than anything of ours takes */
@@ -250,6 +253,16 @@ static void listen_for_keys(const shelf *s)
     free(todo);
 }
 
+static uint64_t beside(files *all, const char *song)   /* for cover_look; 0: its folder wasn't read */
+{
+    char dir[3 * LONG_PATH];
+    snprintf(dir, sizeof dir, "%s", song);
+    char *cut = strrchr(dir, '\\');
+    if (cut) *cut = 0;
+    void **v = map_at(&all->beside, dir, false);
+    return v ? (uint64_t)(uintptr_t)*v : 0;
+}
+
 static void look_through(int what)
 {
     files all = { 0 };
@@ -291,14 +304,19 @@ static void look_through(int what)
     if (some || nmissing) publish();
 
     shelf *s = shelf_parts(&K);
+    int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
         uint8_t px[24 * 24 * 4];
         eta_seen e;
         const char *first = s->a[i].songs[0]->path;
+        double date = s->a[i].songs[0]->changed;
+        uint64_t by = beside(&all, first);
         void **l = map_at(&K.looks, s->a[i].id, false);
-        if (l && *l && !map_at(&fresh, s->a[i].id, false) && !(what && !((sight *)*l)->l.known) && !(((sight *)*l)->l.known && !((sight *)*l)->has)) continue;   /* known, but from before there were small ones: once more */
+        if (l && *l && (failed > 2 || sample_there(first, date, by)) && !map_at(&fresh, s->a[i].id, false) && !(what && !((sight *)*l)->l.known) && !(((sight *)*l)->l.known && !((sight *)*l)->has)) continue;   /* known, but from before there were small ones: once more */
         if (GetFileAttributesW(wide(first, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;   /* its folder is away */
-        bool is = cover_look(first, s->a[i].songs[0]->changed, px);
+        bool is = cover_look(first, date, by, px), kept = sample_there(first, date, by);
+        failed = kept ? 0 : failed + 1;
+        if (!is && !kept && l && *l) continue;   /* its folder went away just now */
         if (is) eta_look(px, 2, &e);
         keep_look(&K, s->a[i].id, is ? (look){ e.hue, e.light, true } : (look){ -1, 0, false }, is ? e.small : NULL);
         unsaved = some = true;
@@ -308,12 +326,13 @@ static void look_through(int what)
     if (unsaved) save();
     some = false;
     shelf *row = shelf_make(&K, is_gone, NULL);   /* as the window has it: albums put together may begin with another song */
-    for (int i = 0, failed = 0; i < row->n && !stop && failed < 3; i++) {   /* samples that are missing: an index from before them. failed: one after the other, so the disk is full: don't read every cover for nothing */
+    for (int i = 0; i < row->n && !stop && failed < 3; i++) {   /* their samples */
         uint8_t px[24 * 24 * 4];
         const song *g = row->a[i].songs[0];
-        if (g->changed < 0 || sample_there(g->path, g->changed) || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-        cover_look(g->path, g->changed, px);
-        failed = sample_there(g->path, g->changed) ? 0 : failed + 1;
+        uint64_t by = beside(&all, g->path);
+        if (g->changed < 0 || sample_there(g->path, g->changed, by) || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
+        cover_look(g->path, g->changed, by, px);
+        failed = sample_there(g->path, g->changed, by) ? 0 : failed + 1;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, row->n); doing(t); shown = GetTickCount64(); }
     }
     shelf_free(row);

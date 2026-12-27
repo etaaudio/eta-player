@@ -268,11 +268,32 @@ static HANDLE wake[2];        /* for samples; for the music folders */
 static HWND tell_wnd;
 static UINT tell_msg;
 
-uint8_t *cover_file(const char *song, size_t *n)
+const wchar_t *const COVER_FILES[5] = { L"cover.jpg", L"cover.png", L"folder.jpg", L"folder.png", L"front.jpg" };
+
+/* chosen: only if it was chosen in Album Art. */
+static uint8_t *whole_file(const wchar_t *p, bool chosen, size_t *n)
 {
-    static const wchar_t *const NAMES[] = { L"cover.jpg", L"cover.png", L"folder.jpg", L"folder.png", L"front.jpg" };
+    uint8_t mark[65], *b = NULL;
+    FILE *f = _wfopen(p, L"rb");
+    if (!f) return NULL;
+    if (!chosen || eta_chosen_cover(mark, fread(mark, 1, sizeof mark, f))) {
+        fseek(f, 0, SEEK_END);
+        long l = ftell(f);
+        rewind(f);
+        b = l > 0 && l < 64 << 20 ? malloc((size_t)l) : NULL;
+        if (b && fread(b, 1, (size_t)l, f) != (size_t)l) { free(b); b = NULL; }
+        *n = (size_t)l;
+    }
+    fclose(f);
+    return b;
+}
+/* files: false if the scan knows that none of COVER_FILES is there. */
+static uint8_t *cover_of(const char *song, size_t *n, bool files)
+{
     wchar_t p[LONG_PATH], q[LONG_PATH + 20];
     char ext[12];
+    uint8_t *in = NULL, *b = NULL;
+    size_t nin = 0;
     wide(song, p, N(p));
     ext_of(song, ext, sizeof ext);
     FILE *f = _wfopen(p, L"rb");
@@ -280,28 +301,19 @@ uint8_t *cover_file(const char *song, size_t *n)
         tags t;
         eta_tags_read(f, ext, true, &t);
         fclose(f);
-        if (t.npic > 64) {   /* fewer bytes are no picture: go on to the files */
-            uint8_t *b = t.pic; *n = t.npic; t.pic = NULL; eta_tags_free(&t); return b;
-        }
+        if (t.npic > 64) { in = t.pic; nin = t.npic; t.pic = NULL; }   /* fewer bytes are no picture: go on to the files */
         eta_tags_free(&t);
     }
     wchar_t *cut = wcsrchr(p, L'\\');
-    if (!cut) return NULL;
-    cut[1] = 0;
-    for (size_t i = 0; i < N(NAMES); i++) {
-        swprintf(q, N(q), L"%ls%ls", p, NAMES[i]);
-        if (!(f = _wfopen(q, L"rb"))) continue;
-        fseek(f, 0, SEEK_END);
-        long l = ftell(f);
-        uint8_t *b = l > 0 && l < 64 << 20 ? malloc((size_t)l) : NULL;
-        rewind(f);
-        bool ok = b && fread(b, 1, (size_t)l, f) == (size_t)l;
-        fclose(f);
-        if (ok) { *n = (size_t)l; return b; }
-        free(b);
+    if (cut) cut[1] = 0;
+    for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b; i++) {   /* before the one inside the song goes only a chosen one */
+        swprintf(q, N(q), L"%ls%ls", p, COVER_FILES[i]);
+        b = whole_file(q, in, n);
     }
-    return NULL;
+    if (b) free(in); else if ((b = in)) *n = nin;
+    return b;
 }
+uint8_t *cover_file(const char *song, size_t *n) { return cover_of(song, n, true); }
 
 static bool scale(IWICImagingFactory *f, IWICBitmapSource *from, int w, int h, uint8_t *out)
 {
@@ -376,7 +388,21 @@ static wchar_t *sample_file(const char *name, wchar_t *out)
     return app_file(w, out);
 }
 static wchar_t *sample_of(const char *song, double changed, wchar_t *out) { char name[SAMPLE_NAME]; sample_name(song, changed, name); return sample_file(name, out); }
-bool sample_there(const char *song, double changed) { wchar_t p[LONG_PATH]; return !samples_here() || GetFileAttributesW(sample_of(song, changed, p)) != INVALID_FILE_ATTRIBUTES; }
+/* A sample's own date is `beside`: so a cover.jpg that comes, changes or goes is noticed, though the song's date stays. */
+bool sample_there(const char *song, double changed, uint64_t beside)
+{
+    wchar_t p[LONG_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (!samples_here()) return true;
+    return GetFileAttributesExW(sample_of(song, changed, p), GetFileExInfoStandard, &d) && (!beside || beside == ((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime));
+}
+static void sample_date(const wchar_t *p, uint64_t beside)
+{
+    FILETIME t = { (DWORD)beside, (DWORD)(beside >> 32) };
+    HANDLE h = CreateFileW(p, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) { SetFileTime(h, NULL, NULL, &t); CloseHandle(h); }
+}
+
 
 /* The whole file with its tail, if it is as it was written. n 0: only a tail, for an album without a cover, so that nothing looks for one in the music folder at each start. */
 static uint8_t *sample_read(const wchar_t *path, size_t *n, tail *t)
@@ -471,7 +497,7 @@ static bool renew(const char *song, double changed, const uint8_t *file, size_t 
     tail t = { 0 };
     size_t l;
     if (!s->px && !readable(song)) return false;
-    if (samples_here() && (add || sample_there(song, changed))) {
+    if (samples_here() && (add || sample_there(song, changed, 0))) {
         uint8_t *b = sample_read(sample_of(song, changed, p), &l, &t);
         if (!b || t.of != s->of) {
             shrunk own = { 0 };
@@ -488,12 +514,13 @@ static bool renew(const char *song, double changed, const uint8_t *file, size_t 
     return true;
 }
 
-bool cover_look(const char *song, double changed, uint8_t out[24 * 24 * 4])
+bool cover_look(const char *song, double changed, uint64_t beside, uint8_t out[24 * 24 * 4])
 {
     size_t n = 0;
-    uint8_t *f = cover_file(song, &n);
+    uint8_t *f = cover_of(song, &n, beside != NO_COVER_FILES);
     shrunk s = shrunk_of(f, n, SMALL, out);
-    renew(song, changed, f, n, &s, &s, true);
+    wchar_t p[LONG_PATH];
+    if (renew(song, changed, f, n, &s, &s, true) && beside && samples_here()) sample_date(sample_of(song, changed, p), beside);
     bool is = s.px;
     free(f); free(s.px);
     return is;
