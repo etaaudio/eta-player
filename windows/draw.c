@@ -1,7 +1,7 @@
 /* Direct2D, DirectWrite and WIC: see draw.h. SPDX-License-Identifier: MIT */
 #include "draw.h"
 static const IID DWRITE_FACTORY = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48 } };   /* mingw's libraries have none */
-#include "tags.h"
+#include "LibraryCore.h"
 #include "library.h"
 #include "util.h"
 #include <math.h>
@@ -236,10 +236,10 @@ uint8_t *cover_file(const char *song, size_t *n)
     FILE *f = _wfopen(p, L"rb");
     if (f) {
         tags t;
-        tags_read(f, ext, true, &t);
+        eta_tags_read(f, ext, true, &t);
         fclose(f);
-        if (t.npic) { uint8_t *b = t.pic; *n = t.npic; t.pic = NULL; tags_free(&t); return b; }
-        tags_free(&t);
+        if (t.npic) { uint8_t *b = t.pic; *n = t.npic; t.pic = NULL; eta_tags_free(&t); return b; }
+        eta_tags_free(&t);
     }
     wchar_t *cut = wcsrchr(p, L'\\');
     if (!cut) return NULL;
@@ -320,7 +320,7 @@ static DWORD WINAPI reader(void *arg)
         int w = 0, h = 0, tw, th;
         uint8_t *f = song ? cover_file(song, &n) : NULL, *px = f ? shrink(f, n, p->side, false, &w, &h) : NULL, *tiny = px ? shrink(f, n, 24, true, &tw, &th) : NULL;
         EnterCriticalSection(&mu);
-        p->px = px; p->w = w; p->h = h; p->hue = !px ? 2 : tiny ? hue_of(tiny, 24 * 24) : -1; p->state = px ? THERE : NONE;
+        p->px = px; p->w = w; p->h = h; p->hue = !px ? 2 : tiny ? eta_hue(tiny, 24 * 24, 2) : -1; p->state = px ? THERE : NONE;
         LeaveCriticalSection(&mu);
         free(tiny); free(f); free(song);
         PostMessageW(tell_wnd, tell_msg, 0, 0);

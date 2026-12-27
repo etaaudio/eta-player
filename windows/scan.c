@@ -72,11 +72,11 @@ song *read_song(const char *path, double changed)
     memset(&t, 0, sizeof t);
     ext_of(path, ext, sizeof ext);
     FILE *f = _wfopen(wide(path, w, N(w)), L"rb");
-    if (f) { tags_read(f, ext, false, &t); fclose(f); }
+    if (f) { eta_tags_read(f, ext, false, &t); fclose(f); }
     if (f && !t.f.kind[0] && is_mf(path)) for (int i = 0; ext[i] && i < 7; i++) t.f.kind[i] = (char)toupper((unsigned char)ext[i]);   /* AAC, WMA: only Windows can read those */
-    tags_from_name(path, &t);
+    eta_tags_from_name(path, &t);
     song *s = song_new(path, f ? changed : -1, &t, false);   /* -1: read it again next time */
-    tags_free(&t);
+    eta_tags_free(&t);
     return s;
 }
 
@@ -291,14 +291,15 @@ static void look_through(int what)
 
     shelf *s = shelf_parts(&K);
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
-        uint8_t px[24 * 24 * 4], small[THUMB];
+        uint8_t px[24 * 24 * 4];
+        eta_seen e;
         const char *first = s->a[i].songs[0]->path;
         void **l = map_at(&K.looks, s->a[i].id, false);
         if (l && *l && !map_at(&fresh, s->a[i].id, false) && !(what && !((sight *)*l)->l.known) && !(((sight *)*l)->l.known && !((sight *)*l)->has)) continue;   /* known, but from before there were small ones: once more */
         if (GetFileAttributesW(wide(first, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;   /* its folder is away */
         bool is = cover_look(first, px);
-        if (is) small_of(px, small);
-        keep_look(&K, s->a[i].id, is ? look_of(px, 24 * 24) : (look){ -1, 0, false }, is ? small : NULL);
+        if (is) eta_look(px, 2, &e);
+        keep_look(&K, s->a[i].id, is ? (look){ e.hue, e.light, true } : (look){ -1, 0, false }, is ? e.small : NULL);
         unsaved = some = true;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
     }

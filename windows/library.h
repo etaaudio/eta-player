@@ -1,14 +1,18 @@
 /* The music library: songs, albums, and how they are searched and sorted, as the Mac's (eta-library's Albums.swift). Nothing here opens a music file or
- * draws, so tests/test_library.c runs it anywhere. Text is UTF-8. SPDX-License-Identifier: MIT */
+ * draws, so tests/test_library.c runs it anywhere. What a file says, how a song sounds, the order, a search's terms and which covers are the same: eta-library's
+ * LibraryCore.h, for both players. Text is UTF-8. SPDX-License-Identifier: MIT */
 #ifndef LIBRARY_H
 #define LIBRARY_H
-#include "tags.h"
+#include "LibraryCore.h"
+
+typedef eta_sound sound;
+typedef eta_tags tags;
 
 #define NEL(a) (sizeof(a) / sizeof *(a))
 
 /* What a cover looks like. hue 0 to 1, below 0: black, white or grey. known: there is a cover. */
 typedef struct { double hue, light; bool known; } look;
-enum { SPOTS = 12, THUMB = SPOTS * SPOTS * 3 };   /* a cover as 12 x 12 spots of red, green and blue, to know it again */
+enum { THUMB = ETA_SPOTS };   /* a cover as 12 x 12 spots of red, green and blue, to know it again */
 typedef struct { look l; bool has; uint8_t small[THUMB]; } sight;   /* has: small is there; an index from before doesn't have it */
 
 /* Never changed once made: the thread that reads folders and the window share them. One block of memory, counted. */
@@ -63,13 +67,12 @@ int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or 
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);
 
-typedef enum { BY_COLOUR, BY_TEMPO, BY_GENRE, BY_FORMAT, BY_BOTH } order;
+typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
 const char *look_name(look l);
 
 /* "miles blue", and artist:"miles davis" title: album: genre: composer: year:1950-1960 bpm:118-126 bpm:>140 color:blue format:dsd */
-typedef struct { int kind; char word[100], alt[100]; size_t field; double lo, hi; } term;
-typedef struct { term t[16]; int n, typos; } search;
+typedef struct { eta_term t[ETA_TERMS]; int n, typos; } search;
 search search_parse(const char *query);
 bool search_fits(const search *s, const album *a, int song);
 bool search_colour(const search *s, const album *a);   /* its cover has every colour asked for */
@@ -82,33 +85,12 @@ int search_hints(const char *query, const shelf *all, order o, hint *out, int ca
 int search_boxes(const char *query);   /* bytes of the query, from its start, that are finished filters: they show as boxes */
 void plain_text(const char *s, char *out, size_t cap);   /* without capitals and accents */
 
-/* Where each album is on the slab below the covers, 0 to 1. Each has the same share, so a colour, a genre, a format or 10 BPM is as long as the part of the albums that have it. */
-typedef struct { double *at; int n, *from, nshelves; } strip;   /* from[i]: the first album of shelf i, from[nshelves] = n; none by colour and by both */
+/* Where each album is on the slab below the covers, 0 to 1. Each has the same share, so a colour, a genre, a format, a key or 10 BPM is as long as the part of the albums that have it. */
+typedef struct { double *at; int n, *from, nshelves; } strip;   /* from[i]: the first album of shelf i, from[nshelves] = n; none by colour */
 strip strip_make(album *const *row, int n, order o);
 void strip_free(strip *s);
 double strip_place(const strip *s, double x);   /* 2.5: between the third and the fourth album */
 int strip_album(const strip *s, double x);
-void strip_hues(const strip *s, album *const *row, int n, double *hue, double *clear);   /* the main colour around each place; clear 0: there is none at all */
-
-/* "DSD256", "96 kHz / 24-bit", "AAC 44.1 kHz"; and the short one of the playlist, "FLAC 24/96" */
-void sound_label(sound f, char *out, size_t cap);
-void sound_section(sound f, char *out, size_t cap);
-void sound_quality(sound f, char *out, size_t cap);
-double sound_worth(sound f);
-const float *sound_tint(const char *section);   /* the colour of its sample rate, red, green and blue, as on some DACs; NULL for MP3 and the like */
-
-/* The keys as DJs number them: neighbours on this wheel go well together. 8A is A minor, 8B C major. */
-int key_place(int key);                         /* 0 is 1A, 1 is 1B, 23 is 12B */
-const char *key_name(int key, char out[4]);
-const float *key_tint(int key);
-
-/* The cover's strongest hue and how light it is, from n x n BGRA pixels (n = 24). */
-look look_of(const uint8_t *bgra, int pixels);
-void small_of(const uint8_t *bgra, uint8_t out[THUMB]);   /* from 24 x 24 pixels */
-double hue_of(const uint8_t *bgra, int pixels);   /* the same without judging whether the cover has colour: below 0 for none at all */
-
 /* Beats a minute from mono sound at 22050 Hz, 0: no clear beat. Half or double what a listener would tap can happen. */
 double tempo_of(const float *x, int n);
-/* The key of the same sound, or NO_KEY: too short, silence, or nothing with a pitch. A guess, one for the whole song. */
-int key_of(const float *x, int n);
 #endif

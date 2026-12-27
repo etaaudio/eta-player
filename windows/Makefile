@@ -11,15 +11,15 @@ all: sender eta-player.exe
 sender:
 	$(MAKE) -C ../eta-sender/windows
 
-# ETA Player (app.h says which part is where); the covers' order and the search are the Mac's own (eta-library).
-PARTS   = player send decode scan covers panel small system access draw library tags
+# ETA Player (app.h says which part is where); what it reads from music files, hears in them, sorts and searches by is the Mac's own (eta-library).
+PARTS   = player send decode scan covers panel small system access draw library
 LIBRARY = ../eta-library
 LIBS    = -lws2_32 -lcomctl32 -lshell32 -lshlwapi -lole32 -loleaut32 -luuid -loleacc -ladvapi32 -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi \
           -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lruntimeobject -lshcore -liphlpapi
 
-eta-player.exe: $(PARTS:%=%.c) $(LIBRARY)/LibraryCore.c $(wildcard *.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
+eta-player.exe: $(PARTS:%=%.c) $(wildcard $(LIBRARY)/*.c) $(wildcard *.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
 	$(WINDRES) eta-player.rc -o eta-player.res.o
-	$(CC) $(CFLAGS) -D_Nullable= -D_Nonnull= -DETA_VERSION='"$(VERSION)"' -I$(LIBRARY) -municode -mwindows $(PARTS:%=%.c) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static
+	$(CC) $(CFLAGS) -DETA_VERSION='"$(VERSION)"' -I$(LIBRARY) -municode -mwindows $(PARTS:%=%.c) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static
 	rm -f eta-player.res.o
 
 clean:
