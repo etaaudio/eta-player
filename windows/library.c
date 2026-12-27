@@ -123,8 +123,10 @@ static song *make(const char *path, double changed, const char *const v[6], cons
     s->changed = changed; s->seconds = t->seconds; s->bpm = t->bpm; s->year = t->year; s->day = t->day; s->track = t->track; s->heard = heard; s->key = key; s->f = t->f; s->refs = 1;
     return s;
 }
-song *song_new(const char *path, double changed, const tags *t, bool heard)
+song *song_new(const char *path, double changed, const tags *all, bool heard)
 {
+    tags own = *all, *t = &own;
+    if (t->original) { int d = eta_first_out(t); t->year = d / 10000; t->day = d % 10000; }   /* from here on the library knows only this date */
 #define S(x) ((x) ? (x) : "")
     return make(path, changed, (const char *const[]){ S(t->title), S(t->artist), S(t->album), S(t->album_artist), S(t->genre), S(t->composer) }, t, heard, UNHEARD);
 #undef S
@@ -136,7 +138,7 @@ song *song_heard(const song *s, double bpm, int key)
 }
 song *song_dated(const song *s, int year, int day)
 {
-    tags t = { .year = s->year ? s->year : year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
+    tags t = { .year = year ? year : s->year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
     return make(s->path, s->changed, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard, s->key);
 }
 song *song_ref(song *s) { __atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED); return s; }

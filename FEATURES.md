@@ -12,6 +12,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
 | The section you are in stands large above the covers, and the names along the bar are readable | to do | yes |
+| The original release date counts, where a song has one | to do | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |

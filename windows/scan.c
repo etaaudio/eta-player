@@ -271,7 +271,8 @@ static void look_through(int what)
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
         if (had && had->day != UNDATED) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
-        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days */
+        if (had && s->changed < 0) { song_drop(s); continue; }   /* it can't be read now: next time */
+        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
         read++;
