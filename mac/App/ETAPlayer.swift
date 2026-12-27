@@ -505,7 +505,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(folders: library.folders) { library.scan() })) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
@@ -698,6 +698,7 @@ struct InstallBanner: View {
 struct CoverView: View {
     let url: URL?, side: CGFloat
     @State private var image: NSImage?
+    @State private var turn = 0   // one more when covers have changed
 
     var body: some View {
         ZStack {
@@ -708,7 +709,8 @@ struct CoverView: View {
         }
         .frame(width: side, height: side).clipped()   // square corners: album art is square
         .accessibilityHidden(true)
-        .task(id: url) { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
     }
 }
 
@@ -861,6 +863,7 @@ struct Wash: View {
     private static let eta = 0.72
     private static var last: Double? = eta   // a new one starts with the colour that shows
     @State private var hue: Double? = Wash.last
+    @State private var turn = 0   // as in CoverView
     @Environment(\.accessibilityReduceTransparency) private var plain
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
@@ -871,7 +874,8 @@ struct Wash: View {
             if plain { Color(white: dark ? 0.09 : 0.9) } else { Color(hue: hue ?? 0, saturation: hue == nil ? 0 : dark ? 0.75 : 0.34, brightness: dark ? 0.31 : 0.92) }
         }
         .ignoresSafeArea().accessibilityHidden(true)
-        .task(id: url) {
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") {
             var found: Double? = Self.eta
             if let url, await Cover.of(url) != nil { found = await Cover.hue(url) }
             Self.last = found

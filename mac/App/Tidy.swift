@@ -32,6 +32,8 @@ import SwiftUI
     @Published private(set) var count = ""
     @Published private(set) var note = ""
     @Published private(set) var stopping = false
+    @Published private(set) var inArt = false   // Album Art shows, with an engine of its own
+    let art: ArtPicker
     @Published var folder = ""
     @Published private(set) var items: [Item] = []
     @Published private(set) var part = 0        // sort has three lists, one after the other
@@ -52,8 +54,9 @@ import SwiftUI
     var runs: Bool { eng != nil }
 
     init(_ exe: URL, settings: UserDefaults = .standard) {
-        self.exe = exe; self.settings = settings
+        self.exe = exe; self.settings = settings; art = ArtPicker(exe)
         on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
+        art.changed = { [weak self] in self?.changed() }
     }
 
     // The CD turns while it works, and goes on from where it stood.
@@ -75,7 +78,7 @@ import SwiftUI
     }
     func start() {
         closeKey()
-        guard eng == nil, state == .idle else { return }
+        guard eng == nil, state == .idle, !inArt else { return }
         results = results.map { _ in "" }; note = ""
         if folder.isEmpty { head = "First, choose a folder"; return }
         if !on.contains(true) { head = "First, switch on a step"; return }
@@ -124,8 +127,17 @@ import SwiftUI
         if waiting > 0 { state = .doing } else { note = "The list is too long. Select fewer items." }
     }
 
+    /// Album Art, which is no step: only its button and its menu item open it, and it starts with the folder.
+    func openArt() {
+        closeKey()
+        guard state == .idle, eng == nil, !inArt else { return }
+        inArt = true
+        if !folder.isEmpty { art.start(folder) }
+    }
+    func closeArt() { art.close(); inArt = false }
+
     /// The window goes: whatever runs stops, and what had moved in this step goes back.
-    func close() { closeKey(); if eng != nil { finish("Ready", "") }; note = "" }
+    func close() { closeArt(); closeKey(); if eng != nil { finish("Ready", "") }; note = "" }
 
     // MARK: the key for Discogs. It is only ever in its field, and on its way to ETA Meta, which keeps it
 
@@ -173,7 +185,7 @@ import SwiftUI
         opened = false; stopping = false; step = nil
         clear()
         head = title; count = more; state = .idle
-        if moved { changed() }
+        if moved { Cover.forget(); changed() }
         moved = false
     }
     private func next(skip: Bool) {
@@ -220,6 +232,7 @@ import SwiftUI
         case "at":
             let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"
+        case "unfinished": keepNote = true; note = "The last change didn't finish. Press Stop, then Undo Last Move."
         case "looks": count = "\(t(2)) of \(t(3)) albums"
         case "twice":
             i.songs = n(2); i.head = relative(t(4)); i.sub = "\(songs(i.songs)), \(size(t(3))). Stays in \(relative(t(5)))"
@@ -355,7 +368,7 @@ struct Disc: View {
 
 /// An icon of steps.h, in the lines and colours of ETA's logo.
 struct StepIcon: View {
-    let step: Tidy.Step
+    let step: Int   // its place there
     @Environment(\.colorScheme) private var scheme
     private static let shapes: [[Path]] = withUnsafeBytes(of: STEP_ICON) { b in
         b.bindMemory(to: step_icon.self).map { [path($0.line), path($0.faint), path($0.gold)] }
@@ -385,7 +398,7 @@ struct StepIcon: View {
         let gold = dark ? Color(red: 0.91, green: 0.785, blue: 0.447) : Color(red: 0.79, green: 0.635, blue: 0.247)
         Canvas { c, size in
             c.scaleBy(x: size.width / 48, y: size.height / 48)
-            let p = Self.shapes[step.rawValue]
+            let p = Self.shapes[step]
             func draw(_ p: Path, _ ink: Color, _ wide: Double) { c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: wide, lineCap: .round, lineJoin: .round)) }
             draw(p[0], line, 2.6); draw(p[1], line.opacity(0.7), 2.6); draw(p[2], gold, 3)
         }
@@ -401,14 +414,19 @@ struct TidyView: View {
     @FocusState private var inKey: Bool
     @Environment(\.colorScheme) private var scheme
     init(t: Tidy, folders: [String] = []) { self.t = t; self.folders = folders }
-    private var warning: Color { scheme == .dark ? Color(red: 1, green: 0.75, blue: 0.3) : Color(red: 0.6, green: 0.35, blue: 0) }
+    static func warning(_ s: ColorScheme) -> Color { s == .dark ? Color(red: 1, green: 0.75, blue: 0.3) : Color(red: 0.6, green: 0.35, blue: 0) }
+    private var warning: Color { Self.warning(scheme) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            left.frame(width: 260)
-            Divider().padding(.vertical, 16)
-            Group { if t.keyPage { keyPage } else if !t.items.isEmpty, t.state == .review || t.state == .doing { review } else { steps } }
-                .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        Group {
+            if t.inArt { ArtView(a: t.art, folder: t.folder, folders: folderMenu) { t.closeArt() } } else {
+                HStack(spacing: 0) {
+                    left.frame(width: 260)
+                    Divider().padding(.vertical, 16)
+                    Group { if t.keyPage { keyPage } else if !t.items.isEmpty, t.state == .review || t.state == .doing { review } else { steps } }
+                        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            }
         }
         .buttonBorderShape(.capsule)
         .frame(minWidth: 700, minHeight: 500)
@@ -430,42 +448,61 @@ struct TidyView: View {
             }
             if !t.note.isEmpty { Text(t.note).font(.callout).foregroundStyle(warning).multilineTextAlignment(.center).lineLimit(6).padding(.top, 8) }
             Spacer(minLength: 0)
-            Menu {
-                ForEach(folders, id: \.self) { f in Button(f) { t.folder = f } }
-                if !folders.isEmpty { Divider() }
-                Button("Another Folder…") { choose() }
-            } label: { Label(t.folder.isEmpty ? "Choose a folder" : (t.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(1) }
-                .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
+            folderMenu
         }
         .padding(.horizontal, 20).padding(.bottom, 18)
     }
+    private var folderMenu: some View {
+        Menu {
+            ForEach(folders, id: \.self) { f in Button(f) { pick(f) } }
+            if !folders.isEmpty { Divider() }
+            Button("Another Folder…") { choose() }
+        } label: { Label(t.folder.isEmpty ? "Choose a folder" : (t.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(1) }
+            .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
+    }
+    private func pick(_ f: String) { t.folder = f; if t.inArt { t.art.start(f) } }
     private func choose() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Choose"
-        if p.runModal() == .OK, let u = p.url { t.folder = u.path }
+        if p.runModal() == .OK, let u = p.url { pick(u.path) }
     }
 
-    private var steps: some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private var steps: some View { ScrollView { list.padding(.trailing, 6) }.scrollBounceBehavior(.basedOnSize) }   // all of it fits, but for the smallest window
+    private var place: some View { Toggle("", isOn: .constant(false)).toggleStyle(.switch).labelsHidden().hidden() }   // as wide as a switch
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Tidy.Step.allCases, id: \.self) { s in
                 HStack(spacing: 14) {
                     Toggle(s.name, isOn: Binding(get: { t.on[s.rawValue] }, set: { _ in t.flip(s) })).toggleStyle(.switch).labelsHidden()
-                    StepIcon(step: s).opacity(t.on[s.rawValue] ? 1 : 0.45)
+                    StepIcon(step: s.rawValue).opacity(t.on[s.rawValue] ? 1 : 0.45)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.name).font(.headline)
-                        Text(s.about).font(.callout).foregroundStyle(.secondary)
+                        Text(s.about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     Text(t.step == s && t.state != .idle ? "Looking…" : t.results[s.rawValue]).font(.callout).foregroundStyle(.secondary)
                 }
             }
             if t.state == .idle {
-                VStack(alignment: .leading, spacing: 8) {
-                    Button("Discogs Key…") { t.openKey() }
-                    Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                HStack(spacing: 14) {   // no step: nothing in it happens by itself
+                    place
+                    StepIcon(step: Tidy.Step.allCases.count)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Album Art").font(.headline)
+                        Text("See every album's cover, and pick another one").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Open") { t.openArt() }.accessibilityLabel("Open Album Art")
                 }
-                .padding(.leading, 98)
+                HStack(spacing: 14) {
+                    place; Color.clear.frame(width: 32, height: 1)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("Discogs Key…") { t.openKey() }
+                        Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
     }
@@ -577,12 +614,12 @@ struct TidyView: View {
 
 /// What opens it, in the player's menu of folders: a section of its own, with the CD as an outline. Not there without ETA Meta.
 struct TidyItem: View {
-    let folders: [String]
-    let changed: () -> Void
+    let library: MusicLibrary
     var body: some View {
         if Tidy.engine != nil {
             Section {
-                Button { TidyWindow.shared.show(folders: folders, changed: changed) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
+                Button { TidyWindow.shared.show(library) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
+                Button { TidyWindow.shared.show(library, art: true) } label: { Label("Album Art…", systemImage: "photo") }.labelStyle(.titleAndIcon)
             }
         }
     }
@@ -607,11 +644,13 @@ struct TidyItem: View {
     static let shared = TidyWindow()
     private var window: NSWindow?, tidy: Tidy?
 
-    func show(folders: [String], changed: @escaping () -> Void) {
+    func show(_ library: MusicLibrary, art: Bool = false) {
+        defer { if art { tidy?.openArt() } }   // not while a step runs
         if let window { window.makeKeyAndOrderFront(nil); return }
         guard let exe = Tidy.engine else { return }
-        let t = Tidy(exe)
-        t.folder = folders.count == 1 ? folders[0] : ""; t.changed = changed   // of several, the user chooses
+        let t = Tidy(exe), folders = library.folders
+        t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
+        t.changed = { library.scan() }; t.art.library = { library.parts }
         let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders)))
         w.title = "Tidy Up Library (Beta)"; w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
         w.setContentSize(NSSize(width: 860, height: 580)); w.center()

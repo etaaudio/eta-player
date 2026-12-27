@@ -45,4 +45,5 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | to do |
 | Updates for ETA Player and the receiver | yes | yes |
