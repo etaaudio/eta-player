@@ -238,7 +238,7 @@ import SwiftUI
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         var i = Item(id: n(1))
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("ETA Meta doesn't fit", MetaEngine.mismatch(exe)) }
+        case "eta-meta": if t(1) != "1" { finish("Different versions", MetaEngine.mismatch(exe)) }
         case "at":
             let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"

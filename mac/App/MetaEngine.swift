@@ -36,7 +36,7 @@ import Security
     static func mismatch(_ exe: URL) -> String {
         guard exe == addOn, !old else { return "Please update ETA: ETA Player and ETA Meta are from different versions." }
         old = true
-        return "The live search add-on needs an update. Close this window and open it again to go on without it."
+        return "The live search add-on needs an update. Please reopen this window."
     }
     /// Only one that has live search, and only from ETA: it runs with the player's permission to read the music.
     nonisolated static func usable(_ exe: URL, by who: String = "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"") -> URL? {
