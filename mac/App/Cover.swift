@@ -8,6 +8,13 @@ enum Cover {
     static let kept: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 500; return c }()
     private static let none = NSImage()   // looked, and there is none
 
+    /// Files have other covers now: what is kept for the session is read again, and the views that show one are told. `album`: the address of the one that changed, whose sample may be of another cover by now.
+    static func forget(_ album: URL? = nil) {
+        if let f = album.flatMap(sample) { try? FileManager.default.removeItem(at: f) }
+        kept.removeAllObjects(); NotificationCenter.default.post(name: changed, object: nil)
+    }
+    static let changed = Notification.Name("ETACoverChanged")
+
     static func of(_ url: URL) async -> NSImage? {
         if let i = kept.object(forKey: url as NSURL) { return i === none ? nil : i }
         let i = await Task.detached(priority: .utility) {
@@ -32,7 +39,7 @@ enum Cover {
     }
 
     /// For the top of the window: sharp, and not kept.
-    static func large(_ url: URL) async -> NSImage? { await Task.detached(priority: .userInitiated) { await read(url, 700) }.value }
+    static func large(_ url: URL, _ most: Int = 700) async -> NSImage? { await Task.detached(priority: .userInitiated) { await read(url, most) }.value }
 
     /// The colour the cover gives the window (CoverHue.swift).
     static func hue(_ url: URL) async -> Double? { await of(url)?.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap(CoverHue.of) }
@@ -49,7 +56,7 @@ enum Cover {
         return nil
     }
 
-    private static func small(_ s: CGImageSource?, _ most: Int) -> NSImage? {
+    static func small(_ s: CGImageSource?, _ most: Int) -> NSImage? {
         // Shrinking opens the whole picture: a small file with huge dimensions can need gigabytes
         guard let s, let p = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
               let w = p[kCGImagePropertyPixelWidth] as? Double, let h = p[kCGImagePropertyPixelHeight] as? Double, w * h <= 50e6,

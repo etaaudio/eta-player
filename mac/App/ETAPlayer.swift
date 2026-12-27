@@ -505,7 +505,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(folders: library.folders) { library.scan() })) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library, ground: AnyView(Ground(p: p))))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
@@ -698,6 +698,7 @@ struct InstallBanner: View {
 struct CoverView: View {
     let url: URL?, side: CGFloat
     @State private var image: NSImage?
+    @State private var turn = 0   // one more when covers have changed
 
     var body: some View {
         ZStack {
@@ -708,12 +709,14 @@ struct CoverView: View {
         }
         .frame(width: side, height: side).clipped()   // square corners: album art is square
         .accessibilityHidden(true)
-        .task(id: url) { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") { if let url { image = side > 80 ? await Cover.large(url) : await Cover.of(url) } else { image = nil } }
     }
 }
 
 /// The player's glass: clear, with light on its edge. Solid where there is no glass.
-struct Floating: ViewModifier {
+struct Floating<S: InsettableShape>: ViewModifier {
+    let shape: S
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var plain
 
@@ -721,15 +724,17 @@ struct Floating: ViewModifier {
         let dark = scheme == .dark
         Group {
             if #available(macOS 26, *), !plain {
-                content.background(.white.opacity(dark ? 0.04 : 0.18), in: Capsule()).glassEffect(.regular.interactive(), in: .capsule)
+                content.background(.white.opacity(dark ? 0.04 : 0.18), in: shape).glassEffect(.regular.interactive(), in: shape)
             } else {
-                content.background(dark ? Color(white: 0.2) : .white, in: Capsule())
+                content.background(dark ? Color(white: 0.2) : .white, in: shape)
             }
         }
-        .overlay { Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
         .shadow(color: .black.opacity(dark ? 0.4 : 0.2), radius: 16, y: 6)
     }
 }
+
+extension Floating where S == Capsule { init() { shape = Capsule() } }
 
 /// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one.
 struct Bar: ViewModifier {
@@ -861,6 +866,7 @@ struct Wash: View {
     private static let eta = 0.72
     private static var last: Double? = eta   // a new one starts with the colour that shows
     @State private var hue: Double? = Wash.last
+    @State private var turn = 0   // as in CoverView
     @Environment(\.accessibilityReduceTransparency) private var plain
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
@@ -871,13 +877,21 @@ struct Wash: View {
             if plain { Color(white: dark ? 0.09 : 0.9) } else { Color(hue: hue ?? 0, saturation: hue == nil ? 0 : dark ? 0.75 : 0.34, brightness: dark ? 0.31 : 0.92) }
         }
         .ignoresSafeArea().accessibilityHidden(true)
-        .task(id: url) {
+        .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
+        .task(id: "\(turn) \(url?.path ?? "")") {
             var found: Double? = Self.eta
             if let url, await Cover.of(url) != nil { found = await Cover.hue(url) }
             Self.last = found
             if found != hue { withAnimation(still ? nil : .easeInOut(duration: 1)) { hue = found } }
         }
     }
+}
+
+/// The same for a window of its own, such as Tidy Up Library: always the colour the player has.
+struct Ground: View {
+    @ObservedObject var p: Player
+    @AppStorage("albumArt") private var art = true
+    var body: some View { Wash(url: art ? p.playing?.url : nil) }
 }
 
 /// The player, floating over the songs: its buttons, what plays, and where it is.
