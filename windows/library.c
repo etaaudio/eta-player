@@ -257,11 +257,35 @@ static void bare(const char *s, char *out, size_t cap) { size_t n = 0; for (; *s
 
 /* ---- albums ---- */
 
-typedef struct { char *id; song *s; char *dir; } filed;
+/* The number in "(Disc Two)", "CD 2" or "disc_02 (live)": where the disc begins, with or without a bracket before it. */
+static int disc_number(const char *p)
+{
+    p += strcspn(p, "cCdD");
+    if (!*p) return 0;
+    p += tolower((unsigned char)*p) == 'c' ? 2 : 4;   /* cd; disc or disk */
+    p += strspn(p, " _-");
+    if (isdigit((unsigned char)*p)) { long n = strtol(p, NULL, 10); return n > 9999 ? 9999 : (int)n; }
+    int a = tolower((unsigned char)p[0]), b = a ? tolower((unsigned char)p[1]) : 0;
+    return a == 'o' ? 1 : a == 'f' ? 4 : a != 't' ? 0 : b == 'w' ? 2 : 3;
+}
+/* Which disc a song is on, by its album's title or else its folder's name. 0: neither says. */
+static int disc_of(const song *s)
+{
+    int n = disc_number(s->album + eta_without_disc(s->album));
+    if (n) return n;
+    char dir[1100];
+    int cut = slash(s->path);
+    snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, s->path);
+    const char *name = dir + slash(dir) + 1;
+    return eta_disc((const uint8_t *)name, strlen(name)) == 1 ? disc_number(name) : 0;
+}
+
+typedef struct { char *id; song *s; char *dir; int disc; } filed;
 static int by_id(const void *a, const void *b)
 {
     const filed *x = a, *y = b;
     int c = strcmp(x->id, y->id);
+    if (!c) c = x->disc - y->disc;   /* "CD 2" before "CD 10" */
     if (!c) c = strcmp(x->dir, y->dir);
     if (!c) c = (x->s->track > y->s->track) - (x->s->track < y->s->track);
     return c ? c : strcmp(x->s->path, y->s->path);
@@ -356,7 +380,7 @@ shelf *shelf_parts(const keep *k)
         album_id(s, id, sizeof id);
         int cut = slash(s->path);
         snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, s->path);
-        f[n++] = (filed){ text_in(&tmp, id), song_ref(s), text_in(&tmp, dir) };
+        f[n++] = (filed){ text_in(&tmp, id), song_ref(s), text_in(&tmp, dir), disc_of(s) };
     }
     qsort(f, n, sizeof *f, by_id);
     int count = 0;
@@ -424,7 +448,7 @@ static int natural(const char *a, const char *b)
     return (*a != 0) - (*b != 0);
 }
 
-typedef struct { album *a; bool away; int v, from, n; } part;   /* v: the version it is in; its songs in `in` */
+typedef struct { album *a; bool away; int v, from, n, disc; } part;   /* v: the version it is in; its songs in `in`; disc: its number, 0: not known, or it has several */
 static int by_best(const void *a, const void *b)   /* what can be played now, then the best format, then the most songs: "Deluxe" before the plain one */
 {
     const part *x = a, *y = b;
@@ -434,7 +458,8 @@ static int by_best(const void *a, const void *b)   /* what can be played now, th
     return c ? c : strcmp(x->a->id, y->a->id);
 }
 static song *const *parts_in;   /* for by_first: the songs of the parts. Only the thread that reads folders gets here */
-static int by_first(const void *a, const void *b) { const part *x = a, *y = b; int c = x->v - y->v; return c ? c : natural(parts_in[x->from]->path, parts_in[y->from]->path); }
+static int place(const part *p) { return p->disc ? p->disc : 1; }   /* "The Wall" is before "The Wall (Disc 2)" */
+static int by_first(const void *a, const void *b) { const part *x = a, *y = b; int c = x->v - y->v; if (!c) c = place(x) - place(y); return c ? c : natural(parts_in[x->from]->path, parts_in[y->from]->path); }
 static int by_track(const void *a, const void *b) { return (*(song *const *)a)->track - (*(song *const *)b)->track; }
 
 static album one(part *p, int np, struct block **m)
@@ -456,6 +481,8 @@ static album one(part *p, int np, struct block **m)
         char *own_title = text_in(&tmp, called);
         discs |= strcmp(p[i].a->title, p[0].a->title) != 0;
         p[i].from = n; p[i].n = 0;
+        p[i].disc = disc_of(p[i].a->songs[0]);
+        for (int j = 1; j < p[i].a->n && p[i].disc; j++) if (disc_of(p[i].a->songs[j]) != p[i].disc) p[i].disc = 0;
         for (int j = 0; j < p[i].a->n; j++) {   /* a song that is there already in the same type, sample rate and bits stays out; its file isn't touched */
             song *s = p[i].a->songs[j];
             char w[2300], t[1100], cut[1000];
@@ -466,8 +493,10 @@ static album one(part *p, int np, struct block **m)
             bool twice = false;
             for (int q = at ? (int)(uintptr_t)*at : 0; q && !twice; q = next[q - 1]) {
                 const song *o = in[q - 1];
+                int d = p[i].disc ? disc_of(o) : 0;
                 twice = q <= p[i].from && s->f.kind[0] && !strcmp(o->f.kind, s->f.kind) && o->f.rate == s->f.rate && o->f.bits == s->f.bits && fabs(o->seconds - s->seconds) <= 2
-                        && (eta_begins(title[q - 1], own_title) || eta_begins(own_title, title[q - 1]));   /* not "(Mono)" and "(Stereo)" */
+                        && (eta_begins(title[q - 1], own_title) || eta_begins(own_title, title[q - 1]))   /* not "(Mono)" and "(Stereo)" */
+                        && (!d || d == p[i].disc);   /* nor on another disc */
             }
             if (twice) { song_drop(s); continue; }
             at = map_at(&there, w, true);
@@ -476,9 +505,15 @@ static album one(part *p, int np, struct block **m)
         }
         p[i].n = n - p[i].from;
         if (!p[i].n) { p[i].v = np; continue; }   /* nothing of it is new */
-        /* The same songs in another format are another version; other songs belong to the first: a compilation kept in a folder for each artist, or disc 2. */
+        /* The same songs in another format are another version; other songs belong to the first: a compilation kept in a folder for each artist, or disc 2, even with the same songs live. */
         int v = 0;
-        for (; v < k; v++) { int had = 0; for (int j = p[i].from; j < n; j++) had += map_at(&names[v], name[j], false) != NULL; if (had * 2 < p[i].n) break; }
+        for (; v < k; v++) {
+            bool other = p[i].disc;   /* v has only other discs */
+            for (int j = 0; j < i && other; j++) if (p[j].v == v) other = p[j].disc && p[j].disc != p[i].disc;
+            if (other) break;
+            int had = 0; for (int j = p[i].from; j < n; j++) had += map_at(&names[v], name[j], false) != NULL;
+            if (had * 2 < p[i].n) break;
+        }
         if (v == k) k++;
         for (int j = p[i].from; j < n; j++) map_at(&names[v], name[j], true);
         p[i].v = v;
@@ -491,11 +526,12 @@ static album one(part *p, int np, struct block **m)
     parts_in = in;
     qsort(p, (size_t)real, sizeof *p, by_first);
     for (int i = 0; i < real;) {
-        int v = p[i].v, start = out, many = 0;
-        for (; i < real && p[i].v == v; i++, many++) { memcpy(a.songs + out, in + p[i].from, (size_t)p[i].n * sizeof *in); out += p[i].n; }
-        a.versions[v] = start;
+        int v = p[i].v, disc = place(&p[i]), start = out, many = 0;
+        bool first = !i || p[i - 1].v != v;
+        for (; i < real && p[i].v == v && place(&p[i]) == disc; i++, many++) { memcpy(a.songs + out, in + p[i].from, (size_t)p[i].n * sizeof *in); out += p[i].n; }
+        if (first) a.versions[v] = start;
         if (many < 2) continue;
-        int len = out - start;   /* by track, if every one has another number */
+        int len = out - start;   /* by track, if every one on this disc has another number */
         song **by = malloc((size_t)len * sizeof *by);
         if (!by) abort();
         memcpy(by, a.songs + start, (size_t)len * sizeof *by);
