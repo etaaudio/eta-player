@@ -25,7 +25,7 @@ static char trouble[600];
 static uint64_t trouble_at;
 static _Atomic uint64_t beat;   /* the device or its driver came back from its last call */
 static _Atomic bool quit, done;
-static _Atomic bool floats;     /* the device takes only float, as a Mac's own speakers do: what they make of it nobody says, so it isn't called bit-perfect */
+static _Atomic bool floats;     /* the device takes only float, as a Mac's own speakers do: what they make of it nobody says, so the window doesn't speak of bit-perfect */
 static _Atomic float volume = -1;   /* the device's own, 0 to 1; -1: it has none */
 
 static struct {
@@ -233,7 +233,7 @@ static bool take_device(void)
     if (!get(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) && who != -1 && who != me) { FAIL("Another program uses %s. Close it, then press play.", dev); return false; }
     who = me;
     if (set(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) || get(d, AT(kAudioDevicePropertyHogMode, ALL), &who, sizeof who) || who != me) {
-        FAIL("macOS doesn't let ETA Player use %s by itself, so the music wouldn't be bit-perfect.", dev);
+        FAIL("macOS doesn't let ETA Player use %s by itself.", dev);
         return false;
     }
     D.hog = true;
@@ -380,9 +380,9 @@ static bool converted(eta_phys p, uint32_t rate)
 /* The beginning of the player's object, with what the song is converted to. j: player_json's answer, "null" or "{...". */
 static const char *with_form(const char *j)
 {
-    static char t[80];
+    static char t[100];
     if (j[0] != '{') return "";
-    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100);
+    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,\"plain\":%s,", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100, floats ? "true" : "false");
     return t;
 }
 static void *answers(void *arg)

@@ -37,7 +37,7 @@ struct HereCard: View {
             Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Convert and Dither")
-                    Text("Songs this device can't play get a sample rate and bit depth it has. All others stay bit-perfect at 100 % volume.").font(.caption).foregroundStyle(.secondary)
+                    Text("Songs this device can't play get a sample rate and bit depth it has. All others play as they are at 100 % volume.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small)
             if convert {
@@ -46,7 +46,7 @@ struct HereCard: View {
                     Image(systemName: volume < 0.5 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundStyle(.secondary).frame(width: 22)
                     Slider(value: Binding(get: { volume }, set: { volume = $0.rounded(); Task.detached { Here.shared.setVolume() } }), in: 0...100).controlSize(.small).accessibilityLabel("Volume")
                     Text("\(Int(volume)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
-                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered, and not bit-perfect")
+                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered")
             }
             if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }

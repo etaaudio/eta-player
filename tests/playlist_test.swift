@@ -125,7 +125,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": false, "to_rate": 44_100, "to_bits": 24, "loud": 40]]
-        check(r.quality == "Volume 40 % · Dithered to 24-bit / 44.1 kHz · not bit-perfect", "the volume is shown: \(r.quality ?? "")")
+        check(r.quality == "Volume 40 % · Dithered to 24-bit / 44.1 kHz", "the volume is shown: \(r.quality ?? "")")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "s.wav", "bit_perfect": false, "plain": true]]
+        check(r.quality?.lowercased().contains("perfect") == false, "a Mac's own speakers: only the format: \(r.quality ?? "-")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": true]]
         check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
     }
