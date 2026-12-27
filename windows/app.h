@@ -205,7 +205,6 @@ void small_press(int id);
 
 /* ---- tidy.c ---- */
 extern HWND tidy_win;
-bool tidy_online(void);                              /* it has the part that asks MusicBrainz and Discogs */
 bool tidy_there(void);                               /* is ETA Meta installed? */
 bool tidy_online(void);                              /* and can it ask Discogs and MusicBrainz? Its ordinary build can't: then nothing of that shows, and no such order is sent */
 void tidy_show(void);
