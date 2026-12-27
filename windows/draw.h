@@ -95,7 +95,7 @@ bool cover_second(const char *song, double changed, double *main, float c[3], bo
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
 bool cover_look(const char *song, double changed, uint8_t px[24 * 24 * 4]);   /* shrunk, for look_of, and its sample is kept; for a thread */
 /* Samples: the small covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off. */
-bool sample_there(const char *song, double changed);
+bool sample_there(const char *song, double changed);             /* or none are kept here: nothing to make */
 void samples_tidy(const shelf *s);                               /* removes those of songs that aren't in it */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */

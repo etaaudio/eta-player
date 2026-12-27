@@ -312,6 +312,25 @@ static lean leaning(float x, float y, float size, float tilt, float half)
     return (lean){ x - half * cs * size * far_, x + half * cs * size * near_, y, 2 * half * size * far_, 2 * half * size * near_ };
 }
 
+/* While the row moves fast, faster than its pictures come: no sharp covers, which would be past before they are there, and the small ones of the next picture are asked for in time. */
+static bool rushing;
+static double ahead;   /* how many covers the row moves from one picture to the next */
+static void watch_pace(void)
+{
+    static double was, at_, until;
+    double t = now_s(), by = where - was;
+    if (by != 0 && t - at_ < 0.3 && fabs(by) > 15 * (t - at_)) { ahead = by; until = t + 0.15; }
+    was = where; at_ = t;
+    rushing = t < until;
+}
+static void ask_ahead(void)
+{
+    int m = (int)floor(where + ahead + 0.5);
+    bool none;
+    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->songs[0]->path, row[shown[i]]->songs[0]->changed, false, &none);
+    go_on();   /* the sharp ones once it rests */
+}
+
 /* One cover, `d` places from the middle, leaning away, and its reflection. */
 static void cover_at(view *v, const album *a, int k, double d, float side, float mx, float my, ink floor_)
 {
@@ -319,8 +338,8 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     float tilt = still ? 0 : c * 62 * 3.14159265f / 180, refl = size * 0.22f;
     const song *s = a->songs[0];
     bool none;
-    picture *p = cover(s->path, s->changed, fabs(d) < 2.5, &none);
-    if (!p && fabs(d) < 2.5) p = cover(s->path, s->changed, false, &none);
+    picture *p = cover(s->path, s->changed, fabs(d) < 2.5 && !rushing, &none);
+    if (!p && fabs(d) < 2.5 && !rushing) p = cover(s->path, s->changed, false, &none);
     bool plays = a == playing_album();
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
@@ -635,11 +654,13 @@ void covers_draw(view *v, box b, float below)
     spot_add(v, flow_box, C_FLOW, 0, ROLE_AREA, L"");
     float my = b.y + top + flow / 2 - side_now * 0.1f;
     int z = (int)where + 11 < nshown ? (int)where + 11 : nshown, f = (int)where - 9 > 0 ? (int)where - 9 : 0, m = middle();
+    watch_pace();
     for (int d = 12; d >= 0; d--)   /* the far ones first */
         for (int sgn = -1; sgn <= 1; sgn += 2) {
             int i = m + sgn * d;
             if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl);
         }
+    if (rushing) ask_ahead();
     clip_pop(v);
     if (top > 0) title_draw(v, at(28, b.y, b.w - 56, top), shows);
     float y = b.y + top + flow;
