@@ -53,6 +53,9 @@ void switch_box(view *v, float x, float y, bool on);                       /* 34
 void scroll_bar(view *v, box b, float *top, float all, int id);            /* limits *top; all: how tall everything is */
 void scroll_drag(box b, float *top, float all, float y);
 void play_pause(void);
+void stop_music(void);
+bool can_stop(void);
+const wchar_t *stop_name(void);
 void play_row(int row);
 void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);

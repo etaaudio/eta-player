@@ -649,6 +649,14 @@ static void drop(void)   /* locked. Its input ends, so it stops the music and en
     CloseHandle(to_child); CloseHandle(from_child); CloseHandle(child);
     child = NULL;
 }
+static void let_go(void)   /* locked. Stopped: other programs may have the device at once, and a driver keeps nothing. It waits for that: the next song would find the device in use */
+{
+    HANDLE was = child;
+    CloseHandle(to_child); CloseHandle(from_child);
+    child = NULL;
+    if (WaitForSingleObject(was, 2500) != WAIT_OBJECT_0) TerminateProcess(was, 1);
+    CloseHandle(was);
+}
 static void lose(const char *what)   /* locked */
 {
     char n[600];
@@ -719,6 +727,7 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (child) snprintf(out, cap, "%s", all);
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
+    if (child && !strcmp(cmd, "play stop") && jbool(all, "ok")) let_go();
     LeaveCriticalSection(&one);
     return 0;
 }

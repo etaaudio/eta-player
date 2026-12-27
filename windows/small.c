@@ -2,7 +2,7 @@
 #include "app.h"
 #include <dwmapi.h>
 
-enum { S_FOLD = ID_SMALL, S_CLOSE, S_BACK, S_PREV, S_PLAY, S_NEXT, S_SEEK };
+enum { S_FOLD = ID_SMALL, S_CLOSE, S_BACK, S_PREV, S_PLAY, S_NEXT, S_SEEK, S_STOP };
 HWND small_win;
 static view S;
 static bool folded, over;
@@ -49,6 +49,7 @@ static void paint(void)
         text(v, at(side - 78, y + 56, 60, 18), z, 11, REGULAR, RIGHT, fg(0.6f));
         panel_pill(v, at(side / 2 - 50, y + 55, 100, 20), S_BACK, 10);
         keys(v, side / 2, y + 98, 18, 30);
+        if (can_stop()) { click_button(v, at(side - 41, y + 84, 28, 28), S_STOP, 0, stop_name()); icon(v, side - 27, y + 98, 0xE71A, 13, fg(1)); }   /* not on the bare cover: no room */
     }
     if (seen) {
         const struct { float x; int id; wchar_t code; const wchar_t *name; } B[] = {
@@ -78,6 +79,7 @@ void small_press(int id)
     case S_PREV: run("play prev"); break;
     case S_PLAY: play_pause(); break;
     case S_NEXT: run("play next"); break;
+    case S_STOP: stop_music(); break;
     }
     small_redraw();
 }
