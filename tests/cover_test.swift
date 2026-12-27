@@ -19,12 +19,12 @@ import AppKit
         // The picture inside a DSF file: a back cover, then the front one, described in Latin-1 and in UTF-16.
         func be(_ n: Int) -> [UInt8] { (0..<4).map { UInt8(n >> (24 - 8 * $0) & 255) } }
         func frame(_ id: String, _ b: [UInt8]) -> [UInt8] { Array(id.utf8) + be(b.count) + [0, 0] + b }
-        func dsf(_ frames: [UInt8]) -> DSDTags.Tags {
+        func dsf(_ frames: [UInt8]) -> SongTags {
             let n = frames.count, size = [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }
-            let file = Array("DSD ".utf8) + [UInt8](repeating: 0, count: 16) + [28, 0, 0, 0, 0, 0, 0, 0] + Array("ID3".utf8) + [3, 0, 0] + size + frames
+            let file = Array("DSD ".utf8) + [UInt8](repeating: 0, count: 16) + [80, 0, 0, 0, 0, 0, 0, 0] + Array("fmt ".utf8) + [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1] + [UInt8](repeating: 0, count: 19) + Array("ID3".utf8) + [3, 0, 0] + size + frames
             let u = FileManager.default.temporaryDirectory.appendingPathComponent("eta-cover-test-\(getpid()).dsf")
             try! Data(file).write(to: u); defer { try? FileManager.default.removeItem(at: u) }
-            return DSDTags.read(u)
+            return SongTags(u, picture: true)!
         }
         let mime = Array("image/png".utf8) + [0]
         let back = frame("APIC", [0] + mime + [4] + Array("Back".utf8) + [0, 7, 7]), front = frame("APIC", [1] + mime + [3, 0xff, 0xfe, 65, 0, 0, 0, 9, 0, 9])

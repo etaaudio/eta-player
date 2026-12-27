@@ -2,7 +2,7 @@
 import AVFoundation
 import AppKit
 
-/// Album covers, small: the one in the file (macOS reads it), else a picture in the album's folder. Kept for the session.
+/// Album covers, small: the one in the file, else a picture in the album's folder. Kept for the session.
 enum Cover {
     private static let kept: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 500; return c }()
     private static let none = NSImage()   // looked, and there is none
@@ -20,11 +20,11 @@ enum Cover {
     /// The colour the cover gives the window (CoverHue.swift).
     static func hue(_ url: URL) async -> Double? { await of(url)?.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap(CoverHue.of) }
 
-    private static func read(_ url: URL, _ most: Int = 160) async -> NSImage? {   // AVFoundation: AudioToolbox finds none in a WAV
-        let tags = (try? await AVURLAsset(url: url).load(.metadata)) ?? []
+    private static func read(_ url: URL, _ most: Int = 160) async -> NSImage? {
+        if let d = SongTags(url, picture: true)?.picture, let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
+        let tags = (try? await AVURLAsset(url: url).load(.metadata)) ?? []   // macOS knows some others
         if let art = AVMetadataItem.metadataItems(from: tags, filteredByIdentifier: .commonIdentifierArtwork).first, let d = try? await art.load(.dataValue),
            let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
-        if ["dsf", "dff"].contains(url.pathExtension.lowercased()), let d = DSDTags.read(url).picture, let i = small(CGImageSourceCreateWithData(d as CFData, nil), most) { return i }
         let dir = url.deletingLastPathComponent()
         for n in ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg"] {
             if let i = small(CGImageSourceCreateWithURL(dir.appendingPathComponent(n) as CFURL, nil), most) { return i }

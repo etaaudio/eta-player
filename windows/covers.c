@@ -155,26 +155,30 @@ static void drop(view *v, ink c, float x, float y, float r)
 
 static const wchar_t *const ORDERS[] = { L"Color", L"Tempo", L"Genre", L"Format" };
 static float orders_x, order_held = -1;
+static order half = BY_TEMPO;   /* what Tempo stands for: another click on it changes between tempo and key */
 bool covers_order(view *v, float x, float y)
 {
     static glide_x gx, gw;
     enum { W_ = 68 };
     orders_x = x + 3;
+    if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
     round_box(v, at(x, y, 4 * W_ + 6, 34), 17, fg(0.09f));
     bool both = sort_by == BY_BOTH && order_held < 0;
-    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, both ? 0 : (float)sort_by * W_, 0.3);
+    float w = glide_place(&gw, both ? 2 * W_ : W_, 0.3), kx = glide_place(&gx, (float)(both ? BY_GENRE : sort_by == BY_KEY ? BY_TEMPO : sort_by) * W_, 0.3);
     if (order_held >= 0) { kx = fminf(fmaxf(order_held - orders_x - W_ / 2, 0), 3 * W_); gx.at = gx.from = gx.to = kx; }
     round_box(v, at(orders_x + kx, y + 3, w, 28), 14, dark ? grey(1, 0.24f) : grey(1, 1));
     for (int i = 0; i < 4; i++) {
-        bool on = (int)sort_by == i || (sort_by == BY_BOTH && i < 2);
-        spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", ORDERS[i]));
+        bool on = (int)sort_by == i || (sort_by == BY_KEY && i == BY_TEMPO) || (sort_by == BY_BOTH && i >= BY_GENRE);
+        const wchar_t *name = i == BY_TEMPO && half == BY_KEY ? L"Key" : ORDERS[i];
+        spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
-        if (i < 2) wcscpy(s->tip, L"Double-click to sort by color and tempo");
-        text(v, s->b, ORDERS[i], 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
+        if (i >= BY_GENRE) wcscpy(s->tip, L"Double-click for genre and format");
+        else if (i == BY_TEMPO && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
+        text(v, s->b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
     return true;
 }
-static void set_order(int o) { sort_by = (order)o; set_setting(L"order", o); remember(); covers_sort(); }
+static void set_order(int o) { if (o == BY_TEMPO) o = half; sort_by = (order)o; set_setting(L"order", o); remember(); covers_sort(); }
 
 /* ---- the row of covers ---- */
 
@@ -218,7 +222,7 @@ static const wchar_t *facts(const album *a, wchar_t *out, size_t cap)
     wchar_t t[120];
     out[0] = 0;
 #define ADD(...) do { swprintf(t, N(t), __VA_ARGS__); if (t[0]) swprintf(out + wcslen(out), cap - wcslen(out), L"%ls%ls", out[0] ? L" \u00b7 " : L"", t); } while (0)
-    if (a->genre[0] || sort_by == BY_GENRE) ADD(L"%ls", a->genre[0] ? W(a->genre) : L"No genre");
+    if (a->genre[0] || sort_by == BY_GENRE || sort_by == BY_BOTH) ADD(L"%ls", a->genre[0] ? W(a->genre) : L"No genre");
     if (a->bpm > 0) ADD(L"%ls%d BPM", a->heard ? L"\u2248 " : L"", (int)(a->bpm + 0.5)); else ADD(L"No tempo");
     if (a->l.known) ADD(L"%ls", W(look_name(a->l)));
     if (a->year) ADD(L"%d", a->year);
@@ -227,16 +231,17 @@ static const wchar_t *facts(const album *a, wchar_t *out, size_t cap)
 }
 static void facts_line(view *v, const album *a, box b, float size, int weight, int align)
 {
-    /* By tempo its key, then its sample rate and its cover, each with its colour. */
+    /* By tempo and by key its key, then its sample rate and its cover, each with its colour. */
     struct { bool drop; ink c; wchar_t t[300]; } p[3];
     int n = 0;
     char k[4];
-    const float *rate = sound_tint(a->section);
-    if (sort_by == BY_TEMPO && a->key >= 0) { p[n].drop = true; p[n].c = tinted(key_tint(a->key)); swprintf(p[n++].t, 300, L"\u2248 %ls \u00b7", W(key_name(a->key, k))); }
-    if (rate || sort_by == BY_FORMAT) {   /* by format all of it */
+    bool rated = sort_by == BY_FORMAT || sort_by == BY_BOTH;
+    const float *rate = eta_sound_tint(a->section);
+    if ((sort_by == BY_TEMPO || sort_by == BY_KEY) && a->key >= 0) { p[n].drop = true; p[n].c = tinted(eta_key_tint(a->key)); swprintf(p[n++].t, 300, L"\u2248 %ls \u00b7", W(eta_key_name(a->key, k))); }
+    if (rate || rated) {   /* by format all of it */
         p[n].drop = rate; if (rate) p[n].c = tinted(rate);
-        bool kind = sort_by == BY_FORMAT && a->kind[0] && strcmp(a->section, "Other");
-        swprintf(p[n++].t, 300, L"%ls%ls%ls \u00b7", W(sort_by != BY_FORMAT ? a->section : a->format[0] ? a->format : "No format"), kind ? L" \u00b7 " : L"", kind ? W(a->kind) : L"");
+        bool kind = rated && a->kind[0] && strcmp(a->section, "Other");
+        swprintf(p[n++].t, 300, L"%ls%ls%ls \u00b7", W(!rated ? a->section : a->format[0] ? a->format : "No format"), kind ? L" \u00b7 " : L"", kind ? W(a->kind) : L"");
     }
     p[n].drop = a->l.known && a->l.hue >= 0; p[n].c = glass(a->l); facts(a, p[n++].t, 300);
     float w = -6;
@@ -260,7 +265,7 @@ static void artist_name(view *v, const album *a, box b, float size, int align)
 /* ---- the slab ---- */
 
 static double strip_x(int k) { return k >= 0 && k < slab.n ? slab.at[k] : 0; }
-static int shelf_at(int k) { if (slab.nshelves > 1) for (int i = 0; i < slab.nshelves; i++) if (k >= slab.from[i] && k < slab.from[i + 1]) return i; return -1; }   /* the genre, format or 10 BPM that album is in */
+static int shelf_at(int k) { if (slab.nshelves > 1) for (int i = 0; i < slab.nshelves; i++) if (k >= slab.from[i] && k < slab.from[i + 1]) return i; return -1; }   /* the genre, format, key or 10 BPM that album is in */
 static float knob_a, knob_z;
 static void strip_draw(view *v, box b)
 {
@@ -270,12 +275,10 @@ static void strip_draw(view *v, box b)
     if (here()) swprintf(sp->name, N(sp->name), L"All albums: %d of %d", middle() + 1, nshown);
     box r = at(b.x, b.y + 5, b.w, 22);
     float room = b.w - 2 * END, mid = b.y + 16;
-    /* Each album has the same share: by format in the colour of its sample rate, by tempo in that of its key, by colour and genre in that of its cover; by both, the main colour around each place. */
-    static double hue[S_], clear[S_];
-    bool keyed = false, each = sort_by == BY_COLOUR || sort_by == BY_GENRE, grey_ = true;
-    for (int i = 0; i < nrow; i++) { keyed |= sort_by == BY_TEMPO && row[i]->key >= 0; grey_ &= !row[i]->l.known || row[i]->l.hue < 0; }
-    if ((sort_by == BY_TEMPO && !keyed) || (sort_by == BY_BOTH && grey_)) each = true;   /* until the first key is heard; and when all are black, white or grey */
-    if (sort_by == BY_BOTH && !each) strip_hues(&slab, row, S_, hue, clear);
+    /* Each album has the same share: by format, also within genres, in the colour of its sample rate, by tempo and by key in that of its key, by colour and genre in that of its cover. */
+    bool keyed = false, heard = sort_by == BY_TEMPO || sort_by == BY_KEY, each = sort_by == BY_COLOUR || sort_by == BY_GENRE;
+    for (int i = 0; i < nrow && heard; i++) keyed |= row[i]->key >= 0;
+    if (heard && !keyed) each = true;   /* until the first key is heard */
     double a = -1, z = 2;
     int shelf_ = nshown ? shelf_at(shown[middle()]) : -1;
     int ml = lo, mh = hi;
@@ -285,13 +288,12 @@ static void strip_draw(view *v, box b)
     D2D1_GRADIENT_STOP st[S_];
     int ns = each && nrow <= S_ ? nrow : S_;
     for (int i = 0; i < ns; i++) {
-        double x = (i + 0.5) / ns, dim = x >= a && x <= z ? 1 : slab.nshelves ? 0.6 : 0.4, strong = 0.96;
+        double x = (i + 0.5) / ns, dim = x >= a && x <= z ? 1 : slab.nshelves ? 0.6 : 0.4;
         const album *m = row[ns == nrow ? i : strip_album(&slab, x)];
         ink c;
         if (each) c = glass(m->l);
-        else if (sort_by == BY_BOTH) { c = glass((look){ hue[i], 0.6, true }); strong = 0.9 * clear[i] + 0.06; }
-        else { const float *q = keyed ? m->key < 0 ? NULL : key_tint(m->key) : sound_tint(m->section); c = q ? tinted(q) : grey(0.45f, 1); }
-        st[i] = (D2D1_GRADIENT_STOP){ (float)((END + x * room) / b.w), fade(c, (float)(strong * dim)) };
+        else { const float *q = keyed ? m->key < 0 ? NULL : eta_key_tint(m->key) : eta_sound_tint(m->section); c = q ? tinted(q) : grey(0.45f, 1); }
+        st[i] = (D2D1_GRADIENT_STOP){ (float)((END + x * room) / b.w), fade(c, (float)(0.96 * dim)) };
     }
     round_across(v, at(r.x + 3, r.y + 5, r.w - 6, r.h), 9, (D2D1_GRADIENT_STOP[]){ { 0, grey(0, 0.12f) }, { 1, grey(0, 0.12f) } }, 2);
     round_box(v, r, 8, grey(1, 0.08f));
@@ -343,7 +345,7 @@ static void head(view *v, const album *a, int i, float x, float y, float w, floa
     for (int k = 0; k < a->nversions; k++) starts |= a->versions[k] == i;
     if (a->nversions < 2 || !starts) return;
     sound f = a->songs[i]->f;
-    sound_label(f, l, sizeof l);
+    eta_sound_label(f, l, sizeof l);
     text(v, at(x, y - tall, w, tall), F(L"%ls%ls%ls", W(l), f.bits == 1 || !f.kind[0] ? L"" : L" \u00b7 ", f.bits == 1 ? L"" : W(f.kind)), 13, SEMIBOLD, LEFT, fg(0.6f));
 }
 
@@ -734,7 +736,7 @@ void covers_click(view *v, int id, int arg, bool twice)
     (void)v;
     const album *o = opened(), *a = o ? o : here();
     switch (id) {
-    case C_ORDER: set_order(twice && arg < 2 ? BY_BOTH : arg); break;
+    case C_ORDER: if (arg == BY_TEMPO && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY; set_order(twice && arg >= BY_GENRE ? BY_BOTH : arg); break;
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
@@ -812,7 +814,7 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
 
 bool covers_wheel(float x, float y, float n)
 {
-    static double w;
+    static eta_momentum far_;   /* faster after 20 albums */
     if (x < 0) {   /* it came to rest, on a cover */
         roll = -1;
         if (nshown) go(floor(where + 0.5), true);
@@ -830,9 +832,8 @@ bool covers_wheel(float x, float y, float n)
         SetTimer(win, 3, 120, NULL);
         return true;
     }
-    if (n == floorf(n)) { go(floor((since > 0 ? target : where) + 0.5) - n, true); return true; }   /* a wheel with notches; two fingers move it freely */
-    w = where - n * 1.7;
-    go(w, false);
+    if (n == floorf(n)) { go(floor((since > 0 ? target : where) - eta_scroll(&far_, n, now_s()) + 0.5), true); return true; }   /* a wheel with notches; two fingers move it freely */
+    go(where - eta_scroll(&far_, n * 1.7, now_s()), false);
     SetTimer(win, 3, 120, NULL);
     return true;
 }
