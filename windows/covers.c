@@ -117,6 +117,7 @@ void covers_open(const char *id)
     page_at = 0; song_pick = -1; bring = false;
     redraw();
 }
+bool covers_album(void) { return opened() != NULL; }
 bool covers_artist(const char *name)
 {
     char q[400];

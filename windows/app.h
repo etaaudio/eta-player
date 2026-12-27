@@ -151,6 +151,7 @@ bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
 bool covers_turn(int id, int step);                  /* the arrow keys on a slider: false if it isn't the colour wheel */
 void covers_open(const char *id);                    /* one album by itself; NULL: the covers */
+bool covers_album(void);                             /* is one open? */
 bool covers_artist(const char *name);
 bool covers_has_playing(void);                       /* is the song that plays in the library? */
 void covers_show_playing(void);                      /* its album by itself, with the song in view */

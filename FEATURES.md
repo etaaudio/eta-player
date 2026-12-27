@@ -9,7 +9,6 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Library as a row of covers | yes | yes |
 | Order by color, tempo, genre, format, artist | yes | yes |
 | The album that plays is marked among the covers | to do | yes |
-| The album that plays is marked among the covers; a click on the mark pauses | to do | yes |
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
 | Double-click on Artist: by date of release, to the day where the tags have it | yes | yes |

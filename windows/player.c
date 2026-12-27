@@ -623,7 +623,7 @@ static void bar(view *v)
     spot_add(v, at(0, 0, v->w, BAR), P_BAR, 0, ROLE_AREA, L"");
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
-    segment(v, at(101, 12, 82, 28), P_LIBRARY, L"Library", browsing);
+    segment(v, at(101, 12, 82, 28), P_LIBRARY, browsing && covers_album() ? L"Album" : L"Library", browsing);
     float x = pill_right() - 132 - 12;
     if (browsing) covers_order(v, 198, 9, x - 3 * 38 - 8);
     static const wchar_t *const NAMES[] = { L"More", L"Add files or folders", L"Search your music (Ctrl+F)" };
@@ -791,7 +791,7 @@ void press_id(view *v, int id, int arg, bool again)
     if (id >= ID_COVERS) { covers_click(v, id, arg, again); return; }
     switch (id) {
     case P_LIST: browse(false); break;
-    case P_LIBRARY: browse(true); break;
+    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from the playlist closes nothing */
     case P_SEARCH: search_open(!finding); break;
     case P_ADD: add_menu(); break;
     case P_FOLDERS: folders(); break;
