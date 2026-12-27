@@ -25,6 +25,9 @@ enum Link {
         sec_protocol_options_add_pre_shared_key(sec, secret as __DispatchData, id as __DispatchData)
         sec_protocol_options_append_tls_ciphersuite(sec, tls_ciphersuite_t(rawValue: UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256))!)
         sec_protocol_options_set_max_tls_protocol_version(sec, .TLSv12)   // the pre-shared-key suites are TLS 1.2's
+        // Each connection shows the key anew. A saved session doesn't: on macOS 15 a phone with another key got in with one.
+        sec_protocol_options_set_tls_resumption_enabled(sec, false)
+        sec_protocol_options_set_tls_tickets_enabled(sec, false)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
