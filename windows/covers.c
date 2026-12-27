@@ -278,18 +278,20 @@ static void plain_cover(view *v, const album *a, box b, float squeeze)   /* one 
     para(v, b.x + b.w * 0.08f, b.y + (b.h + h) / 2 - b.h * 0.02f, b.w * 0.84f, W(a->artist), b.h * 0.055f, REGULAR, CENTRE, 2, grey(1, 0.7f));
 }
 
-/* The highlight of the album that plays: white in dark mode, in light mode Windows' accent colour, as much darker as it takes to be seen on the floor. */
+/* The highlight of the album that plays: the inverse of what it lies on, moved towards white or black as far as it takes to stand out from that, by a contrast of 3. */
 static float light_of(ink c) { return 0.2126f * powf(c.r, 2.2f) + 0.7152f * powf(c.g, 2.2f) + 0.0722f * powf(c.b, 2.2f); }
-static ink highlight(ink floor_)
+static float towards(ink c, ink from, bool white)   /* how far, 0 to 1; more than 1: not even white or black would do */
 {
-    if (dark) return grey(1, 1);
-    DWORD a = 0xFFD47800, n = sizeof a;   /* blue, if Windows has none */
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, NULL, &a, &n);
-    ink c = rgba((float)(a & 255) / 255, (float)(a >> 8 & 255) / 255, (float)(a >> 16 & 255) / 255, 1);
-    float most = (light_of(floor_) + 0.05f) / 3 - 0.05f;   /* a contrast of 3 */
-    for (int i = 0; i < 200 && light_of(c) > most; i++) { c.r *= 0.98f; c.g *= 0.98f; c.b *= 0.98f; }
-    return c;
+    float l = light_of(from) + 0.05f, least = white ? l * 3 : l / 3, low = 0, high = 1;
+#define ENOUGH(t) (white ? light_of(mix(c, grey(1, 1), t)) + 0.05f >= least : light_of(mix(c, grey(0, 1), t)) + 0.05f <= least)
+    if (ENOUGH(0)) return 0;
+    if (!ENOUGH(1)) return 2;
+    for (int i = 0; i < 16; i++) { float t = (low + high) / 2; if (ENOUGH(t)) high = t; else low = t; }
+#undef ENOUGH
+    return high;
 }
+static ink inverse(ink of, bool white) { ink c = rgba(1 - of.r, 1 - of.g, 1 - of.b, 1); return mix(c, grey(white ? 1 : 0, 1), fminf(towards(c, of, white), 1)); }
+static ink line_on(ink cover_) { ink c = rgba(1 - cover_.r, 1 - cover_.g, 1 - cover_.b, 1); return inverse(cover_, towards(c, cover_, true) <= towards(c, cover_, false)); }
 
 /* A square of `size` in the middle of x, y, turned; half 0.5: the square itself, more or less: one around it or in it, turned with it. */
 static lean leaning(float x, float y, float size, float tilt, float half)
@@ -308,7 +310,7 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     picture *p = cover(s->path, s->changed, fabs(d) < 2.5, &none);
     if (!p && fabs(d) < 2.5) p = cover(s->path, s->changed, false, &none);
     bool plays = a == playing_album();
-    ink shine = plays ? highlight(floor_) : floor_;
+    ink shine = plays ? inverse(floor_, dark) : floor_;
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
     bool turned = !still && fabsf(c) >= 1;
@@ -323,10 +325,10 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     else lean_fill(v, l, grey(0.24f, 1));
     if (!plays && fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one, and on the one that plays */
     if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
-    if (plays) {   /* its frame, and a white line in that, which reaches under it so that nothing shows between them */
+    if (plays) {   /* its frame, and a line in that, which reaches under it so that nothing shows between them */
         float w = fmaxf(3 / side, 0.02f);
         lean in = leaning(x, my, size, tilt, 0.5f - 1.5f * w);
-        lean_ring(v, leaning(x, my, size, tilt, 0.5f - 0.5f * w), in, grey(1, 1));
+        lean_ring(v, leaning(x, my, size, tilt, 0.5f - 0.5f * w), in, line_on(p ? picture_edge(p) : grey(0.24f, 1)));
         lean_ring(v, leaning(x, my, size, tilt, 0.5f + 48 / v->dpi / size), leaning(x, my, size, tilt, 0.5f - w), shine);   /* half a pixel more, or the picture would shine through at the edge */
     }
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));

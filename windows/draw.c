@@ -253,6 +253,7 @@ struct picture {
     int side, state, w, h;
     unsigned used;
     uint8_t *px;   /* premultiplied BGRA */
+    ink edge;        /* picture_edge()'s, once it has been asked for */
     struct { unsigned target; ID2D1Bitmap *b; } on[2];   /* the large window's and the small player's */
 };
 static picture *pics[720];
@@ -485,6 +486,20 @@ void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom)
         ID2D1LinearGradientBrush_Release(g);
     }
     ID2D1GradientStopCollection_Release(c);
+}
+/* The mean colour along the edge of the square that is shown. */
+ink picture_edge(picture *p)
+{
+    if (p->edge.a > 0 || !p->px) return p->edge.a > 0 ? p->edge : grey(0.24f, 1);
+    int side = p->w < p->h ? p->w : p->h, x0 = (p->w - side) / 2, y0 = (p->h - side) / 2, deep = side / 25 > 1 ? side / 25 : 1;
+    double sum[3] = { 0 }, n = 0;
+    for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
+        if (y >= deep && y < side - deep && x == deep && side > 2 * deep) x = side - deep;   /* over the inside */
+        const uint8_t *q = p->px + 4 * ((size_t)(y0 + y) * (size_t)p->w + (size_t)(x0 + x));
+        for (int i = 0; i < 3; i++) sum[i] += q[i];
+        n++;
+    }
+    return p->edge = rgba((float)(sum[2] / n / 255), (float)(sum[1] / n / 255), (float)(sum[0] / n / 255), 1);
 }
 /* In upright columns that end where the screen's own do: each is as high as the picture is there, so the edges are smooth, and none overlaps the next. */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)

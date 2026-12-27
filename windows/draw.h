@@ -94,6 +94,7 @@ bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for 
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
+ink picture_edge(picture *p);   /* the mean colour along its edge */
 void lean_fill(view *v, lean l, ink c);
 void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
 void lean_ring(view *v, lean out, lean in, ink c);                    /* what is between the two */
