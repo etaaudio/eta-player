@@ -15,7 +15,7 @@
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
 - **A small player,** and on the Mac a widget for the desktop.
 
-The pictures show version 2.0.5 on a Mac, with sample data; the color wheel comes in the next version. Under the [MIT licence](LICENSE).
+The pictures show the app on a Mac, with sample data; the color wheel is new in 2.0.6. Under the [MIT licence](LICENSE).
 
 ---
 
