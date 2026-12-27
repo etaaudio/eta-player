@@ -8,9 +8,12 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 |---|---|---|
 | Library as a row of covers | yes | yes |
 | Order by color, tempo, genre, format, artist | yes | yes |
+| Decade, an order of its own: by when an album first came out, to the day where the tags have it | yes | to do |
+| The genre, format, letter or decade you are in, large above the covers, and the sections' names along the bar | yes | to do |
+| An original date in the tags wins over that of a later edition | yes | to do |
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
-| Double-click on Artist: by date of release, to the day where the tags have it | yes | yes |
+| Double-click on Artist: by date of release | no | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
