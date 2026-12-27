@@ -17,7 +17,7 @@ enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDE
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
-    { L"Merge", L"Puts albums split over several folders together", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names and numbers", L"tidyFix" },
+    { L"Merge", L"Joins albums split over several folders", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names", L"tidyFix" },
     { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks MusicBrainz for missing covers", L"tidyCovers" } };
 typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
 typedef struct { char **f; int n; uint8_t *body; size_t size; bool own; double changed; picture *big, *tiny; int w, h; } answer;   /* own: from a thread of this window's */
@@ -1604,7 +1604,7 @@ static void switches(view *v, box b)
     box r = { b.x, b.y + each * (float)k, b.w, each };
     if (tidy_there()) {
         opens(v, r, &ART_ICON, L"Album Art", L"Choose or replace a cover", T_ART);
-        if (dates_too) { r.y += each; opens(v, r, &DATES_ICON, L"Release Dates", L"Find when each album first came out", T_DATES); }
+        if (dates_too) { r.y += each; opens(v, r, &DATES_ICON, L"Release Dates", L"When albums first came out", T_DATES); }
         if (tidy_online()) button(v, at(b.x + 100, r.y + each + 8, 118, 28), T_KEY, L"Discogs Key\u2026", false);
     }
     if (tidy_online()) para(v, b.x + 100, r.y + each + 44, b.w - 108, L"Fix tags and Covers search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
