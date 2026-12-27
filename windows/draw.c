@@ -270,12 +270,12 @@ static UINT tell_msg;
 
 const wchar_t *const COVER_FILES[5] = { L"cover.jpg", L"cover.png", L"folder.jpg", L"folder.png", L"front.jpg" };
 
-/* chosen: only if it was chosen in Album Art. */
-static uint8_t *whole_file(const wchar_t *p, bool chosen, size_t *n)
+/* chosen: only if it was chosen in Album Art. there: whether there is such a file. */
+static uint8_t *whole_file(const wchar_t *p, bool chosen, size_t *n, bool *there)
 {
     uint8_t mark[65], *b = NULL;
     FILE *f = _wfopen(p, L"rb");
-    if (!f) return NULL;
+    if (!(*there = f)) return NULL;
     if (!chosen || eta_chosen_cover(mark, fread(mark, 1, sizeof mark, f))) {
         fseek(f, 0, SEEK_END);
         long l = ftell(f);
@@ -306,9 +306,10 @@ static uint8_t *cover_of(const char *song, size_t *n, bool files)
     }
     wchar_t *cut = wcsrchr(p, L'\\');
     if (cut) cut[1] = 0;
-    for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b; i++) {   /* before the one inside the song goes only a chosen one */
+    bool there = false;
+    for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b && !(in && there); i++) {   /* before the one inside the song goes only a chosen one: the first of cover.jpg and cover.png that is there, or none */
         swprintf(q, N(q), L"%ls%ls", p, COVER_FILES[i]);
-        b = whole_file(q, in, n);
+        b = whole_file(q, in, n, &there);
     }
     if (b) free(in); else if ((b = in)) *n = nin;
     return b;
