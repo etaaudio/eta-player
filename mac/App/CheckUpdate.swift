@@ -80,7 +80,7 @@ enum Releases {
     /// No cookies, nothing kept, and no name of this Mac or its system.
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.httpAdditionalHeaders = ["User-Agent": "ETA", "Accept-Language": "en"]
+        c.httpAdditionalHeaders = ["User-Agent": "ETA-Player/\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0") ( https://github.com/etaaudio/ETA )", "Accept-Language": "en"]
         c.timeoutIntervalForRequest = 15
         return URLSession(configuration: c)
     }()
@@ -91,14 +91,22 @@ enum Releases {
     }
 
     /// GitHub's hourly limit for one internet address, used up: also by others who share it.
-    static func refused(_ code: Int, reset: String?) -> String {
-        guard code == 403 || code == 429, let t = reset.flatMap(Double.init) else { return "GitHub sent an error (\(code)). Try again later." }
-        return "GitHub got too many requests from your internet connection. Try again after \(Date(timeIntervalSince1970: t + 60).formatted(date: .omitted, time: .shortened))."
+    static func refused(_ code: Int, reset: String?, after: String? = nil) -> String {
+        guard code == 403 || code == 429, let t = after.flatMap(Double.init).map({ Date().timeIntervalSince1970 + $0 }) ?? reset.flatMap(Double.init) else { return "GitHub sent an error (\(code)). Try again later." }
+        let s = "GitHub got too many requests from your internet connection. Try again after \(Date(timeIntervalSince1970: t + 60).formatted(date: .omitted, time: .shortened))."
+        lock.withLock { wait = (Date(timeIntervalSince1970: t), s) }
+        return s
     }
+    static func refused(_ r: HTTPURLResponse?) -> String { refused(r?.statusCode ?? 0, reset: r?.value(forHTTPHeaderField: "X-RateLimit-Reset"), after: r?.value(forHTTPHeaderField: "Retry-After")) }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var wait: (until: Date, why: String)?
+    /// Until then GitHub isn't asked again, and this says why.
+    static func waiting(_ now: Date = Date()) -> String? { lock.withLock { wait.flatMap { now < $0.until ? $0.why : nil } } }
 
     /// The feed, the latest release and SHA256SUMS are plain pages without an hourly limit; only a release without SHA256SUMS needs the API.
     static func check(repo: String?, running: String, file wanted: (String, String) -> Bool = update) async -> Found {
         guard let repo, let base = URL(string: "https://github.com/\(repo)/releases") else { return .failed("This receiver can't be updated from here.") }
+        if let w = waiting() { return .failed(w) }
         do {
             var head = URLRequest(url: base.appendingPathComponent("latest"))
             head.httpMethod = "HEAD"
@@ -106,7 +114,7 @@ enum Releases {
             async let l = session.data(for: ask), f = session.data(from: base.appendingPathExtension("atom"))
             let (latest, feed) = try await (l.1, f)
             let code = (feed.1 as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200 else { return .failed(refused(code, reset: nil)) }
+            guard code == 200 else { return .failed(refused(feed.1 as? HTTPURLResponse)) }
             // it leads to .../releases/tag/v1.2.0; without a stable release it doesn't
             let tag = latest.url.flatMap { $0.deletingLastPathComponent().lastPathComponent == "tag" ? $0.lastPathComponent : nil }
             guard let n = pick(latest: tag.flatMap { $0.hasPrefix("v") ? String($0.dropFirst()) : nil }, feed: versions(String(decoding: feed.0, as: UTF8.self)), running: running) else { return .upToDate }
@@ -116,7 +124,7 @@ enum Releases {
                 guard let api = URL(string: "https://api.github.com/repos/\(repo)/releases/tags/v\(n.version)") else { return .noFile(version: n.version) }
                 let (d, a) = try await session.data(from: api)
                 let h = a as? HTTPURLResponse, code = h?.statusCode ?? 0
-                guard code == 200 || code == 404 else { return .failed(refused(code, reset: h?.value(forHTTPHeaderField: "X-RateLimit-Reset"))) }
+                guard code == 200 || code == 404 else { return .failed(refused(h)) }
                 got = described(d, repo: repo, version: n.version, file: wanted)
             }
             return got.map { .new(version: n.version, test: n.test, file: $0) } ?? .noFile(version: n.version)

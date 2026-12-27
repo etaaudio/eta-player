@@ -165,7 +165,7 @@ import SwiftUI
         case "unfinished": cut = true
         case "dated":
             let key = t(7) + "\n" + t(6).lowercased(), tags = [t(5), t(6), t(2) == "0" ? "" : t(2)]
-            let old = Self.kept[key].flatMap { FoundDates.holds($0, tags) ? $0 : nil }
+            let old = Self.kept[key].flatMap { FoundDates.holds($0, tags) ? -($0.when ?? Date()).timeIntervalSinceNow > 5 * 3600 ? FoundDates.own($0) : $0 : nil }
             if old == nil { Self.kept[key] = nil }
             if t(3) == "have", old?.asked != .saved { have += 1; break }
             if t(3) == "no-format" { cannot += 1; break }
@@ -176,7 +176,7 @@ import SwiftUI
             coming.append(r)
         case "first":
             put(n(1)) { g in
-                g.date = t(3); g.by = t(4); g.look = t(5).split(separator: ",").map(String.init); g.musicbrainz = t(6); g.discogs = t(7); g.name = t(12)
+                g.date = t(3); g.by = t(4); g.look = t(5).split(separator: ",").map(String.init); g.musicbrainz = t(6); g.discogs = t(7); g.name = t(12); g.page = t(13)
                 g.asked = g.date.isEmpty ? .nothing : .found
                 g.on = !g.date.isEmpty && g.look.isEmpty
                 g.why = ""; g.when = Date()
@@ -415,6 +415,7 @@ private struct DateRow: View {
         VStack(alignment: .leading, spacing: 6) {
             if f.asked != .no {
                 Text(["musicbrainz": f.musicbrainz, "discogs": f.discogs].sorted { $0.key > $1.key }.map { "\(Self.name($0)): \(says($1))" }.joined(separator: "   ")).font(.callout)
+                DiscogsPage(page: f.page)
                 if !f.name.isEmpty { Text("Found as “\(f.name)”").font(.callout).foregroundStyle(.secondary) }
             }
             HStack(spacing: 8) {
@@ -423,7 +424,8 @@ private struct DateRow: View {
                 Button(f.asked == .no ? "Search" : "Search Again") { search(artist, title) }.buttonStyle(Filled()).disabled(title.isEmpty || still || busy || f.asked == .saved)
             }
             Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if f.page?.isEmpty == false { DiscogsNotice() }
         }
     }
-    private func says(_ s: String) -> String { ["": "not found", "busy": "busy", "no-key": "no key", "key-refused": "doesn't accept your key"][s] ?? ReleaseDates.words(s) }
+    private func says(_ s: String) -> String { ["": "not found", "busy": "busy", "no-key": "no key", "key-refused": "doesn't accept your key", "again": "search again to see it"][s] ?? ReleaseDates.words(s) }
 }

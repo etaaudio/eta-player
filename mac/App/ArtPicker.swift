@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
     struct Choice: Identifiable {
         let id: Int                 // the engine's number; less than 0: the user's own file
         let kind, from, size: String
-        var picture: NSImage?, file: URL?
+        var picture: NSImage?, file: URL?, page: String?   // page: at Discogs
     }
     private struct Order { let what: String, album: Int, visit: Int, choice: Int }
     private struct Saved { let album: Int, had: Bool, doubt: String }
@@ -160,7 +160,7 @@ import UniformTypeIdentifiers
             guard let o = orders.first, o.visit == visit, let body else { break }   // else it is for the album before
             let id = n(1)
             if t(2) == "now" { present = id }
-            choices.append(Choice(id: id, kind: t(2), from: t(3), size: Self.size(n(4), n(5))))
+            choices.append(Choice(id: id, kind: t(2), from: t(3), size: Self.size(n(4), n(5)), page: t(7)))
             if picked == nil { picked = present }
             Task { [visit] in
                 let i = await Task.detached { Cover.small(CGImageSourceCreateWithData(body as CFData, nil), 600) }.value
@@ -363,7 +363,7 @@ struct ArtView<Folders: View>: View {
             Text(album.name).font(.title2.weight(.bold)).lineLimit(2).padding(.top, 8).layoutPriority(1)
             if !album.artist.isEmpty { Text(album.artist).font(.title3).lineLimit(1).layoutPriority(1) }
             Text(a.picked == nil ? a.looking ? "Looking on this Mac…" : "No cover" : a.picked == a.present ? "The cover now" : "Not used yet").font(.headline).padding(.top, 4)
-            if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from) }
+            if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from); DiscogsPage(page: c.page) }
             if !album.doubt.isEmpty, a.picked == a.present {
                 Text(["folder": "May be wrong: its folder has another front picture.", "copy": "May be wrong: a copy of this album has another cover."][album.doubt] ?? "May be wrong.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true)
             }
@@ -402,6 +402,7 @@ struct ArtView<Folders: View>: View {
                 else { Button("Search Online") { a.search(artist, title) }.buttonStyle(Filled()).keyboardShortcut(.return).disabled(title.isEmpty || a.saving).help("⌘Return") }
             }
             Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).fixedSize(horizontal: false, vertical: true)
+            if a.choices.contains(where: { $0.kind == "discogs" }) { DiscogsNotice() }
         }
         .padding(14).modifier(Floating(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
     }
@@ -499,6 +500,14 @@ struct TidyTop<Folders: View>: View {
             folders.menuStyle(.borderlessButton).padding(.horizontal, 12).frame(maxWidth: 200, alignment: .trailing).fixedSize().modifier(Pilled())
         }
     }
+}
+/// Discogs' terms ask for these two, word for word: the first where the app uses it, the second beside what came from there.
+struct DiscogsNotice: View {
+    var body: some View { Text("This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+}
+struct DiscogsPage: View {
+    let page: String?
+    var body: some View { if let page, page.hasPrefix("https://www.discogs.com/"), let u = URL(string: page) { SwiftUI.Link("Data provided by Discogs.", destination: u).font(.callout).help(page) } }
 }
 /// What stands there instead of a list.
 struct TidyMiddle<Content: View>: View {

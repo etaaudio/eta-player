@@ -18,6 +18,10 @@ import Foundation
         ck("the same songs", FoundDates.holds(sure, tags, now + 400 * 86400) && FoundDates.holds(none, tags, now + 29 * 86400))
         ck("not found is asked for again after 30 days", !FoundDates.holds(none, tags, now + 31 * 86400))
         for t in [["Other", "Album", "1998"], ["Artist", "ALBUM", "1998"], ["Artist", "Album", ""]] { ck("other tags: \(t)", !FoundDates.holds(sure, t, now)) }
+        let theirs = Find(asked: .found, date: "1971", by: "discogs", musicbrainz: "", discogs: "1971", tags: tags, when: now, page: "https://www.discogs.com/master/1"), both = Find(asked: .found, date: "1970", by: "musicbrainz", musicbrainz: "1970", discogs: "1971", tags: tags, when: now, page: "https://www.discogs.com/master/1")
+        FoundDates.write(["theirs": theirs, "both": both], file); let w = FoundDates.read(file)
+        ck("nothing of Discogs is written down", Set(w.keys) == ["both"] && w["both"]?.date == "1970" && w["both"]?.discogs == "again" && w["both"]?.page == nil && !(try! String(contentsOf: file, encoding: .utf8)).contains("1971"))
+        ck("without it, its album is asked for again", FoundDates.own(theirs).asked == .no && FoundDates.own(sure) == sure)
         try! Data("{broken".utf8).write(to: file); ck("a broken file counts as none", FoundDates.read(file).isEmpty)
         print(bad == 0 ? "ok   found release dates" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
