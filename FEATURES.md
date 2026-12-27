@@ -13,6 +13,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
 | Search with typos, colors, fields and suggestions | yes | yes |
+| A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
 | Copies without a cover join their album | yes | yes |

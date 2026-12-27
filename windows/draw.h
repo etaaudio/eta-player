@@ -70,6 +70,7 @@ void round_line(view *v, box b, float r, float width, ink c);
 void round_down(view *v, box b, float r, ink top, ink bottom);        /* a colour that changes from top to bottom */
 void round_across(view *v, box b, float r, const D2D1_GRADIENT_STOP *s, int n);   /* and from left to right */
 void circle(view *v, float x, float y, float r, ink c);
+void wheel(view *v, float x, float y, float r);                       /* all the colours, white in the middle; from the top clockwise as in covers.c */
 void ring(view *v, float x, float y, float r, float width, ink c);
 void shadow(view *v, box b, float r, float size, float down, float dark);
 void clip_push(view *v, box b);
