@@ -84,6 +84,21 @@ HBITMAP tidy_mark(int side)   /* logo/cd-mark-light-small.svg, 168 wide: Windows
     return m;
 }
 bool tidy_there(void) { return GetFileAttributesW(engine_exe()) != INVALID_FILE_ATTRIBUTES; }
+static int with_online = -1;   /* -1: not looked yet, as each time the window opens */
+bool tidy_online(void)   /* only an engine with that part has this order's name in its file */
+{
+    static const char WORD[] = "options-online";
+    if (with_online >= 0) return with_online;
+    with_online = 0;
+    FILE *f = _wfopen(engine_exe(), L"rb");
+    if (!f) return false;
+    size_t k = 0;
+    for (int c; WORD[k] && (c = fgetc(f)) != EOF; ) k = c == WORD[k] ? k + 1 : c == 'o' ? 1 : c == 'p' && k && WORD[k - 1] == 'o' ? 2 : 0;   /* that o may be its first */
+    fclose(f);
+    with_online = !WORD[k];
+    return with_online;
+}
+static bool step_there(int i) { return (i != FIX && i != COVERS) || tidy_online(); }
 static answer *answer_new(char **f, int n)
 {
     answer *a = calloc(1, sizeof *a);
@@ -153,7 +168,7 @@ static void next_step(bool skip)
     char f[LONG_PATH * 3];
     items_free();
     if (step == SORT && part < 2 && !skip) part++;
-    else { part = done_n = 0; while (++step < STEPS && !on[step]) wcscpy(result[step], L"Skipped"); }
+    else { part = done_n = 0; while (++step < STEPS && !(on[step] && step_there(step))) wcscpy(result[step], L"Skipped"); }
     if (step == STEPS) { finish(L"Finished", L"Nothing changes until you press Start"); return; }
     wcscpy(head, STEP[step].name); wcscpy(count, L"Reading the folder");
     if (!keep_note) note[0] = 0;
@@ -166,7 +181,7 @@ static void next_step(bool skip)
 }
 static void key_order(int did, const char *k)   /* one order, then the engine ends again */
 {
-    if (eng) return;
+    if (eng || !tidy_online()) return;
     key_did = did; key_is = K_ASKING;
     if (!(eng = engine_start(engine_exe(), hears, NULL))) key_is = K_FAILED;
     else if (did == K_LOOK) ORDER("key", "discogs"); else ORDER(did == K_TRY ? "try" : "key", "discogs", k);
@@ -214,7 +229,7 @@ static LRESULT CALLBACK key_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 }
 static void key_open(void)
 {
-    if (key_page || is != IDLE) return;
+    if (key_page || is != IDLE || !tidy_online()) return;
     if (!(key_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL | ES_PASSWORD, 0, 0, 10, 10, tidy_win, NULL, GetModuleHandleW(NULL), NULL))) return;
     key_was = (WNDPROC)SetWindowLongPtrW(key_edit, GWLP_WNDPROC, (LONG_PTR)key_proc);
     SendMessageW(key_edit, EM_SETLIMITTEXT, 250, 0);
@@ -226,7 +241,7 @@ static void start(void)
 {
     if (eng) return;
     bool any = false;
-    for (int i = 0; i < STEPS; i++) { any |= on[i]; result[i][0] = 0; }
+    for (int i = 0; i < STEPS; i++) { any |= on[i] && step_there(i); result[i][0] = 0; }
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); again(); return; }
     if (!any) { wcscpy(head, L"First, switch on a step"); again(); return; }
@@ -436,7 +451,7 @@ static void search_online(void)
 {
     wchar_t w[300];
     char a[900], t[900], n[16];
-    if (page != ALBUM || is == DOING || loading || !local_there) return;
+    if (page != ALBUM || is == DOING || loading || !local_there || !tidy_online()) return;
     GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
     GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
     if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
@@ -620,7 +635,6 @@ static void art_ended(char **f, int n)
     if (!wait_for) return;
     wait_for--;
     stale -= stale > 0; other -= other > 0;
-    if (!strcmp(o, "key")) key_there = ok;
     if (!strcmp(o, "check-art")) { if (page == GRID) count[0] = 0; if (ok || !old) checked = unsorted = true; }
     if (old) { if (!wait_for && is == LOOKING) enter(IDLE); return; }
     if (!strcmp(o, "open")) {
@@ -700,7 +714,7 @@ static void art_hear(answer *a)
         c->n = atoi(f[1]); c->w = a->w; c->h = a->h; c->big = a->big; c->tiny = a->tiny; c->online = !now_ && !disk && !songs;
         a->big = a->tiny = NULL;
         lstrcpynW(c->from, now_ ? L"The cover now" : disk ? L"A picture on this computer" : songs ? L"Inside the songs" : dc ? L"Discogs" : mb ? L"MusicBrainz" : W(f[2]), N(c->from));
-        if (dc) strcpy(c->page, discogs_page(f + 6, n - 6));
+        if (dc) strcpy(c->page, discogs_page(f + 7, n - 7));
         if (disk || c->online) lstrcpynW(c->more, W(disk && cut ? cut + 1 : f[3]), N(c->more));   /* a file's name, or the release in words: "1973, UK, Harvest" */
         if (now_) { used = nchoices - 1; if (chosen < 0) chosen = used; }
     } else if (a->own && !strcmp(f[0], "own") && atoi(f[1]) == album_turn && page == ALBUM && is != DOING && !loading) {
@@ -771,7 +785,6 @@ static void art_open(void)
     page = GRID; loading = true; step = -1; wait_for = 0; scrolled = 0;
     choices_free();
     wcscpy(head, L"Album Art"); wcscpy(count, L"Reading the folder");
-    ORDER("key", "discogs");   /* only whether there is one */
     ORDER("open", utf8(folder, f, sizeof f));
     enter(LOOKING);
 }
@@ -1017,8 +1030,9 @@ static const step_icon ART_ICON = { "art", "M 10 7 L 18 7 C 19.7 7 21 8.3 21 10 
     "M 30 27 L 38 27 C 39.7 27 41 28.3 41 30 L 41 38 C 41 39.7 39.7 41 38 41 L 30 41 C 28.3 41 27 39.7 27 38 L 27 30 C 27 28.3 28.3 27 30 27 Z" };   /* four covers, and the one that was picked */
 static void switches(view *v, box b)
 {
-    for (int i = 0; i < STEPS; i++) {
-        box r = { b.x, b.y + 52 * (float)i, b.w, 52 };
+    int k = 0;
+    for (int i = 0; i < STEPS; i++) if (step_there(i)) {
+        box r = { b.x, b.y + 52 * (float)k++, b.w, 52 };
         bool now = step == i && is != IDLE;
         spot *s = spot_add(v, r, T_SWITCH, i, ROLE_CHECK, STEP[i].name);
         s->on = on[i];
@@ -1030,7 +1044,7 @@ static void switches(view *v, box b)
         text(v, at(r.x + r.w - 128, r.y + 7, 120, 20), now ? L"Looking\u2026" : result[i], 12, REGULAR, RIGHT, fg(0.6f));
     }
     if (is != IDLE) return;
-    box r = { b.x, b.y + 52 * STEPS, b.w, 52 };
+    box r = { b.x, b.y + 52 * (float)k, b.w, 52 };
     if (tidy_there()) {
         step_icon_at(v, r.x + 54, r.y + 10, 32, &ART_ICON, 1);
         text(v, at(r.x + 100, r.y + 7, r.w - 186, 20), L"Album Art", 14, SEMIBOLD, LEFT, fg(1));
@@ -1038,13 +1052,13 @@ static void switches(view *v, box b)
         button(v, at(r.x + r.w - 78, r.y + 12, 70, 28), T_ART, L"Open", false);
         spot *s = &v->spots[v->nspots - 1];
         wcscpy(s->name, L"Open Album Art");
-        button(v, at(b.x + 100, r.y + 60, 118, 28), T_KEY, L"Discogs Key\u2026", false);
+        if (tidy_online()) button(v, at(b.x + 100, r.y + 60, 118, 28), T_KEY, L"Discogs Key\u2026", false);
     }
-    para(v, b.x + 100, r.y + 96, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
+    if (tidy_online()) para(v, b.x + 100, r.y + 96, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
 }
 static void discogs_link(view *v, box b, int arg, const char *page_)
 {
-    spot *s = spot_add(v, b, T_DISCOGS, arg, ROLE_BUTTON, L"Data provided by Discogs");
+    spot *s = spot_add(v, b, T_DISCOGS, arg, ROLE_BUTTON, L"Data provided by Discogs.");
     ink c = dark ? rgba(0.5f, 0.72f, 1, 1) : rgba(0.05f, 0.33f, 0.75f, 1);
     lstrcpynW(s->tip, W(page_), N(s->tip));
     float w = text_width(s->name, 12, MEDIUM);
@@ -1130,7 +1144,6 @@ static void grid_draw(view *v, box b)
 {
     static const wchar_t *const SHOW[] = { L"All", L"No Cover" };
     float x = b.x + 4;
-    if (key_there) { float h = discogs_says(NULL, 0, 0, b.w - 8); discogs_says(v, x, b.y + b.h - h + 8, b.w - 8); b.h -= h; }
     for (int i = 0; i < 2; i++) {
         box r = { x, b.y, i ? 88 : 48, 30 };
         spot *s = spot_add(v, r, T_SHOW, i, ROLE_RADIO, SHOW[i]);
@@ -1174,9 +1187,9 @@ static void album_draw(view *v, box b)
     const art_album *a = &arts[cur];
     bool busy = is == DOING || loading;
     float x = b.x + 4, w = b.w - 8, m = b.y + 46, under = 0;
-    if (key_there) { float h = discogs_says(NULL, 0, 0, w); discogs_says(v, x, b.y + b.h - h + 8, w); b.h -= h; }
-    float low = b.y + b.h - 92;
     for (int i = 0; i < nchoices; i++) if (choices[i].page[0]) under = 20;   /* room for the link, also while another is chosen: nothing jumps */
+    if (under) { float h = discogs_says(NULL, 0, 0, w); discogs_says(v, x, b.y + b.h - h + 8, w); b.h -= h; }
+    float low = b.y + b.h - (tidy_online() ? 92 : -8);   /* where the search begins */
     button_if(v, at(x, b.y, 74, 28), T_BACK, L"Back", false, !busy);
     text(v, at(x + 88, b.y - 3, w - 88, 20), a->title, 15, SEMIBOLD, LEFT, fg(1));
     text(v, at(x + 88, b.y + 16, w - 88, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
@@ -1210,8 +1223,9 @@ static void album_draw(view *v, box b)
         if (i == used) icon(v, r.x + r.w - 16, r.y + 19, 0xE73E, 13, fg(0.9f));
     }
     clip_pop(v);
-    if (local_there && !online && nchoices <= (used >= 0)) para(v, l.x + 6, l.y + 60 * (float)nchoices + 10, l.w - 20, L"There are no other covers on this computer. Search online, choose a file, or drop a picture here.", 12, REGULAR, LEFT, 5, fg(0.65f));
+    if (local_there && !online && nchoices <= (used >= 0)) para(v, l.x + 6, l.y + 60 * (float)nchoices + 10, l.w - 20, tidy_online() ? L"There are no other covers on this computer. Search online, choose a file, or drop a picture here." : L"There are no other covers on this computer. Choose a file, or drop a picture here.", 12, REGULAR, LEFT, 5, fg(0.65f));
 
+    if (!tidy_online()) return;
     float f = (w - 134) / 2;
     for (int i = 0; i < 2; i++) {
         text(v, at(x + (f + 8) * (float)i, low, f, 16), i ? L"Album title" : L"Artist", 11, MEDIUM, LEFT, fg(0.7f));
@@ -1254,7 +1268,7 @@ static void art_press(int id, int arg)
     bool busy = is == DOING || loading;
     if (id == T_START) { if (is != DOING) finish(L"", L""); }
     else if (id == T_UNDO) undo_cover();
-    else if (id >= T_FIND && id < T_FIND + EDITS) SetFocus(edits[id - T_FIND]);
+    else if (id >= T_FIND && id < T_FIND + EDITS) { if (id == T_FIND || tidy_online()) SetFocus(edits[id - T_FIND]); }
     else if (page == GRID) {
         if (id == T_SHOW) { only_none = arg; scrolled = 0; rows_make(); }
         else if (id == T_ALBUM && !busy) { note[0] = 0; to_album(arg); }
@@ -1332,7 +1346,7 @@ void tidy_press(int id, int arg)
     switch (id) {
     case T_ART: if (is == IDLE) { key_close(); art_open(); } break;
     case T_KEY: key_open(); break;
-    case T_KEY_WEB: ShellExecuteW(tidy_win, L"open", L"https://www.discogs.com/settings/developers", NULL, NULL, SW_SHOWNORMAL); break;
+    case T_KEY_WEB: if (key_page) ShellExecuteW(tidy_win, L"open", L"https://www.discogs.com/settings/developers", NULL, NULL, SW_SHOWNORMAL); break;
     case T_KEY_FIELD: if (key_edit) SetFocus(key_edit); break;
     case T_KEY_SAVE: key_save(); break;
     case T_KEY_REMOVE: if (key_there && !eng) key_order(K_REMOVE, ""); break;
@@ -1344,7 +1358,7 @@ void tidy_press(int id, int arg)
         else if (!stopping) { stopping = true; engine_send(eng, "stop", NULL); }
         break;
     case T_SWITCH:
-        if (arg < 0 || arg >= STEPS) break;
+        if (arg < 0 || arg >= STEPS || !step_there(arg)) break;
         on[arg] = !on[arg];
         set_setting(STEP[arg].key, on[arg]);
         if (is == IDLE) result[arg][0] = 0;
@@ -1462,6 +1476,7 @@ void tidy_show(void)   /* starts nothing but the window */
         WNDCLASSEXW c = { .cbSize = sizeof c, .style = CS_DBLCLKS, .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .hIcon = app_icon, .hCursor = LoadCursorW(NULL, IDC_ARROW), .lpszClassName = L"EtaTidy" };
         known = RegisterClassExW(&c);
     }
+    with_online = -1;
     for (int i = 0; i < STEPS; i++) { on[i] = setting(STEP[i].key, 1); result[i][0] = 0; }
     if (!folder[0] && lib && lib->nfolders == 1) wide(lib->folders[0], folder, N(folder));
     int d = (int)GetDpiForSystem();
