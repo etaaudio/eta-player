@@ -1,0 +1,83 @@
+// ETA Player's side of ETA Meta, for the Mac: starts it, sends orders, hears answers. SPDX-License-Identifier: MIT
+import Foundation
+
+@MainActor final class MetaEngine {
+    private let process = Process(), orders = Pipe()
+    private var over = false
+
+    /// Only when the user pressed a button. `hears` gets each answer's fields, and the picture if it has one; no fields: the engine is gone.
+    init?(_ exe: URL, hears: @escaping @MainActor ([String], Data?) -> Void) {
+        let answers = Pipe()
+        process.executableURL = exe
+        process.arguments = ["player"]
+        process.standardInput = orders
+        process.standardOutput = answers
+        _ = fcntl(orders.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)   // it may end while an order is on its way
+        do { try process.run() } catch { return nil }
+        let from = answers.fileHandleForReading
+        let mine = Weak(self)
+        Thread.detachNewThread {
+            MetaEngine.read(from) { f, body in
+                DispatchQueue.main.async { MainActor.assumeIsolated { if let e = mine.engine, !e.over { hears(f, body) } } }
+            }
+        }
+    }
+
+    private final class Weak: @unchecked Sendable { weak var engine: MetaEngine?; init(_ e: MetaEngine) { engine = e } }
+
+    /// False: it is too long, or the engine is gone.
+    func send(_ fields: String...) -> Bool {
+        let line = fields.map { $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\t", with: "\\t").replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\r", with: "\\r") }
+            .joined(separator: "\t") + "\n"
+        let b = Array(line.utf8), fd = orders.fileHandleForWriting.fileDescriptor
+        guard !over, b.count < 1 << 17 else { return false }
+        var at = 0
+        while at < b.count {
+            let n = b[at...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { return false }
+            at += n
+        }
+        return true
+    }
+
+    /// It stops what it does, and ends by itself; it isn't killed, as it may be moving a file. Nothing more is heard.
+    func end() {
+        guard !over else { return }
+        over = true
+        try? orders.fileHandleForWriting.close()
+    }
+
+    nonisolated private static func read(_ from: FileHandle, _ hear: ([String], Data?) -> Void) {
+        var b = [UInt8](), at = 0, seen = 0
+        func more() -> Bool {
+            let d = from.availableData
+            if d.isEmpty { return false }
+            b.removeFirst(at); seen -= at; at = 0
+            b.append(contentsOf: d)
+            return true
+        }
+        while true {
+            while seen < b.count, b[seen] != 10 { seen += 1 }
+            if seen == b.count { if more() { continue }; break }
+            let f = b[at..<seen].split(separator: 9, omittingEmptySubsequences: false).map { plain($0) }
+            seen += 1; at = seen
+            var body: Data?
+            if f[0] == "found", f.count == 4, let n = Int(f[3]), n > 0 {   // the picture, and a line's end
+                while b.count - at < n + 1 { if !more() { hear([], nil); return } }
+                body = Data(b[at..<at + n])
+                at += n + 1; seen = at
+            }
+            hear(f, body)
+        }
+        hear([], nil)
+    }
+    nonisolated private static func plain(_ s: ArraySlice<UInt8>) -> String {
+        guard s.contains(92) else { return String(decoding: s, as: UTF8.self) }
+        var o = [UInt8](), escaped = false
+        for c in s {
+            if escaped { o.append(c == 116 ? 9 : c == 110 ? 10 : c == 114 ? 13 : c); escaped = false } else if c == 92 { escaped = true } else { o.append(c) }
+        }
+        return String(decoding: o, as: UTF8.self)
+    }
+}

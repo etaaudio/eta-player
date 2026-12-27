@@ -1,0 +1,622 @@
+// Tidy Up Library: lets ETA Meta look through a music folder, shows what it found, and does what the user ticks. ETA Meta is a program of its own
+// (MetaEngine.swift). It is started by the buttons here and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT
+import AppKit
+import SwiftUI
+
+// MARK: - What it does
+
+@MainActor final class Tidy: ObservableObject {
+    enum Step: Int, CaseIterable {
+        case unpack, doubles, merge, fix, sort, covers
+        var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
+        var about: String {
+            ["Take music out of .zip files", "MP3s that are there twice move out of the way", "Albums split over several folders become one",
+             "Asks MusicBrainz for missing names and numbers", "Artist / Album / Song", "Asks Discogs and MusicBrainz for the missing ones"][rawValue]
+        }
+        var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
+    }
+    enum State { case idle, looking, review, doing }
+    enum Key { case asking, none, kept, good, refused, unsure, failed }
+    struct Item: Identifiable {
+        let id: Int                 // the engine's number; less than 0: only a line about the item `under`
+        var under: Int?
+        var songs = 0, on = true, doubt = false, found = false
+        var head = "", sub = "", picture: NSImage?
+    }
+
+    @Published private(set) var state = State.idle { didSet { if turns != was { turnedNow() } } }
+    @Published private(set) var step: Step?
+    @Published private(set) var on: [Bool]
+    @Published private(set) var results = [String](repeating: "", count: Step.allCases.count)
+    @Published private(set) var head = "Ready"
+    @Published private(set) var count = ""
+    @Published private(set) var note = ""
+    @Published private(set) var stopping = false
+    @Published var folder = ""
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var part = 0        // sort has three lists, one after the other
+    @Published private(set) var key = Key.none
+    @Published private(set) var keyPage = false
+    @Published private(set) var keyThere = false
+    var changed: () -> Void = {}                // files have moved: the library has to look again
+
+    private let exe: URL, settings: UserDefaults
+    private var eng: MetaEngine?
+    private var place: [Int: Int] = [:]         // where in items a number is
+    private var waiting = 0, opened = false, moved = false, done = 0, closed = 0, keepNote = false, archive = "", root = ""
+    private enum Asked { case look, tryIt, remove }
+    private var asked = Asked.look
+
+    static let lists = ["sort", "pictures", "leftovers"]
+    static let engine = Bundle.main.url(forAuxiliaryExecutable: "eta-meta")
+    var runs: Bool { eng != nil }
+
+    init(_ exe: URL, settings: UserDefaults = .standard) {
+        self.exe = exe; self.settings = settings
+        on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
+    }
+
+    // The CD turns while it works, and goes on from where it stood.
+    private(set) var turned = 0.0, since = Date()
+    private var was = false
+    var turns: Bool { state == .looking || state == .doing }
+    func angle(_ now: Date) -> Double { turned + (turns ? now.timeIntervalSince(since) * 150 : 0) }
+    private func turnedNow() {
+        if turns { since = Date() } else { turned = (turned + Date().timeIntervalSince(since) * 150).truncatingRemainder(dividingBy: 360) }
+        was = turns
+    }
+
+    // MARK: buttons
+
+    func flip(_ s: Step) {
+        on[s.rawValue].toggle()
+        settings.set(on[s.rawValue], forKey: s.key)
+        if state == .idle { results[s.rawValue] = "" }
+    }
+    func start() {
+        closeKey()
+        guard eng == nil, state == .idle else { return }
+        results = results.map { _ in "" }; note = ""
+        if folder.isEmpty { head = "Choose a folder first"; return }
+        if !on.contains(true) { head = "Switch on a step first"; return }
+        guard begin() else { head = "ETA Meta can't be started"; return }
+        step = nil; opened = false; moved = false
+        next(skip: false)
+    }
+    func stop() {
+        if state == .review { if let step { results[step.rawValue] = "Skipped" }; finish("Stopped", "What was done before stays") }
+        else if turns, !stopping { stopping = true; _ = eng?.send("stop") }
+    }
+    func skip() {
+        guard state == .review, let step else { return }
+        if done == 0 { results[step.rawValue] = "Skipped" }
+        next(skip: true)
+    }
+    func undo() {
+        closeKey()
+        guard state == .idle, eng == nil, !folder.isEmpty else { return }
+        guard begin() else { head = "ETA Meta can't be started"; return }
+        note = ""; step = nil; head = "Undo"; count = "Putting files back"
+        order("undo", folder)
+        state = .doing
+    }
+    func tick(_ id: Int) { if state == .review, let i = place[id], items[i].under == nil { items[i].on.toggle() } }
+    func tickAll() {
+        guard state == .review else { return }
+        let all = !allTicked
+        for i in items.indices { items[i].on = all && items[i].under == nil }
+    }
+    var ticked: [Item] { items.filter { $0.under == nil && $0.on } }
+    var allTicked: Bool { items.allSatisfy { $0.under != nil || $0.on } }
+    func isOn(_ i: Item) -> Bool { i.under.flatMap { place[$0] }.map { items[$0].on } ?? i.on }
+
+    func doIt() {
+        guard state == .review, let step else { return }
+        let t = ticked, l = t.map { String($0.id) }.joined(separator: ",")
+        guard !t.isEmpty else { return }
+        waiting = 0; note = ""
+        switch step {
+        case .unpack: order("unpack", l); count = "Unpacking"
+        case .fix: order("write", l); count = "Writing"
+        case .covers: t.forEach { order("save", String($0.id)) }; count = "Saving"
+        case .doubles, .merge, .sort: order("move", step == .doubles ? "dupes" : step == .merge ? "merges" : Self.lists[part], allTicked ? "all" : l); count = "Moving"
+        }
+        if waiting > 0 { state = .doing } else { note = "That was too long a list. Tick fewer." }
+    }
+
+    /// The window goes: whatever runs stops, and what had moved in this step goes back.
+    func close() { closeKey(); if eng != nil { finish("Ready", "") }; note = "" }
+
+    // MARK: the key for Discogs. It is only ever in its field, and on its way to ETA Meta, which keeps it
+
+    func openKey() { guard state == .idle, eng == nil else { return }; keyPage = true; keyThere = false; askKey(.look) }
+    func closeKey() { guard keyPage else { return }; stopEngine(); keyPage = false }
+    func saveKey(_ k: String) { let k = k.trimmingCharacters(in: .whitespacesAndNewlines); if !k.isEmpty { askKey(.tryIt, k) } }
+    func removeKey() { if keyThere { askKey(.remove) } }
+    private func askKey(_ a: Asked, _ k: String = "") {
+        guard eng == nil else { return }
+        asked = a; key = .asking
+        guard begin() else { key = .failed; return }
+        switch a {
+        case .look: order("key", "discogs")
+        case .tryIt: order("try", "discogs", k)
+        case .remove: order("key", "discogs", "")
+        }
+    }
+    private func keyEnded(_ ok: Bool, _ why: String) {
+        stopEngine()
+        if why == "key-refused" { key = .refused }
+        else if asked == .remove { if ok { keyThere = false }; key = ok ? .none : .failed }
+        else if why == "no-key" { keyThere = false; key = .none }
+        else if ok || why == "busy" { keyThere = true; key = !ok ? .unsure : asked == .tryIt ? .good : .kept }
+        else { key = .failed }
+    }
+
+    // MARK: the engine
+
+    private func begin() -> Bool {
+        eng = MetaEngine(exe) { [weak self] f, body in self?.hear(f, body) }
+        waiting = 0; stopping = false
+        root = folder
+        if let p = realpath(folder, nil) { root = String(cString: p); free(p) }   // it answers with the folder's real path
+        return eng != nil
+    }
+    private func order(_ a: String, _ b: String? = nil, _ c: String? = nil) {
+        let sent = c != nil ? eng?.send(a, b ?? "", c!) : b != nil ? eng?.send(a, b!) : eng?.send(a)
+        if sent == true { waiting += 1 }
+    }
+    private func stopEngine() { eng?.end(); eng = nil; waiting = 0 }
+    private func clear() { items = []; place = [:] }
+    private func finish(_ title: String, _ more: String) {
+        stopEngine()
+        if keyPage { key = .failed }
+        opened = false; stopping = false; step = nil
+        clear()
+        head = title; count = more; state = .idle
+        if moved { changed() }
+        moved = false
+    }
+    private func next(skip: Bool) {
+        clear()
+        if step == .sort, part < 2, !skip { part += 1 }
+        else {
+            part = 0; done = 0
+            var i = (step?.rawValue ?? -1) + 1
+            while i < on.count, !on[i] { results[i] = "Skipped"; i += 1 }
+            guard let s = Step(rawValue: i) else { finish("Finished", ""); return }
+            step = s
+        }
+        guard let step else { return }
+        head = step.name; count = "Reading the folder"
+        if !keepNote { note = "" }
+        keepNote = false; archive = ""; closed = 0; waiting = 0
+        if !opened { order("open", folder) }
+        switch step {
+        case .unpack: order("archives")
+        case .doubles: order("dupes")
+        case .merge: order("merges")
+        case .fix: order("tags")
+        case .sort: order(Self.lists[part])
+        case .covers: order("covers"); order("search", "discogs"); order("search", "musicbrainz")
+        }
+        state = .looking
+    }
+
+    private func relative(_ p: String) -> String { p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : p }
+    private func name(_ p: String) -> String { (p as NSString).lastPathComponent }
+    private func songs(_ n: Int) -> String { "\(n) song\(n == 1 ? "" : "s")" }
+    private func size(_ bytes: String) -> String { String(format: "%.1f MB", (Double(bytes) ?? 0) / 1e6) }
+    private func add(_ i: Item) { if let at = place[i.id] { items[at] = i } else { place[i.id] = items.count; items.append(i) } }
+    private func say(_ s: String) { if let step { results[step.rawValue] = s } }
+
+    private func hear(_ f: [String], _ body: Data?) {
+        guard eng != nil else { return }
+        guard let what = f.first else { finish("ETA Meta has ended", "It stopped by itself. Press Start to try again"); return }
+        func n(_ i: Int) -> Int { i < f.count ? Int(f[i]) ?? 0 : 0 }
+        func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
+        var i = Item(id: n(1))
+        switch what {
+        case "eta-meta": if t(1) != "1" { finish("Please update ETA", "ETA Player and ETA Meta don't fit together") }
+        case "at":
+            let of = ["archives": "archives", "files": "files", "folders": "folders asked for", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
+            count = "\(archive)\(t(2)) of \(t(3)) \(of)"
+        case "looks": count = "\(t(2)) of \(t(3)) albums"
+        case "twice":
+            i.songs = n(2); i.head = relative(t(4)); i.sub = "\(songs(i.songs)), \(size(t(3))). Stays in \(relative(t(5)))"
+            add(i)
+        case "merge":
+            i.songs = n(2); i.doubt = !t(3).isEmpty; i.on = !i.doubt   // two editions, perhaps: the user has to tick it
+            i.head = "\(t(5)), \(t(4))"
+            i.sub = "\(i.songs) file\(i.songs == 1 ? "" : "s") to \(relative(t(6)))"
+            if i.doubt { i.sub = (t(3).contains("years") ? "Look twice, the years differ. " : "Look twice, the folders' names differ. ") + i.sub }
+            add(i)
+        case "archive":
+            if t(2) == "closed" { closed += 1 }
+            guard t(2) == "can" || t(2) == "left-over" else { break }
+            i.songs = 1; i.head = relative(t(7))
+            if t(2) == "left-over" { i.sub = "All its songs are in your folders already. Only the archive moves away" }
+            else {
+                if n(3) > 0 { i.sub = songs(n(3)) + ", " }
+                i.sub += size(t(6))
+                if n(4) > 0 { i.sub += ", \(n(4)) songs are there already" }
+                if n(5) > 0 { i.sub += ", with zips in it" }
+            }
+            add(i)
+        case "unpacking": archive = "Archive \(t(1)) of \(t(2)): "
+        case "unpacked": moved = true; done += 1; say("\(done) unpacked")
+        case "not-unpacked": keepNote = true; note = t(3); if done == 0 { say("Not unpacked") }
+        case "fix":
+            i.songs = n(2); i.doubt = !t(4).isEmpty; i.on = !i.doubt
+            i.head = "\(t(6)), \(t(5))"
+            i.sub = "\(i.songs) of \(t(3)) songs, in \(relative(t(7)))"
+            if i.doubt { i.sub = "Look twice, not every song matches. " + i.sub }
+            add(i)
+        case "tag":
+            guard place[n(1)] != nil else { break }
+            var row = Item(id: -1 - items.count)
+            row.under = n(1); row.on = false; row.head = name(t(2))
+            var new: [String] = []
+            for (k, w) in ["title", "artist", "album"].enumerated() where !t(3 + k).isEmpty { new.append("\(w) “\(t(3 + k))”") }
+            for (k, w) in ["number", "year"].enumerated() where n(6 + k) > 0 { new.append("\(w) \(n(6 + k))") }
+            row.sub = new.joined(separator: ", ")
+            add(row)
+        case "wrote": moved = true; done += n(1); say("\(done) written")
+        case "untagged": keepNote = true; note = "\(name(t(1))) stays as it is: \(t(2))"
+        case "place":
+            i.songs = 1
+            let from = relative(t(4)), to = relative(t(5))
+            if t(2) == "album" { i.head = to; i.sub = "\(songs(n(3))), now in \(from)" }
+            else {
+                let why = ["aside": "Its tags don't say where. For you to look at, ", "archive": "In no album's folder, ", "cover": "This cover lost its album, "][t(2)] ?? ""
+                i.head = from; i.sub = why + "to \(to)"
+            }
+            add(i)
+        case "album":
+            guard t(2) == "open" else { break }
+            i.head = t(5).isEmpty ? name(t(6)) : t(5); i.sub = t(4)
+            add(i)
+        case "found":
+            if let body, let at = place[n(1)] { items[at].found = true; items[at].picture = NSImage(data: body) }
+        case "moved": done += n(1); say("\(done) moved")
+        case "saved": done += 1; say("\(done) saved")
+        case "unmoved": note = t(1)
+        case "undone": count = n(1) > 0 ? "\(n(1)) files are back where they were" : "There was nothing to undo"
+        case "done", "failed": ended(what == "done", t(1), t(2))
+        default: break
+        }
+    }
+    private func reason(_ r: String) -> String {
+        ["busy": "Some couldn't be looked up: MusicBrainz is busy, or there is no internet. Try those again later.", "no-key": "Without your own key, Discogs isn't asked. Discogs Key… adds one.",
+         "key-refused": "Discogs refuses your key.", "no-folder": "The folder isn't there.", "unread": "Some of the folder can't be read, so nothing is moved."][r] ?? "It didn't work (\(r))."
+    }
+    private func ended(_ ok: Bool, _ o: String, _ why: String) {   // an order did
+        if keyPage { keyEnded(ok, why); return }
+        if waiting > 0 { waiting -= 1 }
+        if o == "open" { opened = ok }
+        if o == "move", ok { opened = false; moved = true }
+        if o == "unpack" || (o == "write" && ok) { opened = false }
+        if !ok, !["not-all", "stopped", "not-open"].contains(why), !(why == "not-moved" && !note.isEmpty) { note = reason(why) }
+        if waiting > 0 { return }
+        let one = step == .covers || step == .unpack   // what is done stays, one by one; the others do all or nothing
+        if stopping {
+            say("Stopped")
+            finish("Stopped", state != .doing ? "Nothing was changed in this step" : !one && !ok ? "All that had moved is back in its place" : "What was done before stays")
+            return
+        }
+        if o == "undo" { moved = ok; finish(ok ? "Undone" : "Not undone", ok ? count : ""); return }
+        if state == .doing {
+            if !ok, !one { state = .review } else { next(skip: false) }   // review: all is back; the note says why
+            return
+        }
+        if !opened { finish("It didn't work", note); return }
+        if step == .covers {   // those that were found
+            items.removeAll { !$0.found }
+        } else if step == .fix {       // a Mac's disk lists files in no order
+            let under = Dictionary(grouping: items.filter { $0.under != nil }) { $0.under ?? 0 }
+            items = items.filter { $0.under == nil }.flatMap { a in [a] + (under[a.id] ?? []).sorted { $0.head.localizedStandardCompare($1.head) == .orderedAscending } }
+        }
+        place = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
+        if items.isEmpty {
+            if closed > 0 { say("\(closed) can't be opened") } else if done == 0 { say(note.isEmpty ? "Nothing to do" : "Not all looked at") }
+            next(skip: false)
+            return
+        }
+        count = ""; state = .review
+    }
+}
+
+// MARK: - How it looks
+
+/// The CD: three pictures, one above the other. Only the disc turns; light and shadow stay where the lamp is.
+struct Disc: View {
+    @ObservedObject var t: Tidy
+    @Environment(\.accessibilityReduceMotion) private var still
+    static let side = 191.0
+    private static let layers: [CGImage?] = [CD_SHADOW, CD_DISC, CD_SHINE].map { layer in
+        let n = Int(side * 2)
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        cd_draw(&px, Int32(n), layer)
+        guard let data = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue), provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+    @ViewBuilder private func layer(_ i: Int) -> some View {
+        if let c = Self.layers[i] { Image(decorative: c, scale: 2).resizable().frame(width: Self.side, height: Self.side) }
+    }
+    var body: some View {
+        ZStack {
+            layer(0)
+            TimelineView(.animation(paused: !t.turns || still)) { time in layer(1).rotationEffect(.degrees(still ? 0 : t.angle(time.date))) }
+            layer(2)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// An icon of steps.h, in the lines and colours of ETA's logo.
+struct StepIcon: View {
+    let step: Tidy.Step
+    @Environment(\.colorScheme) private var scheme
+    private static let shapes: [[Path]] = withUnsafeBytes(of: STEP_ICON) { b in
+        b.bindMemory(to: step_icon.self).map { [path($0.line), path($0.faint), path($0.gold)] }
+    }
+    private static func path(_ s: UnsafePointer<CChar>?) -> Path {
+        var p = Path(), w = (s.map { String(cString: $0) } ?? "").split(separator: " ")[...]
+        func n() -> Double { Double(w.popFirst() ?? "0") ?? 0 }
+        func at() -> CGPoint { let x = n(); return CGPoint(x: x, y: n()) }
+        while let c = w.popFirst() {
+            switch c {
+            case "M": p.move(to: at())
+            case "L": p.addLine(to: at())
+            case "C": let a = at(), b = at(); p.addCurve(to: at(), control1: a, control2: b)
+            case "Z": p.closeSubpath()
+            case "O": let m = at(), r = n(); p.addEllipse(in: CGRect(x: m.x - r, y: m.y - r, width: 2 * r, height: 2 * r))
+            case "A":
+                let m = at(), r = n(), a = n() * .pi / 180, b = n() * .pi / 180
+                p.move(to: CGPoint(x: m.x + r * cos(a), y: m.y + r * sin(a)))
+                p.addArc(center: m, radius: r, startAngle: .radians(a), endAngle: .radians(b), clockwise: false)
+            default: break
+            }
+        }
+        return p
+    }
+    var body: some View {
+        let dark = scheme == .dark, line = dark ? Color(red: 0.78, green: 0.76, blue: 0.96) : Color(red: 0.18, green: 0.165, blue: 0.43)
+        let gold = dark ? Color(red: 0.91, green: 0.785, blue: 0.447) : Color(red: 0.79, green: 0.635, blue: 0.247)
+        Canvas { c, size in
+            c.scaleBy(x: size.width / 48, y: size.height / 48)
+            let p = Self.shapes[step.rawValue]
+            func draw(_ p: Path, _ ink: Color, _ wide: Double) { c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: wide, lineCap: .round, lineJoin: .round)) }
+            draw(p[0], line, 2.6); draw(p[1], line.opacity(0.7), 2.6); draw(p[2], gold, 3)
+        }
+        .frame(width: 32, height: 32).accessibilityHidden(true)
+    }
+}
+
+struct TidyView: View {
+    @ObservedObject var t: Tidy
+    let folders: [String]           // the library's
+    @State private var sure = false // undo?
+    @State private var typed = ""   // the key, while it is typed
+    @FocusState private var inKey: Bool
+    @Environment(\.colorScheme) private var scheme
+    init(t: Tidy, folders: [String] = []) { self.t = t; self.folders = folders }
+    private var warning: Color { scheme == .dark ? Color(red: 1, green: 0.75, blue: 0.3) : Color(red: 0.6, green: 0.35, blue: 0) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            left.frame(width: 260)
+            Divider().padding(.vertical, 16)
+            Group { if t.keyPage { keyPage } else if !t.items.isEmpty, t.state == .review || t.state == .doing { review } else { steps } }
+                .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonBorderShape(.capsule)
+        .frame(minWidth: 700, minHeight: 500)
+        .confirmationDialog("Undo the last move?", isPresented: $sure) { Button("Undo") { t.undo() } } message: { Text("This puts the files of the last move back where they were. Archives go back one at a time.") }
+    }
+
+    private var left: some View {
+        VStack(spacing: 6) {
+            Disc(t: t).padding(.top, 12)
+            Text(t.head).font(.title3.weight(.semibold))
+            Text(t.state == .review ? "Look at the list, then choose" : t.count.isEmpty ? "Nothing runs until you press Start" : t.count)
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).monospacedDigit().lineLimit(2, reservesSpace: true)
+            if t.state == .idle {
+                Text("Warning: risk of data loss. Keep a backup of your music.").font(.callout.weight(.medium)).foregroundStyle(warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+                Button { t.start() } label: { Text("Start").frame(width: 96) }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Undo Last Move") { sure = true }.disabled(t.folder.isEmpty)
+            } else {
+                Button { t.stop() } label: { Text(t.stopping ? "Stopping…" : "Stop").frame(width: 96) }.controlSize(.large).disabled(t.stopping)
+            }
+            if !t.note.isEmpty { Text(t.note).font(.callout).foregroundStyle(warning).multilineTextAlignment(.center).lineLimit(6).padding(.top, 8) }
+            Spacer(minLength: 0)
+            Menu {
+                ForEach(folders, id: \.self) { f in Button(f) { t.folder = f } }
+                if !folders.isEmpty { Divider() }
+                Button("Another Folder…") { choose() }
+            } label: { Label(t.folder.isEmpty ? "Choose a folder" : (t.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(1) }
+                .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 18)
+    }
+    private func choose() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Choose"
+        if p.runModal() == .OK, let u = p.url { t.folder = u.path }
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(Tidy.Step.allCases, id: \.self) { s in
+                HStack(spacing: 14) {
+                    Toggle(s.name, isOn: Binding(get: { t.on[s.rawValue] }, set: { _ in t.flip(s) })).toggleStyle(.switch).labelsHidden()
+                    StepIcon(step: s).opacity(t.on[s.rawValue] ? 1 : 0.45)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(s.name).font(.headline)
+                        Text(s.about).font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Text(t.step == s && t.state != .idle ? "Looking…" : t.results[s.rawValue]).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if t.state == .idle {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button("Discogs Key…") { t.openKey() }
+                    Text("Fix tags and Covers look things up at MusicBrainz, and Covers at Discogs too if you add a key. They send names of artists and albums, never your music files.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 98)
+            }
+        }
+    }
+
+    private var title: String {
+        switch t.step {
+        case .covers: return "\(t.items.count) cover\(t.items.count == 1 ? "" : "s") found. Untick those that are wrong."
+        case .fix: return "Only what is missing is added. The originals are kept."
+        case .unpack: return "Their music goes to Unsorted/Unpacked, to be sorted"
+        case .doubles: return "These are there twice. Nothing is deleted."
+        case .merge: return "These albums are one. Nothing is overwritten."
+        case .sort where t.part == 1: return "Covers whose album is elsewhere now"
+        case .sort where t.part == 2: return "No music in these. They go to Unsorted."
+        default: return "Each album goes to its artist. Nothing is overwritten."
+        }
+    }
+    private var verb: String {
+        let n = t.ticked.count, files = t.ticked.reduce(0) { $0 + $1.songs }
+        switch t.step {
+        case .covers: return "Save \(n) Cover\(n == 1 ? "" : "s")"
+        case .unpack: return "Unpack \(n)"
+        case .fix: return "Write \(files) Song\(files == 1 ? "" : "s")"
+        case .sort: return "Move \(n)"
+        default: return "Move \(files) File\(files == 1 ? "" : "s")"
+        }
+    }
+    private var review: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button(t.allTicked ? "Untick All" : "Tick All") { t.tickAll() }
+            }
+            ScrollView {
+                if t.step == .covers {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 124), spacing: 12, alignment: .top)], spacing: 14) { ForEach(t.items) { cover($0) } }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 8) { ForEach(t.items) { row($0) } }
+                }
+            }
+            HStack {
+                Spacer()
+                Button(t.ticked.isEmpty ? "Go On" : "Skip") { t.skip() }
+                if !t.ticked.isEmpty { Button(verb) { t.doIt() }.buttonStyle(.borderedProminent) }
+            }
+            .controlSize(.large)
+        }
+        .disabled(t.state != .review)
+    }
+    private func box(_ i: Tidy.Item) -> Binding<Bool> { Binding(get: { i.on }, set: { _ in t.tick(i.id) }) }
+    @ViewBuilder private func row(_ i: Tidy.Item) -> some View {
+        let words = VStack(alignment: .leading, spacing: 1) {
+            Text(i.head).font(i.under == nil ? .body.weight(.medium) : .callout).lineLimit(1).truncationMode(.middle)
+            Text(i.sub).font(.callout).foregroundStyle(i.doubt ? AnyShapeStyle(warning) : AnyShapeStyle(.secondary)).lineLimit(2)
+        }
+        if i.under == nil { Toggle(isOn: box(i)) { words.padding(.leading, 6) }.toggleStyle(.checkbox).help(i.sub) }
+        else {   // what changes in one song; in the shade when its album isn't ticked
+            words.padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }.padding(.leading, 30).opacity(t.isOn(i) ? 1 : 0.5)
+        }
+    }
+    private func cover(_ i: Tidy.Item) -> some View {
+        Button { t.tick(i.id) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Group { if let p = i.picture { Image(nsImage: p).resizable().scaledToFill() } else { Rectangle().fill(.quaternary) } }
+                    .frame(width: 124, height: 124).clipShape(RoundedRectangle(cornerRadius: 6)).opacity(i.on ? 1 : 0.35)
+                    .overlay(alignment: .topTrailing) { Image(systemName: i.on ? "checkmark.circle.fill" : "circle").symbolRenderingMode(.palette).foregroundStyle(.white, .blue).font(.title3).padding(6) }
+                Text(i.head).font(.callout.weight(.medium)).lineLimit(1)
+                Text(i.sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(width: 124)
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(i.head), \(i.sub)").accessibilityAddTraits(i.on ? .isSelected : [])
+    }
+
+    private var says: String {
+        switch t.key {
+        case .asking: return "One moment…"
+        case .none: return "No key is kept yet."
+        case .kept: return "A key is kept. Another one takes its place."
+        case .good: return "It works, and is kept."
+        case .refused: return "Discogs refuses that key. Nothing was changed."
+        case .unsure: return "Kept, but Discogs can't be reached now to try it."
+        case .failed: return "That didn't work. Please try again."
+        }
+    }
+    private var keyPage: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Discogs key").font(.title3.weight(.semibold))
+            Text("Discogs has covers that MusicBrainz doesn't. It's free, but everyone needs a key of their own.").foregroundStyle(.secondary)
+            Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
+            Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }
+            Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)
+            SecureField("Token", text: $typed).textFieldStyle(.roundedBorder).focused($inKey).onSubmit(save)
+            HStack {
+                Button("Save", action: save).buttonStyle(.borderedProminent)
+                if t.keyThere { Button("Remove Key") { t.removeKey() } }
+                Spacer()
+                Button("Back") { typed = ""; t.closeKey() }.keyboardShortcut(.cancelAction)
+            }
+            .controlSize(.large)
+            Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
+            Text("The Mac keeps it in your keychain. It is sent to Discogs and to nobody else.").font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: 460, alignment: .leading)
+        .onAppear { inKey = true }.onDisappear { typed = "" }
+    }
+    private func save() { t.saveKey(typed); typed = "" }
+}
+
+/// What opens it, in the player's menu of folders: a section of its own, with the CD as an outline. Not there without ETA Meta.
+struct TidyItem: View {
+    let folders: [String]
+    let changed: () -> Void
+    var body: some View {
+        if Tidy.engine != nil {
+            Section {
+                Button { TidyWindow.shared.show(folders: folders, changed: changed) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
+            }
+        }
+    }
+    /// Drawn on a square of 168.
+    static let mark = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { b in
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, m = NSPoint(x: b.midX, y: b.midY), one = b.width / 168
+        func ring(_ r: Double, _ from: Double, _ to: Double, _ wide: Double, _ ink: NSColor) {
+            let p = NSBezierPath()
+            p.appendArc(withCenter: m, radius: r * one, startAngle: from, endAngle: to)
+            p.lineWidth = wide * one; p.lineCapStyle = .round
+            ink.setStroke(); p.stroke()
+        }
+        let line = dark ? NSColor(srgbRed: 0.78, green: 0.76, blue: 0.96, alpha: 1) : NSColor(srgbRed: 0.18, green: 0.165, blue: 0.43, alpha: 1)
+        ring(76, 0, 360, 11, line); ring(20, 0, 360, 11, line)
+        ring(48, 18, 72, 12, dark ? NSColor(srgbRed: 0.91, green: 0.785, blue: 0.447, alpha: 1) : NSColor(srgbRed: 0.79, green: 0.635, blue: 0.247, alpha: 1))
+        return true
+    }
+}
+
+/// Its window. Closing it stops what runs.
+@MainActor final class TidyWindow: NSObject, NSWindowDelegate {
+    static let shared = TidyWindow()
+    private var window: NSWindow?, tidy: Tidy?
+
+    func show(folders: [String], changed: @escaping () -> Void) {
+        if let window { window.makeKeyAndOrderFront(nil); return }
+        guard let exe = Tidy.engine else { return }
+        let t = Tidy(exe)
+        t.folder = folders.count == 1 ? folders[0] : ""; t.changed = changed   // of several, the user chooses
+        let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders)))
+        w.title = "Tidy Up Library (Beta)"; w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
+        w.setContentSize(NSSize(width: 860, height: 580)); w.center()
+        window = w; tidy = t
+        w.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ n: Notification) { tidy?.close(); tidy = nil; window = nil }
+}
