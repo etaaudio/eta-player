@@ -32,14 +32,17 @@ import SwiftUI
     @Published private(set) var count = ""
     @Published private(set) var note = ""
     @Published private(set) var stopping = false
-    @Published private(set) var inArt = false   // Album Art shows, with an engine of its own
-    let art: ArtPicker
+    enum Page { case art, dates }
+    @Published private(set) var page: Page?     // Album Art or Release Dates, each with an engine of its own
+    let art: ArtPicker, dates: ReleaseDates
+    let hasDates: Bool
     @Published var folder = ""
     @Published private(set) var items: [Item] = []
     @Published private(set) var part = 0        // sort has three lists, one after the other
     @Published private(set) var key = Key.none
     @Published private(set) var keyPage = false
     @Published private(set) var keyThere = false
+    var written: ([String]) -> Void = { _ in }  // songs in these folders were written to
     var changed: () -> Void = {}                // files have moved: the library has to look again
 
     private let exe: URL, settings: UserDefaults
@@ -53,10 +56,13 @@ import SwiftUI
     static let engine = Bundle.main.url(forAuxiliaryExecutable: "eta-meta")
     var runs: Bool { eng != nil }
 
-    init(_ exe: URL, settings: UserDefaults = .standard) {
-        self.exe = exe; self.settings = settings; art = ArtPicker(exe)
+    /// Whether this ETA Meta knows an order, without starting it: an older one is a file without that word.
+    nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
+
+    init(_ exe: URL, settings: UserDefaults = .standard, dates: Bool? = nil) {
+        self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = dates ?? Self.knows("dated", exe)
         on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
-        art.changed = { [weak self] in self?.changed() }
+        art.changed = { [weak self] in self?.written($0) }; self.dates.changed = { [weak self] in self?.written($0) }
     }
 
     // The CD turns while it works, and goes on from where it stood.
@@ -78,7 +84,7 @@ import SwiftUI
     }
     func start() {
         closeKey()
-        guard eng == nil, state == .idle, !inArt else { return }
+        guard eng == nil, state == .idle, page == nil else { return }
         results = results.map { _ in "" }; note = ""
         if folder.isEmpty { head = "First, choose a folder"; return }
         if !on.contains(true) { head = "First, switch on a step"; return }
@@ -127,17 +133,18 @@ import SwiftUI
         if waiting > 0 { state = .doing } else { note = "The list is too long. Select fewer items." }
     }
 
-    /// Album Art, which is no step: only its button and its menu item open it, and it starts with the folder.
-    func openArt() {
+    /// Album Art and Release Dates are no steps: only a button or a menu item opens them, and they start with the folder.
+    func open(_ p: Page) {
         closeKey()
-        guard state == .idle, eng == nil, !inArt else { return }
-        inArt = true
-        if !folder.isEmpty { art.start(folder) }
+        guard state == .idle, eng == nil, page == nil else { return }
+        page = p
+        startPage()
     }
-    func closeArt() { art.close(); inArt = false }
+    func startPage() { if !folder.isEmpty { if page == .art { art.start(folder) } else if page == .dates { dates.start(folder) } } }
+    func closePage() { art.close(); dates.close(); page = nil }
 
     /// The window goes: whatever runs stops, and what had moved in this step goes back.
-    func close() { closeArt(); closeKey(); if eng != nil { finish("Ready", "") }; note = "" }
+    func close() { closePage(); closeKey(); if eng != nil { finish("Ready", "") }; note = "" }
 
     // MARK: the key for Discogs. It is only ever in its field, and on its way to ETA Meta, which keeps it
 
@@ -419,7 +426,8 @@ struct TidyView: View {
 
     var body: some View {
         Group {
-            if t.inArt { ArtView(a: t.art, folder: t.folder, folders: folderMenu) { t.closeArt() } } else {
+            if t.page == .art { ArtView(a: t.art, folder: t.folder, folders: folderMenu) { t.closePage() } }
+            else if t.page == .dates { DatesView(d: t.dates, folder: t.folder, folders: folderMenu) { t.closePage() } } else {
                 HStack(spacing: 0) {
                     left.frame(width: 260)
                     Divider().padding(.vertical, 16)
@@ -460,7 +468,7 @@ struct TidyView: View {
         } label: { Label(t.folder.isEmpty ? "Choose a folder" : (t.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(1) }
             .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
     }
-    private func pick(_ f: String) { t.folder = f; if t.inArt { t.art.start(f) } }
+    private func pick(_ f: String) { t.folder = f; t.startPage() }
     private func choose() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Choose"
@@ -485,16 +493,8 @@ struct TidyView: View {
             }
             if t.state == .idle {
                 Divider()
-                HStack(spacing: 14) {   // no step: nothing in it happens by itself
-                    place
-                    StepIcon(step: Tidy.Step.allCases.count)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Album Art").font(.headline)
-                        Text("See every album's cover, and pick another one").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Button("Open") { t.openArt() }.accessibilityLabel("Open Album Art")
-                }
+                opens("Album Art", "See every album's cover, and pick another one", icon: 0, .art)
+                if t.hasDates { opens("Release Dates", "Find when each album first came out", icon: 1, .dates) }
                 HStack(spacing: 14) {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
@@ -504,6 +504,20 @@ struct TidyView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// No step: nothing in it happens by itself.
+    private func opens(_ name: String, _ about: String, icon: Int, _ p: Tidy.Page) -> some View {
+        HStack(spacing: 14) {
+            place
+            StepIcon(step: Tidy.Step.allCases.count + icon)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.headline)
+                Text(about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Open") { t.open(p) }.accessibilityLabel("Open \(name)")
         }
     }
 
@@ -645,12 +659,12 @@ struct TidyItem: View {
     private var window: NSWindow?, tidy: Tidy?
 
     func show(_ library: MusicLibrary, art: Bool = false) {
-        defer { if art { tidy?.openArt() } }   // not while a step runs
+        defer { if art { tidy?.open(.art) } }   // not while a step runs
         if let window { window.makeKeyAndOrderFront(nil); return }
         guard let exe = Tidy.engine else { return }
         let t = Tidy(exe), folders = library.folders
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
-        t.changed = { library.scan() }; t.art.library = { library.parts }
+        t.changed = { library.scan() }; t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
         let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders)))
         w.title = "Tidy Up Library (Beta)"; w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
         w.setContentSize(NSSize(width: 860, height: 580)); w.center()

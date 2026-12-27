@@ -15,7 +15,7 @@ LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swif
 LIBCORE := ../eta-library/LibraryCore
 # META=<path to eta-meta> puts ETA Meta beside the player. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
 META ?=
-TIDY := App/Tidy.swift App/ArtPicker.swift App/MetaEngine.swift
+TIDY := App/Tidy.swift App/ArtPicker.swift App/ReleaseDates.swift App/MetaEngine.swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
 # This Mac's own outputs: Output.c with eta-send's player and etad's decoder. player.c gets OutputFiles.c's names for its decoder; the system calls only
 # Linux has are in a branch that never runs here (the files are the user's own), so any number does.

@@ -39,7 +39,7 @@ import UniformTypeIdentifiers
     @Published private var orders: [Order] = []         // those without an end yet; the first one is at work
     @Published private var saved: [Saved] = []          // the last one is undone first
     @Published private(set) var cut = false            // a change of before was cut off: Undo is offered
-    var changed: () -> Void = {}
+    var changed: ([String]) -> Void = { _ in }         // songs in these folders were written to
     var library: () -> [Album] = { [] }
 
     private let exe: URL
@@ -226,7 +226,7 @@ import UniformTypeIdentifiers
             order("open", folder); order("arts")
             if let album { choices.removeAll { $0.id >= 0 }; present = nil; picked = nil; order("options", String(album.id)) }
             guard failed.isEmpty else { say(Self.reason(why.isEmpty ? failed : why), bad: true); break }
-            if saved.isEmpty, undone > 0 { Cover.forget(); changed(); say("Undone. Your songs are as they were before."); break }
+            if saved.isEmpty, undone > 0 { Cover.forget(); changed([folder]); say("Undone. Your songs are as they were before."); break }
             guard let s = saved.popLast(), undone > 0, let at = albums.firstIndex(where: { $0.id == s.album }) else { say("There was nothing to undo."); break }
             new(at, s.had); albums[at].doubt = s.doubt
             say(s.had ? "The old cover is back." : "The album has no cover again, as before.")
@@ -238,7 +238,7 @@ import UniformTypeIdentifiers
         ArtCell.kept.removeObject(forKey: albums[at].key as NSString)
         albums[at].has = has; albums[at].turn += 1
         Cover.forget(albums[at].known?.cover)
-        changed()
+        changed([albums[at].folder])
     }
 
     static func reason(_ r: String) -> String {
@@ -287,22 +287,14 @@ struct ArtView<Folders: View>: View {
 
     private var all: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Button(action: back) { Label("Back", systemImage: "chevron.left") }
-                Text("Album Art").font(.title3.weight(.semibold))
-                Spacer(minLength: 0)
-                folders.frame(maxWidth: 180, alignment: .trailing).fixedSize()
-            }
+            TidyTop(title: "Album Art", folders: folders, back: back)
             switch a.state {
             case .ready: grid
-            case .reading: middle { ProgressView().controlSize(.small); Text(a.count).foregroundStyle(.secondary).monospacedDigit() }
-            case .ended: middle { says; Button("Try Again") { a.start(folder) } }
-            case .off: middle { Text("Choose the folder with your music").foregroundStyle(.secondary) }
+            case .reading: TidyMiddle { ProgressView().controlSize(.small); Text(a.count).foregroundStyle(.secondary).monospacedDigit() }
+            case .ended: TidyMiddle { says; Button("Try Again") { a.start(folder) } }
+            case .off: TidyMiddle { Text("Choose the folder with your music").foregroundStyle(.secondary) }
             }
         }
-    }
-    private func middle(@ViewBuilder _ what: () -> some View) -> some View {
-        VStack(spacing: 10) { what() }.multilineTextAlignment(.center).frame(maxWidth: 420).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var grid: some View {
         let some = a.fits(words, bare: bare), without = a.albums.reduce(0) { $0 + ($1.has ? 0 : 1) }
@@ -312,7 +304,7 @@ struct ArtView<Folders: View>: View {
                 Spacer(minLength: 0)
                 TextField("Search", text: $words, prompt: Text("Artist or album")).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
             }
-            if some.isEmpty { middle { Text(a.albums.isEmpty ? "No music in this folder" : bare && words.isEmpty ? "Every album has a cover" : "No album fits").foregroundStyle(.secondary) } } else {
+            if some.isEmpty { TidyMiddle { Text(a.albums.isEmpty ? "No music in this folder" : bare && words.isEmpty ? "Every album has a cover" : "No album fits").foregroundStyle(.secondary) } } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)], spacing: 16) { ForEach(some) { b in ArtCell(album: b) { a.show(b.id) } } }
                         .padding(2).padding(.trailing, 6)   // clear of the scroll bar
@@ -429,6 +421,24 @@ struct ArtView<Folders: View>: View {
     }
 }
 
+/// The top of Album Art and of Release Dates.
+struct TidyTop<Folders: View>: View {
+    let title: String, folders: Folders, back: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: back) { Label("Back", systemImage: "chevron.left") }
+            Text(title).font(.title3.weight(.semibold))
+            Spacer(minLength: 0)
+            folders.frame(maxWidth: 180, alignment: .trailing).fixedSize()
+        }
+    }
+}
+/// What stands there instead of a list.
+struct TidyMiddle<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View { VStack(spacing: 10) { content }.multilineTextAlignment(.center).frame(maxWidth: 420).frame(maxWidth: .infinity, maxHeight: .infinity) }
+}
+
 /// All of a picture, whatever its shape.
 private struct ArtPicture: View {
     let picture: NSImage?, sign: CGFloat
@@ -478,7 +488,7 @@ struct ArtCell: View {
             if a.turn == 0, let c = a.known?.cover, let i = await Cover.of(c) { picture = i }
             guard (try? await Task.sleep(for: .seconds(0.1))) != nil else { return }   // not for those that rush by
             var u = a.known?.pictured
-            if u == nil { u = await onThread { Self.song(a) } }
+            if u == nil { u = await onThread { Self.song(a.folder, a.title, shared: a.shared) } }
             guard let u, let i = await Cover.large(u, 320) else { if a.turn > 0 { picture = nil }; return }
             if Task.isCancelled { return }
             Self.kept.setObject(i, forKey: k); picture = i
@@ -487,11 +497,11 @@ struct ArtCell: View {
 
     /// A song of an album that isn't in the library, which Cover can ask for its picture.
     // ponytail: among many loose songs only the first 60 are looked at; the engine could name a song
-    nonisolated private static func song(_ a: ArtPicker.Entry) -> URL? {
+    nonisolated static func song(_ folder: String, _ title: String, shared: Bool) -> URL? {
         func inside(_ d: URL) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).sorted { $0.path < $1.path } }
         func songs(_ l: [URL]) -> [URL] { l.filter { LibrarySong.kinds.contains($0.pathExtension.lowercased()) } }
-        let here = inside(URL(fileURLWithPath: a.folder)), found = songs(here)
-        if a.shared { return found.prefix(60).first { SongTags($0)?.album == a.title } }
+        let here = inside(URL(fileURLWithPath: folder)), found = songs(here)
+        if shared { return found.prefix(60).first { SongTags($0)?.album == title } }
         return found.first ?? here.lazy.filter(\.hasDirectoryPath).compactMap { songs(inside($0)).first }.first   // "CD 1"
     }
 }
