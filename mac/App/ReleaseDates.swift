@@ -277,8 +277,7 @@ struct DatesView<Folders: View>: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TidyTop(title: "Release Dates", folders: folders, back: back).disabled(d.job == .save || d.job == .undo)
+        Group {
             switch d.state {
             case .ready: list
             case .reading: TidyMiddle { ProgressView().controlSize(.small); Text(d.count).foregroundStyle(.secondary).monospacedDigit() }
@@ -286,12 +285,17 @@ struct DatesView<Folders: View>: View {
             case .off: TidyMiddle { Text("Choose the folder with your music").foregroundStyle(.secondary) }
             }
         }
-        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .bars {
+            TidyTop(title: "Release Dates", folders: folders, back: back).disabled(d.job == .save || d.job == .undo)
+            if d.state == .ready { head }
+        } foot: { if d.state == .ready { foot } }
     }
+    private var check: [ReleaseDates.Row] { d.rows.filter(\.check) }
+    private var shown: [ReleaseDates.Row] { some ? check : d.rows }
     private var says: some View { Text(d.note).font(.callout).foregroundStyle(d.bad ? AnyShapeStyle(TidyView.warning(scheme)) : AnyShapeStyle(.primary)).fixedSize(horizontal: false, vertical: true) }
 
-    @ViewBuilder private var list: some View {
-        let check = d.rows.filter(\.check), shown = some ? check : d.rows, left = d.open.count
+    @ViewBuilder private var head: some View {
+        let left = d.open.count
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Finds when each album first came out, so that a new edition of an old album is in the right decade.").font(.callout)
@@ -300,56 +304,55 @@ struct DatesView<Folders: View>: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 4) {
-                if d.job == .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.disabled(d.stopping) } else { Button("Search Online") { d.search() }.disabled(d.job != nil || left == 0) }
+                if d.job == .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.buttonStyle(Filled()).disabled(d.stopping) } else { Button("Search Online") { d.search() }.buttonStyle(Filled()).disabled(d.job != nil || left == 0) }
                 if d.job == nil, left > 0 { Text("\(ReleaseDates.albums(left)), \(ReleaseDates.time(Double(left) * ReleaseDates.pace))").font(.caption).foregroundStyle(.secondary) }
             }
             .fixedSize()
         }
         HStack(spacing: 12) {
-            Picker("Show", selection: $some) { Text("All (\(d.rows.count))").tag(false); Text("To Check (\(check.count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            Picker("Show", selection: $some) { Text("All (\(d.rows.count))").tag(false); Text("To Check (\(check.count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled())
             Spacer(minLength: 0)
             Text([d.have > 0 ? "\(ReleaseDates.albums(d.have)) already \(d.have == 1 ? "has" : "have") the date" : "", d.cannot > 0 ? "\(d.cannot) can't keep one" : ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
-        if shown.isEmpty { TidyMiddle { Text(some ? "Nothing to check" : d.have + d.cannot > 0 ? "No album needs a date" : "No music in this folder").foregroundStyle(.secondary) } } else {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) { Text("Album"); Spacer(); Text("Year now").frame(width: 62, alignment: .leading); Text("First release").frame(width: 122, alignment: .leading) }
-                    .font(.caption).foregroundStyle(.secondary).padding(.bottom, 4).padding(.trailing, 14).frame(width: wide).frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
-                Divider()
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(shown) { r in
-                            DateRow(row: r, busy: d.at == r.id && d.job != .undo, open: d.shown == r.id, still: d.job == .save || d.job == .undo, tick: { d.tick(r.id) }, press: { d.shown = d.shown == r.id ? nil : r.id }) { d.search(r.id, $0, $1) }
-                            Divider()
-                        }
-                    }
-                    .padding(.trailing, 14)   // clear of the scroll bar
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wide = $0 }
-                }
-            }
+        if !shown.isEmpty {
+            HStack(spacing: 12) { Text("Album"); Spacer(); Text("Year now").frame(width: 62, alignment: .leading); Text("First release").frame(width: 122, alignment: .leading) }
+                .font(.caption).foregroundStyle(.secondary).frame(width: wide).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, -8).accessibilityHidden(true)
         }
-        foot
+    }
+    @ViewBuilder private var list: some View {
+        if shown.isEmpty { TidyMiddle { Text(some ? "Nothing to check" : d.have + d.cannot > 0 ? "No album needs a date" : "No music in this folder").foregroundStyle(.secondary) } } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(shown) { r in
+                        Divider()
+                        DateRow(row: r, busy: d.at == r.id && d.job != .undo, open: d.shown == r.id, still: d.job == .save || d.job == .undo, tick: { d.tick(r.id) }, press: { d.shown = d.shown == r.id ? nil : r.id }) { d.search(r.id, $0, $1) }
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wide = $0 }
+            }
+            .sides(table: true)
+        }
     }
 
     @ViewBuilder private var foot: some View {
         let n = d.ticked.count
-        HStack(spacing: 12) {
+        Foot {
             if let j = d.job {
                 VStack(alignment: .leading, spacing: 3) {
-                    ProgressView(value: Double(d.progress.done), total: Double(max(1, d.progress.of))).accessibilityLabel(j == .search ? "Albums looked up" : j == .save ? "Albums saved" : "Albums put back")
-                    Text("\(j == .search ? "Looking up" : j == .save ? "Saving" : "Undoing") \((d.progress.done + 1).formatted()) of \(ReleaseDates.albums(d.progress.of))\(d.progress.left.isEmpty ? "" : ", \(d.progress.left) left")").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    Done(part: Double(d.progress.done) / Double(max(1, d.progress.of))).accessibilityLabel(j == .search ? "Albums looked up" : j == .save ? "Albums saved" : "Albums put back")
+                    Text("\(j == .search ? "Looking up" : j == .save ? "Saving" : "Undoing") \((d.progress.done + 1).formatted()) of \(ReleaseDates.albums(d.progress.of))\(d.progress.left.isEmpty ? "" : ", \(d.progress.left) left")").font(.callout).monospacedDigit()
                 }
-                if j != .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.disabled(d.stopping) }
+                if j != .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.buttonStyle(Filled()).disabled(d.stopping) }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     if !d.note.isEmpty { says } else if d.cut, d.saves.isEmpty { Text("The last change didn't finish. Undo puts your songs back as they were.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true) }
-                    if n > 0 || d.note.isEmpty { Text(n > 0 ? "Save adds the first release to the files. The year in them stays." : "Click an album for details, or to search again.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    if n > 0 || d.note.isEmpty { Text(n > 0 ? "Save adds the first release to the files. The year in them stays." : "Click an album for details, or to search again.").font(.callout).fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 0)
-                if !d.saves.isEmpty || d.cut { Button("Undo") { d.undo() } }
-                Button(n == 0 ? "Save Dates" : "Save \(n.formatted()) Date\(n == 1 ? "" : "s")") { d.save() }.buttonStyle(.borderedProminent).disabled(n == 0)
+                if !d.saves.isEmpty || d.cut { Button("Undo") { d.undo() }.buttonStyle(Filled()) }
+                Button(n == 0 ? "Save Dates" : "Save \(n.formatted()) Date\(n == 1 ? "" : "s")") { d.save() }.buttonStyle(Filled(main: true)).disabled(n == 0)
             }
         }
-        .frame(minHeight: 34)
     }
 }
 
@@ -375,7 +378,7 @@ private struct DateRow: View {
                 Button(action: press) {
                     HStack(spacing: 12) {
                         ZStack { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Rectangle().fill(.quaternary); Image(systemName: "music.note").foregroundStyle(.secondary) } }
-                            .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
+                            .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 4))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.name).fontWeight(.medium).lineLimit(1)
                             if !row.artist.isEmpty { Text(row.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
@@ -394,7 +397,7 @@ private struct DateRow: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(row.name), \(row.artist), year now \(row.year.isEmpty ? "none" : row.year), first release \(found)\(source.isEmpty ? "" : ", \(source)")\(hint.isEmpty ? "" : ". \(hint)")").accessibilityHint(open ? "Hides the details" : "Shows the details")
             }
-            if open { details.padding(.leading, 78) }
+            if open { details.padding(.leading, 78 + 4) }
         }
         .padding(.vertical, 7)
         .task(id: row.id) {
@@ -413,9 +416,9 @@ private struct DateRow: View {
                 if !f.name.isEmpty { Text("Found as “\(f.name)”").font(.callout).foregroundStyle(.secondary) }
             }
             HStack(spacing: 8) {
-                TextField("Artist", text: $artist).textFieldStyle(.roundedBorder).accessibilityLabel("Artist to search for")
-                TextField("Album", text: $title).textFieldStyle(.roundedBorder).accessibilityLabel("Album to search for")
-                Button(f.asked == .no ? "Search" : "Search Again") { search(artist, title) }.disabled(title.isEmpty || still || busy || f.asked == .saved)
+                TextField("Artist", text: $artist).modifier(Paled()).accessibilityLabel("Artist to search for")
+                TextField("Album", text: $title).modifier(Paled()).accessibilityLabel("Album to search for")
+                Button(f.asked == .no ? "Search" : "Search Again") { search(artist, title) }.buttonStyle(Filled()).disabled(title.isEmpty || still || busy || f.asked == .saved)
             }
             Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

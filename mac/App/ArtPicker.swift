@@ -45,6 +45,7 @@ import UniformTypeIdentifiers
     private let exe: URL
     private var eng: MetaEngine?
     private var folder = "", coming: [Entry] = [], visit = 0, own = 0, had = 0, why = "", undone = 0, checked = false
+    private var beside: String?                         // the folder that got the cover, as it couldn't go into the songs
 
     init(_ exe: URL) { self.exe = exe }
 
@@ -98,7 +99,7 @@ import UniformTypeIdentifiers
     func use() {
         guard canUse, let album, let c = shown else { return }
         stop()   // the search has shown enough
-        say(""); why = ""
+        say(""); beside = nil; why = ""
         if let f = c.file { order("use-file", String(album.id), f.path, choice: c.id) } else { order("use", String(album.id), String(c.id), choice: c.id) }
     }
     func undo() {
@@ -165,6 +166,7 @@ import UniformTypeIdentifiers
                 let i = await Task.detached { Cover.small(CGImageSourceCreateWithData(body as CFData, nil), 600) }.value
                 if visit == self.visit, let at = choices.firstIndex(where: { $0.id == id }) { choices[at].picture = i }
             }
+        case "saved": if t(3) == "beside" { beside = t(2) }
         case "unsaved": why = t(3)
         case "unfinished": cut = true
         case "doubt": if let at = albums.firstIndex(where: { $0.id == n(1) }) { albums[at].doubt = t(2) }
@@ -219,7 +221,8 @@ import UniformTypeIdentifiers
             saved.append(Saved(album: o.album, had: albums[at].has && !(albums[at].shared && present == nil), doubt: albums[at].doubt))   // "shared" doesn't say whether it has one
             present = o.choice; albums[at].doubt = ""   // the user has looked
             new(at, true)
-            say("Saved. This is the album's cover now.")
+            let file = beside.map { FileManager.default.fileExists(atPath: $0 + "/cover.jpg") ? "cover.jpg" : "cover.png" }
+            say(file.map { "Saved as \($0) in the album's folder. Other apps may still show the picture inside the songs." } ?? "Saved. This is the album's cover now.")
         case "undo":
             cut = false
             // The engine wants to open the folder again now, and numbers the pictures anew. Those from the internet are gone: nobody is asked again by itself.
@@ -275,7 +278,6 @@ struct ArtView<Folders: View>: View {
             all.opacity(a.open == nil ? 1 : 0).disabled(a.open != nil).accessibilityHidden(a.open != nil)
             if let album = a.album { page(album) }
         }
-        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: a.open) { artist = a.album?.artist ?? ""; title = a.album?.title ?? "" }
     }
 
@@ -286,8 +288,7 @@ struct ArtView<Folders: View>: View {
     // MARK: all albums
 
     private var all: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            TidyTop(title: "Album Art", folders: folders, back: back)
+        Group {
             switch a.state {
             case .ready: grid
             case .reading: TidyMiddle { ProgressView().controlSize(.small); Text(a.count).foregroundStyle(.secondary).monospacedDigit() }
@@ -295,57 +296,62 @@ struct ArtView<Folders: View>: View {
             case .off: TidyMiddle { Text("Choose the folder with your music").foregroundStyle(.secondary) }
             }
         }
+        .bars {
+            TidyTop(folders: folders, back: back)
+            if a.state == .ready {
+                HStack(spacing: 12) {
+                    Picker("Show", selection: $bare) { Text("All (\(a.albums.count))").tag(false); Text("No Cover (\(a.albums.reduce(0) { $0 + ($1.has ? 0 : 1) }))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled())
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) { Image(systemName: "magnifyingglass").fontWeight(.semibold).accessibilityHidden(true); TextField("Search", text: $words, prompt: Text("Artist or album")).textFieldStyle(.plain) }.padding(.horizontal, 14).modifier(Pilled()).frame(maxWidth: 240)
+                }
+            }
+        } foot: { if a.state == .ready { foot } }
     }
     private var grid: some View {
-        let some = a.fits(words, bare: bare), without = a.albums.reduce(0) { $0 + ($1.has ? 0 : 1) }
+        let some = a.fits(words, bare: bare)
         return Group {
-            HStack(spacing: 12) {
-                Picker("Show", selection: $bare) { Text("All (\(a.albums.count))").tag(false); Text("No Cover (\(without))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer(minLength: 0)
-                TextField("Search", text: $words, prompt: Text("Artist or album")).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-            }
             if some.isEmpty { TidyMiddle { Text(a.albums.isEmpty ? "No music in this folder" : bare && words.isEmpty ? "Every album has a cover" : "No album fits").foregroundStyle(.secondary) } } else {
                 ScrollView {
+                    Text("Album Art").font(.system(size: 28, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)], spacing: 16) { ForEach(some) { b in ArtCell(album: b) { a.show(b.id) } } }
-                        .padding(2).padding(.trailing, 6)   // clear of the scroll bar
                 }
+                .sides()
             }
-            if let u = a.undoes, a.open == nil {
-                HStack { if a.note.isEmpty { Text("“\(u.name)” has a new cover.").font(.callout).lineLimit(1) } else { says }; Spacer(); Button("Undo") { a.undo() }.disabled(a.saving) }
-            } else if a.cut {
-                HStack { Text("The last change didn't finish. Undo puts your songs back as they were.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true); Spacer(); Button("Undo") { a.undo() }.disabled(a.saving) }
-            } else if !a.note.isEmpty { says } else {
-                HStack(spacing: 6) {
-                    if a.checking { ProgressView().controlSize(.small) }
-                    Text(a.checking ? "Click an album to see its cover. Looking for covers that may be wrong…" : "Click an album to see its cover, and others to choose from.").font(.callout).foregroundStyle(.secondary)
-                }
+        }
+    }
+    private var foot: some View {
+        let u = a.open == nil ? a.undoes : nil
+        return Foot {
+            Group {
+                if a.checking, u == nil { ProgressView().controlSize(.small) }
+                if !a.note.isEmpty { says }
+                else if let u { Text("“\(u.name)” has a new cover.").lineLimit(1) }
+                else if a.cut { Text("The last change didn't finish. Undo puts your songs back as they were.").foregroundStyle(TidyView.warning(scheme)) }
+                else { Text(a.checking ? "Click an album to see its cover. Looking for covers that may be wrong…" : "Click an album to see its cover, and others to choose from.") }
             }
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if u != nil || a.cut { Button("Undo") { a.undo() }.buttonStyle(Filled()).disabled(a.saving) }
         }
     }
 
     // MARK: one album
 
     private func page(_ album: ArtPicker.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Button { a.leave() } label: { Label("All Albums", systemImage: "chevron.left") }.keyboardShortcut(.cancelAction).disabled(a.saving)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(album.name).font(.title3.weight(.semibold)).lineLimit(1)
-                    if !album.artist.isEmpty { Text(album.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                }
+        HStack(alignment: .top, spacing: 24) {
+            large(album).frame(width: 220).padding(.leading, 28)
+            pictures.safeAreaInset(edge: .bottom, spacing: 0) { online.padding(.trailing, 28).padding(.top, 8) }
+        }
+        .bars {
+            Button { a.leave() } label: { Label("All Albums", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(a.saving)
+        } foot: {
+            Foot {
+                Button("Choose File…") { choose() }.buttonStyle(Filled()).disabled(a.saving).padding(.leading, -10)
+                if a.saving { ProgressView().controlSize(.small); Text("Saving…").font(.callout) } else { says }
                 Spacer(minLength: 0)
+                if a.undoes != nil { Button("Undo") { a.undo() }.buttonStyle(Filled()).disabled(a.saving) }
+                Button("Use This Cover") { a.use() }.buttonStyle(Filled(main: true)).disabled(!a.canUse)
             }
-            HStack(alignment: .top, spacing: 20) {
-                large(album).frame(width: 220)
-                VStack(alignment: .leading, spacing: 12) { pictures; Divider(); online }
-            }
-            HStack {
-                Button("Choose File…") { choose() }.disabled(a.saving)
-                Spacer()
-                if a.undoes != nil { Button("Undo") { a.undo() }.disabled(a.saving) }
-                Button("Use This Cover") { a.use() }.buttonStyle(.borderedProminent).disabled(!a.canUse)
-            }
-            .controlSize(.large)
         }
         .contentShape(Rectangle())
         .overlay { if over { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 3).padding(-8).allowsHitTesting(false) } }
@@ -353,23 +359,23 @@ struct ArtView<Folders: View>: View {
     }
     private func large(_ album: ArtPicker.Entry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ArtPicture(picture: a.shown?.picture, sign: 48).frame(width: 220, height: 220).accessibilityHidden(true)
+            ArtPicture(picture: a.shown?.picture, sign: 48).aspectRatio(1, contentMode: .fit).shadow(color: .black.opacity(0.35), radius: 14, y: 8).accessibilityHidden(true)
+            Text(album.name).font(.title2.weight(.bold)).lineLimit(2).padding(.top, 8).layoutPriority(1)
+            if !album.artist.isEmpty { Text(album.artist).font(.title3).lineLimit(1).layoutPriority(1) }
             Text(a.picked == nil ? a.looking ? "Looking on this Mac…" : "No cover" : a.picked == a.present ? "The cover now" : "Not used yet").font(.headline).padding(.top, 4)
             if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from) }
             if !album.doubt.isEmpty, a.picked == a.present {
                 Text(["folder": "May be wrong: its folder has another front picture.", "copy": "May be wrong: a copy of this album has another cover."][album.doubt] ?? "May be wrong.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true)
             }
-            if a.saving { HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Saving…").font(.callout) } }
-            says.padding(.top, 4)
             Spacer(minLength: 0)
         }
     }
     private var pictures: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) { ForEach(a.choices) { tile($0) } }.padding(3).padding(.trailing, 6)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 12, alignment: .top)], alignment: .leading, spacing: 14) { ForEach(a.choices) { tile($0) } }.padding(3)
             if a.choices.isEmpty, !a.looking, !a.searching { Text("No picture on this Mac. Search online, choose a file, or drop a picture here.").foregroundStyle(.secondary).frame(maxWidth: 300).multilineTextAlignment(.center).padding(.top, 40).frame(maxWidth: .infinity) }
         }
-        .frame(maxHeight: .infinity)
+        .contentMargins(.trailing, 28, for: .scrollContent).frame(maxHeight: .infinity)
     }
     private func tile(_ c: ArtPicker.Choice) -> some View {
         let on = a.picked == c.id, now = a.present == c.id
@@ -390,13 +396,14 @@ struct ArtView<Folders: View>: View {
     private var online: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Artist", text: $artist).textFieldStyle(.roundedBorder).accessibilityLabel("Artist to search for")
-                TextField("Album", text: $title).textFieldStyle(.roundedBorder).accessibilityLabel("Album to search for")
-                if a.searching { ProgressView().controlSize(.small); Button("Stop") { a.stop() } }
-                else { Button("Search Online") { a.search(artist, title) }.keyboardShortcut(.return).disabled(title.isEmpty || a.saving).help("⌘Return") }
+                TextField("Artist", text: $artist).modifier(Paled()).accessibilityLabel("Artist to search for")
+                TextField("Album", text: $title).modifier(Paled()).accessibilityLabel("Album to search for")
+                if a.searching { ProgressView().controlSize(.small); Button("Stop") { a.stop() }.buttonStyle(Filled()) }
+                else { Button("Search Online") { a.search(artist, title) }.buttonStyle(Filled()).keyboardShortcut(.return).disabled(title.isEmpty || a.saving).help("⌘Return") }
             }
-            Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).fixedSize(horizontal: false, vertical: true)
         }
+        .padding(14).modifier(Floating(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
     }
 
     private func source(_ c: ArtPicker.Choice) -> String {
@@ -421,15 +428,75 @@ struct ArtView<Folders: View>: View {
     }
 }
 
+// MARK: the look, as the player has it
+
+/// A button in the player's look: filled as Play is, or pale as the one beside it.
+struct Filled: ButtonStyle {
+    var main = false
+    func makeBody(configuration: Configuration) -> some View { Face(main: main, c: configuration) }
+    private struct Face: View {
+        let main: Bool, c: Configuration
+        @Environment(\.isEnabled) private var on
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            let ink = scheme == .dark ? Color.white : .black, paper = scheme == .dark ? Color.black : .white   // not .primary, which glass makes paler
+            c.label.lineLimit(1).fixedSize().fontWeight(.semibold).foregroundStyle(main ? paper : ink).padding(.horizontal, 16).frame(height: 34)
+                .background(ink.opacity(main ? 0.88 : 0.12), in: Capsule()).contentShape(Capsule()).opacity(!on ? 0.4 : c.isPressed ? 0.7 : 1)
+        }
+    }
+}
+/// Glass around something at the top, as around the buttons in the player's bar; pale where there is no glass.
+struct Pilled: ViewModifier { func body(content: Content) -> some View { if #available(macOS 26, *) { content.modifier(Pill()) } else { content.frame(height: 34).background(.primary.opacity(0.09), in: Capsule()) } } }
+/// A field, as that of the player's search.
+struct Paled: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View { content.textFieldStyle(.plain).padding(.horizontal, 14).frame(height: 34).background((scheme == .dark ? Color.white : .black).opacity(0.1), in: Capsule()) }
+}
+
+extension View {
+    /// Below a list or a grid floats a bubble as the player does, and it scrolls through under that. With glass also under what stands at the top.
+    func bars(@ViewBuilder top: () -> some View, @ViewBuilder foot: () -> some View) -> some View { modifier(Bars(top: top(), foot: foot())) }
+    /// The list reaches to the window's edges, where its scroll bar is. table: what stands above it are words, which the system's harder edge keeps readable.
+    func sides(table: Bool = false) -> some View { contentMargins(.horizontal, 28, for: .scrollContent).modifier(Edge(table: table)) }
+}
+private struct Bars<Top: View, Foot: View>: ViewModifier {
+    let top: Top, foot: Foot
+    private var head: some View { VStack(alignment: .leading, spacing: 12) { top }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 12) }
+    private func body(_ c: some View) -> some View {
+        c.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .safeAreaInset(edge: .bottom, spacing: 0) { foot.padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 16) }
+    }
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) { body(content).safeAreaBar(edge: .top, spacing: 0) { GlassEffectContainer(spacing: 0) { head } } } else { VStack(alignment: .leading, spacing: 0) { head; body(content) } }
+    }
+}
+private struct Edge: ViewModifier { let table: Bool; func body(content: Content) -> some View { if #available(macOS 26, *) { content.scrollEdgeEffectStyle(table ? .hard : .soft, for: .top) } else { content } } }
+/// The bubble at the bottom.
+struct Foot<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View { HStack(spacing: 12) { content }.padding(.leading, 26).padding(.trailing, 16).padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 60).modifier(Floating()) }
+}
+/// How far it is, as the line of the song in the player.
+struct Done: View {
+    let part: Double
+    @Environment(\.colorScheme) private var scheme
+    private var ink: Color { scheme == .dark ? .white : .black }
+    var body: some View {
+        Capsule().fill(ink.opacity(0.2)).frame(height: 4).overlay { GeometryReader { g in Capsule().fill(ink.opacity(0.75)).frame(width: g.size.width * min(max(part, 0), 1)) } }
+            .accessibilityElement().accessibilityValue("\(Int(part * 100)) percent")
+    }
+}
+
 /// The top of Album Art and of Release Dates.
 struct TidyTop<Folders: View>: View {
-    let title: String, folders: Folders, back: () -> Void
+    var title = ""
+    let folders: Folders, back: () -> Void
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: back) { Label("Back", systemImage: "chevron.left") }
-            Text(title).font(.title3.weight(.semibold))
+            Button(action: back) { Label("Back", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain)
+            if !title.isEmpty { Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader) }
             Spacer(minLength: 0)
-            folders.frame(maxWidth: 180, alignment: .trailing).fixedSize()
+            folders.menuStyle(.borderlessButton).padding(.horizontal, 12).frame(maxWidth: 200, alignment: .trailing).fixedSize().modifier(Pilled())
         }
     }
 }
@@ -444,10 +511,10 @@ private struct ArtPicture: View {
     let picture: NSImage?, sign: CGFloat
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary)
             if let picture { Image(nsImage: picture).resizable().scaledToFit() } else { Image(systemName: "music.note").font(.system(size: sign)).foregroundStyle(.secondary) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -472,7 +539,7 @@ struct ArtCell: View {
             VStack(alignment: .leading, spacing: 2) {
                 Color.clear.aspectRatio(1, contentMode: .fit)
                     .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Rectangle().fill(.quaternary); Image(systemName: "music.note").font(.system(size: 36)).foregroundStyle(.secondary) } }
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(alignment: .topLeading) { if !album.doubt.isEmpty { Pip(text: "May be wrong", sign: "questionmark.circle") } }
                 Text(album.name).font(.callout.weight(.medium)).lineLimit(1).padding(.top, 3)
                 Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)

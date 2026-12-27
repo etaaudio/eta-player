@@ -1,6 +1,7 @@
 // Tidy Up Library: lets ETA Meta look through a music folder, shows what it found, and does what the user ticks. ETA Meta is a program of its own
 // (MetaEngine.swift). It is started by the buttons here and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - What it does
@@ -420,8 +421,9 @@ struct TidyView: View {
     @State private var typed = ""   // the key, while it is typed
     @FocusState private var inKey: Bool
     @Environment(\.colorScheme) private var scheme
-    init(t: Tidy, folders: [String] = []) { self.t = t; self.folders = folders }
-    static func warning(_ s: ColorScheme) -> Color { s == .dark ? Color(red: 1, green: 0.75, blue: 0.3) : Color(red: 0.6, green: 0.35, blue: 0) }
+    private let ground: AnyView   // the player's colour
+    init(t: Tidy, folders: [String] = [], ground: AnyView = AnyView(Wash(url: nil))) { self.t = t; self.folders = folders; self.ground = ground }
+    static func warning(_ s: ColorScheme) -> Color { s == .dark ? Color(red: 1, green: 0.75, blue: 0.3) : Color(red: 0.4, green: 0.16, blue: 0) }   // on the window's colour, whichever it is
     private var warning: Color { Self.warning(scheme) }
 
     var body: some View {
@@ -432,10 +434,11 @@ struct TidyView: View {
                     left.frame(width: 260)
                     Divider().padding(.vertical, 16)
                     Group { if t.keyPage { keyPage } else if !t.items.isEmpty, t.state == .review || t.state == .doing { review } else { steps } }
-                        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(20).padding(.trailing, 8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
         }
+        .background { ground }
         .buttonBorderShape(.capsule)
         .frame(minWidth: 700, minHeight: 500)
         .confirmationDialog("Undo the last move?", isPresented: $sure) { Button("Undo") { t.undo() } } message: { Text("This moves the files from the last move back. It puts back one .zip file at a time.") }
@@ -449,14 +452,14 @@ struct TidyView: View {
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).monospacedDigit().lineLimit(2, reservesSpace: true)
             if t.state == .idle {
                 Text("Warning: you could lose music. Make a backup before you start.").font(.callout.weight(.medium)).foregroundStyle(warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
-                Button { t.start() } label: { Text("Start").frame(width: 96) }.buttonStyle(.borderedProminent).controlSize(.large)
-                Button("Undo Last Move") { sure = true }.disabled(t.folder.isEmpty)
+                Button { t.start() } label: { Text("Start").frame(width: 96) }.buttonStyle(Filled(main: true)).controlSize(.large)
+                Button("Undo Last Move") { sure = true }.buttonStyle(Filled()).disabled(t.folder.isEmpty)
             } else {
-                Button { t.stop() } label: { Text(t.stopping ? "Stopping…" : "Stop").frame(width: 96) }.controlSize(.large).disabled(t.stopping)
+                Button { t.stop() } label: { Text(t.stopping ? "Stopping…" : "Stop").frame(width: 96) }.buttonStyle(Filled()).controlSize(.large).disabled(t.stopping)
             }
             if !t.note.isEmpty { Text(t.note).font(.callout).foregroundStyle(warning).multilineTextAlignment(.center).lineLimit(6).padding(.top, 8) }
             Spacer(minLength: 0)
-            folderMenu
+            folderMenu.menuStyle(.borderlessButton)
         }
         .padding(.horizontal, 20).padding(.bottom, 18)
     }
@@ -466,7 +469,7 @@ struct TidyView: View {
             if !folders.isEmpty { Divider() }
             Button("Another Folder…") { choose() }
         } label: { Label(t.folder.isEmpty ? "Choose a folder" : (t.folder as NSString).lastPathComponent, systemImage: "folder").lineLimit(1) }
-            .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
+            .fixedSize(horizontal: false, vertical: true).disabled(t.state != .idle).help(t.folder)
     }
     private func pick(_ f: String) { t.folder = f; t.startPage() }
     private func choose() {
@@ -498,7 +501,7 @@ struct TidyView: View {
                 HStack(spacing: 14) {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
-                        Button("Discogs Key…") { t.openKey() }
+                        Button("Discogs Key…") { t.openKey() }.buttonStyle(Filled())
                         Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -517,7 +520,7 @@ struct TidyView: View {
                 Text(about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button("Open") { t.open(p) }.accessibilityLabel("Open \(name)")
+            Button("Open") { t.open(p) }.buttonStyle(Filled()).accessibilityLabel("Open \(name)")
         }
     }
 
@@ -548,7 +551,7 @@ struct TidyView: View {
             HStack {
                 Text(title).font(.headline)
                 Spacer()
-                Button(t.allTicked ? "Clear All" : "Select All") { t.tickAll() }
+                Button(t.allTicked ? "Clear All" : "Select All") { t.tickAll() }.buttonStyle(Filled())
             }
             ScrollView {
                 if t.step == .covers {
@@ -559,8 +562,8 @@ struct TidyView: View {
             }
             HStack {
                 Spacer()
-                Button(t.ticked.isEmpty ? "Go On" : "Skip") { t.skip() }
-                if !t.ticked.isEmpty { Button(verb) { t.doIt() }.buttonStyle(.borderedProminent) }
+                Button(t.ticked.isEmpty ? "Go On" : "Skip") { t.skip() }.buttonStyle(Filled())
+                if !t.ticked.isEmpty { Button(verb) { t.doIt() }.buttonStyle(Filled(main: true)) }
             }
             .controlSize(.large)
         }
@@ -607,14 +610,14 @@ struct TidyView: View {
             Text("Discogs key").font(.title3.weight(.semibold))
             Text("Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.").foregroundStyle(.secondary)
             Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
-            Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }
+            Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }.buttonStyle(Filled())
             Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)
-            SecureField("Token", text: $typed).textFieldStyle(.roundedBorder).focused($inKey).onSubmit(save)
+            SecureField("Token", text: $typed).modifier(Paled()).focused($inKey).onSubmit(save)
             HStack {
-                Button("Save", action: save).buttonStyle(.borderedProminent)
-                if t.keyThere { Button("Remove Key") { t.removeKey() } }
+                Button("Save", action: save).buttonStyle(Filled(main: true))
+                if t.keyThere { Button("Remove Key") { t.removeKey() }.buttonStyle(Filled()) }
                 Spacer()
-                Button("Back") { typed = ""; t.closeKey() }.keyboardShortcut(.cancelAction)
+                Button("Back") { typed = ""; t.closeKey() }.buttonStyle(Filled()).keyboardShortcut(.cancelAction)
             }
             .controlSize(.large)
             Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
@@ -628,12 +631,12 @@ struct TidyView: View {
 
 /// What opens it, in the player's menu of folders: a section of its own, with the CD as an outline. Not there without ETA Meta.
 struct TidyItem: View {
-    let library: MusicLibrary
+    let library: MusicLibrary, ground: AnyView
     var body: some View {
         if Tidy.engine != nil {
             Section {
-                Button { TidyWindow.shared.show(library) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
-                Button { TidyWindow.shared.show(library, art: true) } label: { Label("Album Art…", systemImage: "photo") }.labelStyle(.titleAndIcon)
+                Button { TidyWindow.shared.show(library, ground: ground) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
+                Button { TidyWindow.shared.show(library, ground: ground, art: true) } label: { Label("Album Art…", systemImage: "photo") }.labelStyle(.titleAndIcon)
             }
         }
     }
@@ -656,20 +659,22 @@ struct TidyItem: View {
 /// Its window. Closing it stops what runs.
 @MainActor final class TidyWindow: NSObject, NSWindowDelegate {
     static let shared = TidyWindow()
-    private var window: NSWindow?, tidy: Tidy?
+    private var window: NSWindow?, tidy: Tidy?, title: AnyCancellable?
 
-    func show(_ library: MusicLibrary, art: Bool = false) {
+    func show(_ library: MusicLibrary, ground: AnyView, art: Bool = false) {
         defer { if art { tidy?.open(.art) } }   // not while a step runs
         if let window { window.makeKeyAndOrderFront(nil); return }
         guard let exe = Tidy.engine else { return }
         let t = Tidy(exe), folders = library.folders
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
         t.changed = { library.scan() }; t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
-        let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders)))
-        w.title = "Tidy Up Library (Beta)"; w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
+        let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders, ground: ground)))
+        w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true
+        title = t.$page.sink { [weak w] in w?.title = $0 == .art ? "Album Art" : $0 == .dates ? "Release Dates" : "Tidy Up Library (Beta)"; w?.titleVisibility = $0 == nil ? .visible : .hidden }   // the pages have a heading
+        w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
         w.setContentSize(NSSize(width: 860, height: 580)); w.center()
         window = w; tidy = t
         w.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ n: Notification) { tidy?.close(); tidy = nil; window = nil }
+    func windowWillClose(_ n: Notification) { tidy?.close(); tidy = nil; window = nil; title = nil }
 }

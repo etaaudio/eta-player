@@ -505,7 +505,7 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(library: library, ground: AnyView(Ground(p: p))))) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
@@ -715,7 +715,8 @@ struct CoverView: View {
 }
 
 /// The player's glass: clear, with light on its edge. Solid where there is no glass.
-struct Floating: ViewModifier {
+struct Floating<S: InsettableShape>: ViewModifier {
+    let shape: S
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var plain
 
@@ -723,15 +724,17 @@ struct Floating: ViewModifier {
         let dark = scheme == .dark
         Group {
             if #available(macOS 26, *), !plain {
-                content.background(.white.opacity(dark ? 0.04 : 0.18), in: Capsule()).glassEffect(.regular.interactive(), in: .capsule)
+                content.background(.white.opacity(dark ? 0.04 : 0.18), in: shape).glassEffect(.regular.interactive(), in: shape)
             } else {
-                content.background(dark ? Color(white: 0.2) : .white, in: Capsule())
+                content.background(dark ? Color(white: 0.2) : .white, in: shape)
             }
         }
-        .overlay { Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.3 : 0.9), .white.opacity(dark ? 0.08 : 0.4)], startPoint: .top, endPoint: .bottom), lineWidth: 1).allowsHitTesting(false) }
         .shadow(color: .black.opacity(dark ? 0.4 : 0.2), radius: 16, y: 6)
     }
 }
+
+extension Floating where S == Capsule { init() { shape = Capsule() } }
 
 /// How wide the scroll bar is that stays beside a list (with a mouse, or set to always), 0 without one.
 struct Bar: ViewModifier {
@@ -882,6 +885,13 @@ struct Wash: View {
             if found != hue { withAnimation(still ? nil : .easeInOut(duration: 1)) { hue = found } }
         }
     }
+}
+
+/// The same for a window of its own, such as Tidy Up Library: always the colour the player has.
+struct Ground: View {
+    @ObservedObject var p: Player
+    @AppStorage("albumArt") private var art = true
+    var body: some View { Wash(url: art ? p.playing?.url : nil) }
 }
 
 /// The player, floating over the songs: its buttons, what plays, and where it is.
