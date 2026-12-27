@@ -142,7 +142,8 @@ enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
 void library_add(const char *folder);
 void library_remove(const char *folder);
 void library_look(int what);
-void library_cover(const char *folder);              /* the album in it has another cover: its colour is looked for again */
+void library_cover(const char *folder);              /* the album in it has another cover or other tags: it is read again, also if every date is as before */
+void library_undone(const char *folder);             /* the same for all that is inside */
 enum { ON_SCREEN, IN_QUEUE, NEAR_MOST = 12 };
 void library_near(int which, const char *const *ids, int n);   /* these albums' keys are listened for first; while music plays only the queue's */
 

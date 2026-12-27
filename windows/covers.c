@@ -283,20 +283,24 @@ static void plain_cover(view *v, const album *a, box b, float squeeze)   /* one 
     para(v, b.x + b.w * 0.08f, b.y + (b.h + h) / 2 - b.h * 0.02f, b.w * 0.84f, W(a->artist), b.h * 0.055f, REGULAR, CENTRE, 2, grey(1, 0.7f));
 }
 
-/* The glow of the album that plays, soft: its cover's other colour. Chosen once for as long as the album plays, and comes up gently if its cover has yet to be read. */
+/* The glow of the album that plays, soft: its cover's other colour. Chosen once for as long as the album plays with this cover, and comes up gently if its cover has yet to be read. */
 static ink shine(const album *a)
 {
     static char id[2300];
     static double changed, main, since;
     static float second[3];
-    static bool two, is;
+    static bool two, is, anew;   /* anew: the same album with another cover. The library's hue may still be the old one's */
+    static uint64_t of;
     static glide g;
+    uint64_t now = 0;
     const song *s = a->songs[0];
-    if (strcmp(id, a->id) || changed != s->changed) { snprintf(id, sizeof id, "%s", a->id); changed = s->changed; is = g.set = false; since = 0; }
+    if (strcmp(id, a->id) || changed != s->changed) { anew = !strcmp(id, a->id); snprintf(id, sizeof id, "%s", a->id); changed = s->changed; is = g.set = false; since = 0; }
+    if (is && cover_is(s->path, s->changed, &now) && now != of) { is = false; anew = true; }
     if (!is) {
-        main = a->l.known ? a->l.hue : 2;
+        main = a->l.known && !anew ? a->l.hue : 2;
         is = cover_second(s->path, s->changed, &main, second, &two);
         if (!is) { since = now_s(); return grey(0, 0); }
+        cover_is(s->path, s->changed, &of);
     }
     ink f = floor_of(ground);
     float c[3], back[3] = { f.r, f.g, f.b }, there = still ? 1 : (float)fmin((now_s() - since) / 0.25, 1);

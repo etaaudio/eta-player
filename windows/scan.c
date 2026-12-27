@@ -145,13 +145,14 @@ void read_list(song *const *s, int n)
 
 /* ---- the library ---- */
 
-typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, or LOOK_... */
+typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, 'u'ndone, or LOOK_... */
 static job *jobs;
 static CRITICAL_SECTION mu;
 static HANDLE wake;
 static volatile LONG stop;   /* something else is wanted: leave off, the next look goes on */
 static keep K;
 static int nmissing;
+static map again;     /* songs to read once more whatever their date says: something wrote into them. The value: NULL once that is done */
 static char **gone;   /* folders that couldn't be listed in the last look */
 static int ngone;
 static char near_ids[2][NEAR_MOST][2300];
@@ -282,8 +283,16 @@ static void look_through(int what)
     for (int i = 0; i < all.n && !stop; i++) {
         void **v = map_at(&K.songs, all.f[i].path, false);
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
-        if (had && had->day != UNDATED) continue;
+        void **once = map_at(&again, all.f[i].path, false);
+        bool more = once && *once;
+        if (had && had->day != UNDATED && !more) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
+        if (more && s->changed >= 0) {
+            *once = NULL;
+            cover_gone(s->path, s->changed);
+            if (had && (had->heard || s->bpm)) { song *t = song_heard(s, had->bpm, had->key); song_drop(s); s = t; }   /* it sounds as before */
+            had = NULL;
+        }
         if (had && s->changed < 0) { song_drop(s); continue; }   /* it can't be read now: next time */
         if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
@@ -384,9 +393,9 @@ static DWORD WINAPI library(void *arg)
             job *n = j->next;
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
             else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
-            else if (j->what == 'c') {   /* its picture may be a file beside the songs: nothing else would tell */
+            else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
-                for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && in_album_folder(K.songs.k[i], j->folder)) { album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
+                for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
             } else if (j->what > what) what = j->what;
             free(j->folder); free(j);
             j = n;
@@ -414,6 +423,7 @@ static void post(int what, const char *folder)
 void library_add(const char *folder) { post('a', folder); }
 void library_remove(const char *folder) { post('r', folder); }
 void library_cover(const char *folder) { post('c', folder); }
+void library_undone(const char *folder) { post('u', folder); }
 void library_look(int what) { post(what, NULL); }
 
 void library_start(void)

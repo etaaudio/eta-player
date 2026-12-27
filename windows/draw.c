@@ -361,6 +361,9 @@ static uint8_t *shrink(const uint8_t *file, size_t n, int side, int *w, int *h, 
 
 /* ---- samples: small covers kept on this computer ---- */
 
+static SRWLOCK kept = SRWLOCK_INIT;   /* the samples' files: not one is read while it goes, and none comes back after it. Before mu, if both */
+static volatile LONG turns;           /* goes up when an album gets another cover: what was read before may be the old one */
+
 typedef struct { uint8_t *px; int w, h; double hue; uint64_t of; } shrunk;
 typedef struct { uint64_t of; double hue; uint64_t sum; } tail;   /* after the picture in a sample's file. hue: the original's own. sum: of all before it, so half a file is none */
 
@@ -408,14 +411,16 @@ static void sample_date(const wchar_t *p, uint64_t beside)
 /* The whole file with its tail, if it is as it was written. n 0: only a tail, for an album without a cover, so that nothing looks for one in the music folder at each start. */
 static uint8_t *sample_read(const wchar_t *path, size_t *n, tail *t)
 {
+    AcquireSRWLockShared(&kept);
     FILE *f = _wfopen(path, L"rb");
-    if (!f) return NULL;
+    if (!f) { ReleaseSRWLockShared(&kept); return NULL; }
     fseek(f, 0, SEEK_END);
     long l = ftell(f);
     uint8_t *b = l >= (long)sizeof *t && l < 4 << 20 ? malloc((size_t)l) : NULL;
     rewind(f);
     bool ok = b && fread(b, 1, (size_t)l, f) == (size_t)l;
     fclose(f);
+    ReleaseSRWLockShared(&kept);
     if (ok) { *n = (size_t)l - sizeof *t; memcpy(t, b + *n, sizeof *t); ok = sum_of(b, (size_t)l - sizeof t->sum, 0) == t->sum; }
     if (!ok) { free(b); return NULL; }
     return b;
@@ -457,8 +462,8 @@ static uint8_t *pack(const shrunk *s, size_t *n)
     return out;
 }
 
-/* Under another name until it is whole. Where it can't be written there is none, and all is as without samples. */
-static void sample_write(const wchar_t *path, const shrunk *s)
+/* Under another name until it is whole. turn: what it was when the cover was read. Where it can't be written there is none, and all is as without samples. */
+static void sample_write(const wchar_t *path, const shrunk *s, LONG turn)
 {
     wchar_t p[LONG_PATH], *cut;
     size_t n = 0;
@@ -475,7 +480,10 @@ static void sample_write(const wchar_t *path, const shrunk *s)
     FILE *f = _wfopen(p, L"wb");
     if (f) {
         bool ok = fwrite(b, 1, n + sizeof t, f) == n + sizeof t;
-        if (fclose(f) || !ok || !MoveFileExW(p, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(p);
+        ok = !fclose(f) && ok;
+        AcquireSRWLockExclusive(&kept);
+        if (!ok || turn != turns || !MoveFileExW(p, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileW(p);
+        ReleaseSRWLockExclusive(&kept);
     }
     free(b);
 }
@@ -491,20 +499,21 @@ static bool readable(const char *song)
 }
 
 /* After a cover was read from the music folder: what is kept of another one goes. small: the same at SMALL, or NULL: it is made if it is needed. add: also if there is no sample yet.
- * False: the song can't be read now, which says nothing about its cover. */
-static bool renew(const char *song, double changed, const uint8_t *file, size_t n, const shrunk *s, const shrunk *small, bool add)
+ * turn: as for sample_write. False: the song can't be read now, which says nothing about its cover. */
+static bool renew(const char *song, double changed, const uint8_t *file, size_t n, const shrunk *s, const shrunk *small, bool add, LONG turn)
 {
     wchar_t p[LONG_PATH];
     tail t = { 0 };
     size_t l;
     if (!s->px && !readable(song)) return false;
+    if (turn != turns) return true;
     if (samples_here() && (add || sample_there(song, changed, 0))) {
         uint8_t *b = sample_read(sample_of(song, changed, p), &l, &t);
         if (!b || t.of != s->of) {
             shrunk own = { 0 };
             if (!s->px) small = s;
             if (!small) { own = shrunk_of(file, n, SMALL, NULL); small = &own; }
-            if (small->px || !s->px) sample_write(p, small);
+            if (small->px || !s->px) sample_write(p, small, turn);
             free(own.px);
         }
         free(b);
@@ -517,13 +526,15 @@ static bool renew(const char *song, double changed, const uint8_t *file, size_t 
 
 bool cover_look(const char *song, double changed, uint64_t beside, uint8_t out[24 * 24 * 4])
 {
-    size_t n = 0;
-    uint8_t *f = cover_of(song, &n, beside != NO_COVER_FILES);
-    shrunk s = shrunk_of(f, n, SMALL, out);
     wchar_t p[LONG_PATH];
-    if (renew(song, changed, f, n, &s, &s, true) && beside && samples_here()) sample_date(sample_of(song, changed, p), beside);
-    bool is = s.px;
+    LONG turn = turns;
+    size_t n = 0;
+    uint8_t *f = cover_of(song, &n, beside != NO_COVER_FILES || turn);   /* since the folder was listed one may have come */
+    shrunk s = shrunk_of(f, n, SMALL, out);
+    bool is = s.px, sure = renew(song, changed, f, n, &s, &s, true, turn);
     free(f); free(s.px);
+    if (turn != turns) return cover_look(song, changed, beside, out);   /* another cover came meanwhile */
+    if (sure && beside && samples_here()) sample_date(sample_of(song, changed, p), beside);
     return is;
 }
 
@@ -589,6 +600,7 @@ static DWORD WINAPI reader(void *arg)
         LeaveCriticalSection(&mu);
         if (!p) { WaitForSingleObject(wake[nas], INFINITE); continue; }
         size_t n = 0;
+        LONG when = turns;
         uint8_t *f = NULL;
         shrunk s = { .hue = 2 };
         bool sure = true, done = nas;
@@ -598,7 +610,7 @@ static DWORD WINAPI reader(void *arg)
             f = song ? cover_file(song, &n) : NULL;
             if (turn) ReleaseSRWLockExclusive(turn);
             s = shrunk_of(f, n, p->side, NULL);
-            if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false);
+            if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false, when);
         } else if (song && samples_here()) {
             wchar_t w[LONG_PATH];
             tail t;
@@ -625,11 +637,29 @@ void covers_start(HWND h, UINT msg)
 
 static void drop(picture *p) { for (size_t i = 0; i < N(p->on); i++) if (p->on[i].b) ID2D1Bitmap_Release(p->on[i].b); free(p->px); free(p->song); free(p); }
 
-void cover_changed(const char *folder)
+void cover_gone(const char *song, double changed)
 {
+    wchar_t p[LONG_PATH];
+    AcquireSRWLockExclusive(&kept);
+    DeleteFileW(sample_of(song, changed, p));
+    ReleaseSRWLockExclusive(&kept);
+}
+void cover_changed(const char *folder, const shelf *s)
+{
+    wchar_t p[LONG_PATH];
+    AcquireSRWLockExclusive(&kept);
+    InterlockedIncrement(&turns);
+    for (int i = 0; folder && s && i < s->n; i++) for (int j = 0; j < s->a[i].n; j++) {
+        const song *g = s->a[i].songs[j];
+        if (in_album_folder(g->path, folder)) DeleteFileW(sample_of(g->path, g->changed, p));
+    }
     EnterCriticalSection(&mu);
-    for (int i = 0; i < npics; i++) if (!folder || in_album_folder(pics[i]->song, folder)) pics[i]->changed = NAN;   /* never found again */
+    for (int i = 0; i < npics; i++) if (pics[i]->changed == pics[i]->changed && (!folder || in_album_folder(pics[i]->song, folder))) {
+        if (pics[i]->side == SMALL) DeleteFileW(sample_of(pics[i]->song, pics[i]->changed, p));
+        pics[i]->changed = NAN;   /* never found again */
+    }
     LeaveCriticalSection(&mu);
+    ReleaseSRWLockExclusive(&kept);
 }
 picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h)
 {
@@ -688,6 +718,13 @@ bool cover_hue(const char *song, double changed, double *hue)
     return ok;
 }
 
+bool cover_is(const char *song, double changed, uint64_t *of)
+{
+    picture *p = find(song, changed, false);
+    bool ok = false;
+    if (p) { EnterCriticalSection(&mu); if ((ok = p->state >= THERE)) *of = p->of; LeaveCriticalSection(&mu); }
+    return ok;
+}
 bool cover_second(const char *song, double changed, double *main, float c[3], bool *two)
 {
     bool none;

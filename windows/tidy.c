@@ -17,7 +17,7 @@ static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
     { L"Merge", L"Puts albums split over several folders together", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names and numbers", L"tidyFix" },
     { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks Discogs and MusicBrainz for missing covers", L"tidyCovers" } };
-typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
+typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
 typedef struct { char **f; int n; uint8_t *body; size_t size; bool own; double changed; picture *big, *tiny; int w, h; } answer;   /* own: from a thread of this window's */
 typedef enum { IDLE, LOOKING, REVIEW, DOING } state;
 
@@ -26,7 +26,7 @@ static view T;
 static engine *eng;
 static state is;
 static int step = -1, wait_for;   /* wait_for: orders without an end yet */
-static bool opened, stopping, moved_any;
+static bool opened, stopping, moved_any, moved_last;   /* moved_last: the last change moved files, so an undo writes into none */
 static bool on[STEPS];
 static bool keep_note;
 static wchar_t archive_at[60];
@@ -107,7 +107,7 @@ static void hears(void *with, char **f, int n, const uint8_t *body, size_t size)
 #define ORDER(...) do { if (engine_send(eng, __VA_ARGS__, NULL)) wait_for++; } while (0)
 static void items_free(void)
 {
-    for (int i = 0; i < nitems; i++) { free(items[i].pic); if (items[i].bmp) ID2D1Bitmap_Release(items[i].bmp); }
+    for (int i = 0; i < nitems; i++) { free(items[i].folder); free(items[i].pic); if (items[i].bmp) ID2D1Bitmap_Release(items[i].bmp); }
     free(items);
     items = NULL; nitems = 0; scrolled = 0;
 }
@@ -129,6 +129,12 @@ static void engine_stop(void)
     wait_for = 0;
 }
 static void art_free(void);
+static void new_cover(const char *in);
+static void all_anew(void)   /* after an undo that doesn't say where it was: all of the folder is read again */
+{
+    char p[LONG_PATH * 3];
+    cover_changed(NULL, NULL); library_undone(utf8(folder, p, sizeof p)); keys_again(); redraw();
+}
 static const wchar_t *R(const char *path);
 static void finish(const wchar_t *title, const wchar_t *more)
 {
@@ -265,7 +271,7 @@ static void ended(char **f, int n)   /* an order did */
     if (key_page) { key_ended(ok, why); return; }
     if (wait_for > 0) wait_for--;
     if (!strcmp(o, "open")) opened = ok;
-    if (!strcmp(o, "move") && ok) { opened = false; moved_any = true; }
+    if (!strcmp(o, "move") && ok) { opened = false; moved_any = moved_last = true; }
     if (!strcmp(o, "unpack") || (!strcmp(o, "write") && ok)) opened = false;
     if (!ok && strcmp(why, "not-all") && strcmp(why, "stopped") && strcmp(why, "not-open") && !(note[0] && !strcmp(why, "not-moved"))) lstrcpynW(note, reason(why), N(note));
     if (wait_for) return;
@@ -275,7 +281,7 @@ static void ended(char **f, int n)   /* an order did */
         finish(L"Stopped", more);
         return;
     }
-    if (!strcmp(o, "undo")) { moved_any = ok; finish(ok ? L"Undone" : L"Couldn't undo", ok ? count : L""); return; }
+    if (!strcmp(o, "undo")) { moved_any = ok || moved_last; if (!moved_last) all_anew(); moved_last = false; finish(ok ? L"Undone" : L"Couldn't undo", ok ? count : L""); return; }
     if (is == DOING) {
         if (!ok && step != COVERS && step != UNPACK) { enter(REVIEW); return; }   /* all is back; the note says why */
         next_step(false);
@@ -349,7 +355,8 @@ static void new_cover(const char *in)   /* the library and the player show it, t
     char f[LONG_PATH * 3];
     snprintf(f, sizeof f, "%s", in);
     for (char *c = f; *c; c++) if (*c == '/') *c = '\\';
-    cover_changed(f); library_cover(f);
+    moved_last = false;
+    cover_changed(f, lib ? lib->s : NULL); library_cover(f);
     if (now_row >= 0 && now_row < ntracks && in_album_folder(tracks[now_row]->path, f)) keys_again();
     for (int i = 0; i < narts; i++) if (!strcmp(arts[i].folder, in)) arts[i].seen = UNSEEN;
     redraw();
@@ -635,8 +642,8 @@ static void art_ended(char **f, int n)
         saving = -1;
     } else if (!strcmp(o, "undo")) {
         if (ok) {
-            if (unfinished) { cover_changed(NULL); library_look(LOOK_CHANGED); redraw(); }
-            else { for (; nwere && were[nwere - 1].nth == changes; free(were[nwere].folder)) new_cover(were[--nwere].folder); if (changes) changes--; }
+            for (; !unfinished && nwere && were[nwere - 1].nth == changes; free(were[nwere].folder)) nwere--;
+            if (!unfinished && changes) changes--;
             unfinished = false;
         } else if (!note[0]) say(why);
         wcscpy(count, L"Reading the folder");
@@ -644,6 +651,8 @@ static void art_ended(char **f, int n)
         enter(LOOKING);
     }
     if (!wait_for && (is == LOOKING || is == DOING)) enter(IDLE);
+        if (unfinished) all_anew();
+        else for (int i = nwere; i-- && were[i].nth == changes;) new_cover(were[i].folder);   /* also if it failed: some songs may be back */
 }
 static void art_hear(answer *a)
 {
@@ -801,12 +810,12 @@ static void hear(answer *a)
             else swprintf(i->sub, N(i->sub), L"%ls%.1f MB%ls%ls", k ? F(L"%d song%ls, ", k, k == 1 ? L"" : L"s") : L"", atof(f[6]) / 1e6, there ? F(L", %d songs are already there", there) : L"", atoi(f[5]) ? L", with .zip files inside" : L"");
         }
     } else if (!strcmp(f[0], "unpacking") && n > 2) { swprintf(archive_at, N(archive_at), L"Archive %ls of %ls: ", W(f[1]), W(f[2]));
-    } else if (!strcmp(f[0], "unpacked") && n > 1) { moved_any = true; swprintf(result[step], N(result[step]), L"%d unpacked", ++done_n);
+    } else if (!strcmp(f[0], "unpacked") && n > 1) { moved_any = moved_last = true; swprintf(result[step], N(result[step]), L"%d unpacked", ++done_n);
     } else if (!strcmp(f[0], "not-unpacked") && n > 3) { keep_note = true; lstrcpynW(note, W(f[3]), N(note)); if (!done_n) wcscpy(result[step], L"Not unpacked");
     } else if (!strcmp(f[0], "fix") && n > 7) {
         item *i = item_of(atoi(f[1]), true);
         if (i) {
-            i->songs = atoi(f[2]); i->doubt = f[4][0]; i->on = !i->doubt;
+            i->songs = atoi(f[2]); i->folder = _strdup(f[7]); i->doubt = f[4][0]; i->on = !i->doubt;
             swprintf(i->head, N(i->head), L"%.140ls, %.140ls", W(f[6]), W(f[5]));
             swprintf(i->sub, N(i->sub), L"%ls%d of %ls songs, in %.400ls", i->doubt ? L"Check this one: not every song matches. " : L"", i->songs, W(f[3]), R(f[7]));
         }
@@ -822,7 +831,7 @@ static void hear(answer *a)
             for (int j = 3; j < 6; j++) if (f[j][0]) k += (size_t)swprintf(i->sub + k, N(i->sub) - k, L"%ls%ls \u201c%.150ls\u201d", k ? L", " : L"", j == 3 ? L"title" : j == 4 ? L"artist" : L"album", W(f[j]));
             for (int j = 6; j < 8; j++) if (atoi(f[j])) k += (size_t)swprintf(i->sub + k, N(i->sub) - k, L"%ls%ls %d", k ? L", " : L"", j == 6 ? L"number" : L"year", atoi(f[j]));
         }
-    } else if (!strcmp(f[0], "wrote") && n > 1) { moved_any = true; swprintf(result[step], N(result[step]), L"%d written", done_n += atoi(f[1]));
+    } else if (!strcmp(f[0], "wrote") && n > 1) { moved_any = true; for (int i = 0; i < nitems; i++) if (items[i].on && items[i].folder) new_cover(items[i].folder); swprintf(result[step], N(result[step]), L"%d written", done_n += atoi(f[1]));
     } else if (!strcmp(f[0], "untagged") && n > 2) { const char *cut = strrchr(f[1], '/'); keep_note = true; swprintf(note, N(note), L"%.100ls was not changed: %.150ls", W(cut ? cut + 1 : f[1]), W(f[2]));
     } else if (!strcmp(f[0], "place") && n > 5) {
         item *i = item_of(atoi(f[1]), true);
@@ -842,7 +851,7 @@ static void hear(answer *a)
         item *i = item_of(atoi(f[1]), false);
         if (i) { free(i->pic); i->pic = a->body; i->size = a->size; a->body = NULL; if (i->bmp) ID2D1Bitmap_Release(i->bmp); i->bmp = NULL; }
     } else if (!strcmp(f[0], "moved") && n > 1) swprintf(result[step], N(result[step]), L"%d moved", done_n += atoi(f[1]));
-    else if (!strcmp(f[0], "saved")) { static int k; k = wcsstr(result[step], L"saved") ? k + 1 : 1; swprintf(result[step], N(result[step]), L"%d saved", k); }
+    else if (!strcmp(f[0], "saved")) { if (n > 2) new_cover(f[2]); static int k; k = wcsstr(result[step], L"saved") ? k + 1 : 1; swprintf(result[step], N(result[step]), L"%d saved", k); }
     else if (!strcmp(f[0], "unmoved") && n > 1) lstrcpynW(note, W(f[1]), N(note));
     else if (!strcmp(f[0], "undone") && n > 1) { if (atoi(f[1])) swprintf(count, N(count), L"%ls files moved back", W(f[1])); else wcscpy(count, L"There was nothing to undo"); }
     else if (!strcmp(f[0], "done") || !strcmp(f[0], "failed")) ended(f, n);
@@ -1305,6 +1314,7 @@ void tidy_press(int id, int arg)
         if (arg < 0 || arg >= STEPS) break;
         on[arg] = !on[arg];
         set_setting(STEP[arg].key, on[arg]);
+    moved_last = false;   /* this may be another folder */
         if (is == IDLE) result[arg][0] = 0;
         break;
     case T_TICK: if (is == REVIEW && arg >= 0 && arg < nitems) items[arg].on = !items[arg].on; break;

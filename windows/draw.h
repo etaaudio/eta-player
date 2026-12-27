@@ -99,7 +99,9 @@ bool cover_look(const char *song, double changed, uint64_t beside, uint8_t px[24
 /* Samples: the small covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off. */
 bool sample_there(const char *song, double changed, uint64_t beside);   /* made with these files beside it; or none are kept here: nothing to make */
 void samples_tidy(const shelf *s);                               /* removes those of songs that aren't in it */
-void cover_changed(const char *folder);                          /* the album in it has another cover now; NULL: any may have. Read anew when it is wanted */
+void cover_changed(const char *folder, const shelf *s);          /* the album in it has another cover now: read anew when it is wanted, and the samples of its songs in s go. NULL: any may have */
+void cover_gone(const char *song, double changed);               /* its sample goes */
+bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it is: the sum of its file, or 0 for none; false: not read yet */
 picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h);   /* one that is no song's: for a thread. w, h: the file's own size; NULL: it can't be opened, or is too large */
 void picture_free(picture *p);
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
