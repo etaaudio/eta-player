@@ -307,21 +307,75 @@ struct ETAPlayerApp: App {
     @StateObject private var parts = SystemParts()   // Install.swift: the driver and etad this app carries
 
     @StateObject private var update = PlayerUpdate()   // CheckUpdate.swift
-    @AppStorage("albumArt") private var art = true
 
     var body: some Scene {
         WindowGroup("ETA Player") { ContentView(parts: parts) }.defaultSize(width: 1240, height: 760)
             .windowToolbarStyle(.unified(showsTitle: false))
             .commands {
-                CommandGroup(before: .toolbar) {
-                    Toggle("Show Album Art", isOn: $art)
-                    Button("Small Player") { SmallPlayer.shared.shown ? SmallPlayer.shared.back() : SmallPlayer.shared.show() }.keyboardShortcut("m", modifiers: [.command, .shift])
-                }   // the View menu
+                BarMenus()
                 CommandGroup(after: .appInfo) {
                     Button("Check for Updates…") { update.check() }.disabled(update.busy || parts.busy)
                     Button("Uninstall ETA…") { parts.uninstall() }.disabled(parts.busy)
                 }
             }
+    }
+}
+
+/// What the bar's items do, for the menu bar: a bar can't be the only place that has a command.
+struct BarActions: Equatable {
+    let playing, inAlbum, receiver: Bool, folders: [String]   // what the menus show
+    let library: MusicLibrary, tidy: TidyItem
+    let back, find, addMusic, stop, showReceiver, phone, update: @MainActor () -> Void, remove: @MainActor (String) -> Void
+
+    /// Without the closures, which act on the window as it is then: the menus aren't made anew with each second of a song.
+    static func == (a: Self, b: Self) -> Bool { (a.playing, a.inAlbum, a.receiver, a.folders) == (b.playing, b.inAlbum, b.receiver, b.folders) && a.library === b.library }
+}
+
+extension FocusedValues {
+    private struct BarKey: FocusedValueKey { typealias Value = BarActions }
+    var bar: BarActions? { get { self[BarKey.self] } set { self[BarKey.self] = newValue } }
+}
+
+/// The library's orders by name, for the bar and the View menu.
+struct SortPicker: View {
+    @AppStorage("libraryOrder") private var order = Order.tempo
+    var body: some View { Picker("Sort By", selection: $order) { ForEach(Order.allCases) { Text($0.rawValue).tag($0) } } }
+}
+
+struct BarMenus: Commands {
+    @FocusedValue(\.bar) private var bar
+    @AppStorage("albumArt") private var art = true
+    @AppStorage("showsLibrary") private var browsing = false
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Add Music…") { bar?.addMusic() }.keyboardShortcut("o").disabled(bar == nil)
+            Menu("Music Folders") {
+                if let bar {
+                    Button("Add Folder…") { LibraryFolders(library: bar.library).choose() }
+                    Button("Look for Changed Files") { bar.library.scan(everyFile: true) }.disabled(bar.folders.isEmpty)
+                    Button("Read Everything Again") { bar.library.scan(again: true) }.disabled(bar.folders.isEmpty)
+                    if !bar.folders.isEmpty { Section("Remove from Library") { ForEach(bar.folders, id: \.self) { f in Button(f) { bar.library.remove(f); bar.remove(f) } } } }
+                    bar.tidy
+                }
+            }.disabled(bar == nil)
+        }
+        CommandGroup(after: .textEditing) { Button("Search Your Music…") { bar?.find() }.keyboardShortcut("f").disabled(bar == nil) }
+        CommandGroup(before: .toolbar) {   // the View menu
+            Toggle("Playlist", isOn: Binding(get: { !browsing }, set: { _ in browsing = false })).keyboardShortcut("1")
+            Toggle("Library", isOn: Binding(get: { browsing }, set: { _ in browsing = true })).keyboardShortcut("2")
+            Button("Back to Library") { bar?.back() }.keyboardShortcut("[").disabled(bar?.inAlbum != true)
+            SortPicker().disabled(!browsing || bar?.inAlbum == true)
+            Divider()
+            Button(bar?.receiver == true ? "Hide Receiver" : "Show Receiver") { bar?.showReceiver() }.disabled(bar == nil)
+            Toggle("Show Album Art", isOn: $art)
+            Button("Small Player") { SmallPlayer.shared.shown ? SmallPlayer.shared.back() : SmallPlayer.shared.show() }.keyboardShortcut("m", modifiers: [.command, .shift])
+        }
+        CommandMenu("Controls") { Button("Stop") { bar?.stop() }.keyboardShortcut(".").disabled(bar?.playing != true) }
+        CommandGroup(after: .appInfo) {
+            if Remote.used { Button("iPhone Remote…") { bar?.phone() }.disabled(bar == nil) }
+            Button("Update Receiver from a File…") { bar?.update() }.disabled(bar == nil)
+        }
     }
 }
 
@@ -351,7 +405,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1040, minHeight: 560)
+        .frame(minWidth: 900, minHeight: 560)   // the bar with the receiver open; narrower, macOS puts its last buttons into a menu
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -374,7 +428,8 @@ struct ContentView: View {
         }
         .overlay { if !folded { CrossfeedOver(receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
         .animation(.easeOut(duration: 0.15), value: over)
-        .navigationTitle("")
+        .navigationTitle(title)   // not in the bar, which says it already: for the Window menu and Mission Control
+        .focusedSceneValue(\.bar, actions)
         .background { Wash(url: art ? current?.url : nil) }
         .background { BarClick { if folded, browsing || !p.tracks.isEmpty { toCovers() } } }
         .toolbar { bar }
@@ -413,23 +468,37 @@ struct ContentView: View {
 
     var current: Track? { p.currentRow.flatMap { p.tracks.indices.contains($0) ? p.tracks[$0] : nil } }
 
+    var inAlbum: Bool { browsing && library.inAlbum }
+    var title: String { !browsing ? "Playlist" : library.albums.first { $0.id == library.opened }?.title ?? "Library" }
+    var tidy: TidyItem { TidyItem(folders: library.folders) { library.scan() } }
+
+    var actions: BarActions {
+        BarActions(playing: p.player != nil, inAlbum: inAlbum, receiver: panel, folders: library.folders, library: library, tidy: tidy,
+                   back: toCovers, find: { finding.toggle() }, addMusic: addWithPanel, stop: { p.run("play stop") }, showReceiver: { show(!panel) },
+                   phone: { phone = true }, update: { updateFile = nil; updating = true }, remove: { p.remove(folder: $0) })
+    }
+
+    /// Three groups: where you are, what you can do there, and the way to the DAC. Each command is in BarMenus too.
     @ToolbarContentBuilder var bar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {   // always there, so that the switch beside it stays in its place
+            Button { toCovers() } label: { Label("Back", systemImage: "chevron.backward") }.help("Back to the library (⌘[)").disabled(!inAlbum)
+        }
         ToolbarItem(placement: .navigation) {
             Picker("Show", selection: $browsing) { Text("Playlist").tag(false); Text("Library").tag(true) }.pickerStyle(.segmented).labelsHidden()
         }
-        if browsing, !library.inAlbum {
-            if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
-        }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         ToolbarItem(placement: .primaryAction) {   // by itself: in the group, the wheel that comes and goes would close the bubble
-            Button { finding.toggle() } label: { Label("Search", systemImage: "magnifyingglass") }.keyboardShortcut("f").help("Search your music (⌘F)").popover(isPresented: $finding, arrowEdge: .bottom) {
+            Button { finding.toggle() } label: { Label("Search", systemImage: "magnifyingglass") }.help("Search your music (⌘F)").popover(isPresented: $finding, arrowEdge: .bottom) {
                 let there = Set(p.tracks.map(\.url.path))
                 SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
             }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if browsing { LibraryFolders(library: library, more: AnyView(TidyItem(folders: library.folders) { library.scan() })) { p.remove(folder: $0) }.menuIndicator(.hidden) } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            if browsing {
+                Menu { SortPicker().pickerStyle(.inline).labelsHidden() } label: { Label("Sort By", systemImage: "arrow.up.arrow.down") }.menuIndicator(.hidden).help("Sort the library").disabled(inAlbum)
+                LibraryFolders(library: library, more: AnyView(tidy)) { p.remove(folder: $0) }.menuIndicator(.hidden)
+            } else { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Menu {
                 if Remote.used { Button("iPhone Remote…") { phone = true } }
                 Button("Update Receiver from a File…") { updateFile = nil; updating = true }
