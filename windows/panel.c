@@ -1,5 +1,6 @@
 /* The receiver: how it plays, the way the music goes, and the settings (the Mac's EtaPanel.swift). SPDX-License-Identifier: MIT */
 #include "app.h"
+#include "convert.h"
 #include "modes.h"
 #include "release.h"
 #include <iphlpapi.h>
@@ -563,7 +564,7 @@ static float inside(view *v, float x, float y, float w)
             text(v, at(x + w - 50, y, 50, 26), F(L"%d %%", loud), 13, REGULAR, RIGHT, fg(0.6f * a));
             y += 36;
         }
-        y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rates", out_only48() ? L"48 kHz only" : L"All", R_RATES) + 12;
+        y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", out_rate() ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES) + 12;
         if (jbool(s, "dop")) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -781,6 +782,22 @@ void panel_nets(char *j)
     free(j);
 }
 /* Where the music goes: the receivers, this PC's outputs, and its ASIO drivers. */
+void panel_rates(unsigned has)
+{
+    static wchar_t t[CONV_RATES][20];
+    const wchar_t *items[CONV_RATES + 1] = { L"Automatic" };
+    int ids[CONV_RATES + 1] = { out_rate() ? 1 : -1 }, k = 1;
+    for (int i = 0; i < CONV_RATES; i++) if (has >> i & 1 || (int)CONV_RATE[i] == out_rate()) {
+        swprintf(t[i], N(t[i]), L"%g kHz", CONV_RATE[i] / 1000.0);
+        items[k] = t[i]; ids[k++] = (int)CONV_RATE[i] == out_rate() ? -(int)CONV_RATE[i] : (int)CONV_RATE[i];
+    }
+    int r = menu(win, items, ids, k);
+    if (!r) return;
+    r = r == 1 ? 0 : r;
+    if (r && !setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); }   /* else most songs would be skipped */
+    out_set_rate(r);
+    run("play only %d", r);
+}
 void panel_outs(const outs *o)
 {
     static wchar_t t[N(rxs) + N(o->d)][260];
@@ -820,7 +837,7 @@ void panel_click(view *v, int id, int arg)
     case R_CLOSE: panel_show(false); break;
     case R_OUT: out_list(); break;
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
-    case R_RATES: { bool on = !out_only48(); out_set_only48(on); run("play only %d", on ? 48000 : 0); break; }
+    case R_RATES: out_rates(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;

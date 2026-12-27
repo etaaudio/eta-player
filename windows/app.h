@@ -12,7 +12,7 @@
 #include <math.h>
 #include <wchar.h>
 
-enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE };
+enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE, WM_APP_RATES };
 /* What can be clicked: each part has its own hundred. */
 enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300, ID_TIDY = 400 };
 enum { PRESS, MOVE, RELEASE };
@@ -93,8 +93,10 @@ extern bool out_here;                                /* the music goes to this P
 extern wchar_t out_id[200], out_name[200];
 void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
-bool out_only48(void);   /* the output now chosen gets nothing but 48 kHz: how a screen starts */
-void out_set_only48(bool on);
+int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
+void out_set_rate(int r);
+void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
+void panel_rates(unsigned has);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */
 int  out_ask(int ms, const char *cmd, char *out, size_t cap);   /* as ask_within, for `play ...` and `status` */
 void out_close(void);

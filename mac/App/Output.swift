@@ -57,7 +57,7 @@ final class Here: @unchecked Sendable {
             if fresh, !launch() { return "ETA Player couldn't start its second process" }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
-            if fresh, let out, Self.only48(out.id) { _ = talk("play only 48000", 10_000) }
+            if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
             if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
@@ -67,14 +67,35 @@ final class Here: @unchecked Sendable {
     /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
     func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
 
-    /// This output gets nothing but 48 kHz. A screen may say that it takes 44.1 kHz too, and then is silent. Nothing tells, so a screen starts this way.
-    static func only48(_ id: String) -> Bool { UserDefaults.standard.dictionary(forKey: "only48")?[id] as? Bool ?? all().first { $0.id == id }?.screen ?? false }
-    func only48(_ on: Bool) {
+    /// The sample rates an output says it has, of those the converter knows.
+    static func rates(_ id: String) -> [Int] {
+        func list<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ none: T) -> [T] {
+            var a = AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain), size: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(o, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+            var v = [T](repeating: none, count: Int(size) / MemoryLayout<T>.stride)
+            return AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr ? v : []
+        }
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var uid = id as CFString, o = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let e = withUnsafeMutablePointer(to: &uid) { AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<CFString>.size), $0, &size, &o) }
+        guard e == noErr, o != kAudioObjectUnknown else { return [] }
+        let all = list(o, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, AudioObjectID(0)).flatMap { list($0, kAudioStreamPropertyAvailablePhysicalFormats, kAudioObjectPropertyScopeGlobal, AudioStreamRangedDescription()) }
+            .filter { $0.mFormat.mFormatID == kAudioFormatLinearPCM && $0.mFormat.mChannelsPerFrame >= 2 }
+        return [32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000].filter { r in   // convert.h's
+            all.contains { f in f.mFormat.mSampleRate > 0 ? f.mFormat.mSampleRate == Double(r) : f.mSampleRateRange.mMinimum <= Double(r) && Double(r) <= f.mSampleRateRange.mMaximum }
+        }
+    }
+    /// The one the user wants from this output, whatever the song has. 0: the song's own. A screen may say that it takes 44.1 kHz too, and then is silent. Nothing tells, so a screen starts with 48 kHz.
+    static func rate(_ id: String) -> Int {
+        let r = UserDefaults.standard.dictionary(forKey: "rates")?[id] as? Int ?? (all().first { $0.id == id }?.screen == true ? 48000 : 0), has = rates(id)
+        return has.isEmpty || has.contains(r) ? r : 0
+    }
+    func rate(_ r: Int) {
         one.withLock {
             guard let out else { return }
-            var all = UserDefaults.standard.dictionary(forKey: "only48") ?? [:]
-            all[out.id] = on; UserDefaults.standard.set(all, forKey: "only48")
-            _ = talk("play only \(on ? 48000 : 0)")
+            var all = UserDefaults.standard.dictionary(forKey: "rates") ?? [:]
+            all[out.id] = r; UserDefaults.standard.set(all, forKey: "rates")
+            _ = talk("play only \(r)")
         }
     }
 

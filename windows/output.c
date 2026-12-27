@@ -144,7 +144,7 @@ static struct {
 static conv C;                  /* C.h: it converts */
 static volatile bool convert;   /* the user wants to hear what the device can't take as it is, */
 static volatile int loud = 100;   /* and at this volume */
-static volatile uint32_t only;   /* 48000: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it that way. 0: whatever it says */
+static volatile uint32_t only;   /* the user's sample rate: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it with 48000. 0: the song's own, if it can be */
 static bool barred(uint32_t rate) { return only && rate != only; }
 static volatile uint32_t to_rate; static volatile int to_bits;   /* for the window; 0: nothing is converted */
 static volatile bool whole;     /* C.whole: at full volume it is as it was */
@@ -223,6 +223,7 @@ static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.o
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100); }
 static void started(void) { EnterCriticalSection(&turn); trouble[0] = 0; shows(); LeaveCriticalSection(&turn); }
+static volatile uint32_t rates;   /* bits of CONV_RATE, from an ASIO driver */
 static uint32_t refused;   /* a rate the driver doesn't have: no need for a second try */
 
 
@@ -414,6 +415,7 @@ static bool asio_play(void)
     if (A.a->v->channels(A.a, &in, &out) || out < 2) { FAIL("%s has no stereo output.", dev); goto out; }
     bool set = A.a->v->future(A.a, ASIO_SET_FORMAT, &kind) == ASIO_DONE;   /* most drivers don't know the question: then it is PCM */
     if (dsd && !set) { takes = false; goto out; }
+    if (!dsd) { uint32_t has = 0; for (int i = 0; i < CONV_RATES; i++) has |= (uint32_t)!A.a->v->can_rate(A.a, CONV_RATE[i]) << i; rates = has; }
     long e = A.a->v->can_rate(A.a, rate);
     if (!e) e = A.a->v->set_rate(A.a, rate);
     if (e == -1000 || e == -999) { FAIL("%s isn't connected, or another program uses it.", dev); goto out; }   /* no other song would play either */
@@ -503,7 +505,7 @@ static DWORD WINAPI answers(void *arg)
         if (!strcmp(line, "status")) {
             EnterCriticalSection(&turn);
             player_json(j, sizeof j);
-            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":%s%s}", awake_ms() - beat > 10000 ? "true" : "false", trouble, trouble[0] ? trouble_at : 0ul, with_form(j), j[0] == '{' ? j + 1 : j);
+            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%lu,\"rates\":%u,\"player\":%s%s}", awake_ms() - beat > 10000 ? "true" : "false", trouble, trouble[0] ? trouble_at : 0ul, (unsigned)rates, with_form(j), j[0] == '{' ? j + 1 : j);
             LeaveCriticalSection(&turn);
         } else if (!strncmp(line, "play convert ", 13)) {
             bool on = !strcmp(line + 13, "on");
@@ -576,9 +578,38 @@ int out_process(const wchar_t *id)
 bool out_here;
 wchar_t out_id[200], out_name[200];
 static bool screen;
-static const wchar_t *only_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"48 %ls", out_id); return k; }   /* each output has its own */
-bool out_only48(void) { return setting(only_key(), screen); }
-void out_set_only48(bool on) { set_setting(only_key(), on); }
+static uint32_t asio_has;   /* bits of CONV_RATE that an ASIO driver said it has: only while it plays */
+static const wchar_t *rate_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"rate %ls", out_id); return k; }   /* each output has its own */
+int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
+void out_set_rate(int r) { set_setting(rate_key(), r); }
+static DWORD WINAPI rate_lister(void *arg)
+{
+    IMMDevice *d;
+    uint32_t has = 0;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator *e = devices();
+    if (e && SUCCEEDED(IMMDeviceEnumerator_GetDevice(e, arg, &d))) {
+        static const form FORMS[] = { { 2, 16 }, { 3, 24 }, { 4, 24 }, { 4, 32 } };
+        wasapi a = { 0 };
+        if (SUCCEEDED(IMMDevice_Activate(d, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&a.c))) {
+            for (int i = 0; i < CONV_RATES; i++) for (int k = 0; k < 4 && !(has >> i & 1); k++) { a.rate = CONV_RATE[i]; a.hr = S_OK; has |= (uint32_t)wasapi_takes(FORMS[k], &a) << i; }
+            IAudioClient_Release(a.c);
+        }
+        IMMDevice_Release(d);
+    }
+    if (e) IMMDeviceEnumerator_Release(e);
+    CoUninitialize();
+    free(arg);
+    PostMessageW(win, WM_APP_RATES, has, 0);
+    return 0;
+}
+void out_rates(void)   /* an ASIO driver isn't loaded for it, the window must not hang or crash with one: what it said when it last played */
+{
+    if (out_is_asio(out_id)) { PostMessageW(win, WM_APP_RATES, asio_has, 0); return; }
+    wchar_t *id = _wcsdup(out_id);
+    HANDLE t = id ? CreateThread(NULL, 0, rate_lister, id, 0, NULL) : NULL;
+    if (t) CloseHandle(t); else free(id);
+}
 static CRITICAL_SECTION one;
 static HANDLE child, to_child, from_child;
 static char lost[600];
@@ -651,9 +682,10 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
-    if (child && !had && out_only48()) talk(10000, "play only 48000", all, sizeof all);
+    if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
     if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the driver doesn't answer. Unplug the device and plug it in again, then press play.");
+    if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
     if (child) snprintf(out, cap, "%s", all);
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
@@ -670,6 +702,7 @@ void out_choose(const wchar_t *id)   /* NULL: a receiver. The music stops: the n
     out_name[0] = 0;
     if (id) name_by_id(id, out_name, N(out_name));
     screen = id && is_screen(id);
+    asio_has = 0;
     out_here = id != NULL;
     set_setting_words(L"output", out_id);
 }
