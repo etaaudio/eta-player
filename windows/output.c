@@ -53,6 +53,7 @@ static void name_by_id(const wchar_t *id, wchar_t *out, int cap)
     IMMDeviceEnumerator_Release(e);
 }
 /* HDMI or DisplayPort. */
+static const PROPERTYKEY FORM = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0 };   /* PKEY_AudioEndpoint_FormFactor, which MinGW only declares */
 static bool is_screen(const wchar_t *id)
 {
     IMMDevice *d;
@@ -64,7 +65,7 @@ static bool is_screen(const wchar_t *id)
     if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(e, id, &d))) {
         if (SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &s))) {
             PropVariantInit(&v);
-            yes = SUCCEEDED(IPropertyStore_GetValue(s, &PKEY_AudioEndpoint_FormFactor, &v)) && v.vt == VT_UI4 && v.ulVal == DigitalAudioDisplayDevice;
+            yes = SUCCEEDED(IPropertyStore_GetValue(s, &FORM, &v)) && v.vt == VT_UI4 && v.ulVal == DigitalAudioDisplayDevice;
             PropVariantClear(&v);
             IPropertyStore_Release(s);
         }

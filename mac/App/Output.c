@@ -341,7 +341,9 @@ static bool play(void)
     if (pthread_create(&t, NULL, feeder, NULL)) { free(R.b); FAIL("ETA Player couldn't start a thread."); return true; }
     OSStatus e = AudioDeviceCreateIOProcID(D.d, callback, NULL, &io);
     if (!e) { only_output(io); beat = now_ms(); e = AudioDeviceStart(D.d, io); }
-    if (e) FAIL("%s doesn't work (macOS's error %d).", dev, (int)e);
+    if (e && convert && !S.mark && !only) only = 48000;   /* it said that it takes this rate, and doesn't start: once more with the one that nearly all take. Until another output is chosen or the window closes */
+    else if (e == kAudioHardwareNotRunningError) FAIL("%s doesn't start. Turn it off and on again, or unplug it for a moment, then press play.", dev);
+    else if (e) FAIL("%s doesn't work (macOS's error %d).", dev, (int)e);
     else { pthread_mutex_lock(&turn); trouble[0] = 0; shows(); pthread_mutex_unlock(&turn); }
     for (int k = 0; !e && !over(); k++) {
         if (k % 25 == 0) {
@@ -404,7 +406,7 @@ static void *answers(void *arg)
         if (!strcmp(line, "status")) {
             pthread_mutex_lock(&turn);
             player_json(j, sizeof j);
-            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s%s}", now_ms() > beat + 10000 ? "true" : "false",
+            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s%s}", now_ms() > beat + 15000 ? "true" : "false",
                      trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !floats && !changed() ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
             pthread_mutex_unlock(&turn);
         } else if (!strncmp(line, "play convert ", 13)) {
@@ -422,8 +424,10 @@ static void *answers(void *arg)
         if (write(1, r, strlen(r)) < 0) break;
     }
     quit = true;   /* the window is closed, or has another output */
-    for (int i = 0; i < 150 && !done; i++) rest(10);
-    _exit(0);   /* also when the driver hangs */
+    for (int i = 0; i < 100 && !done; i++) rest(10);
+    alarm(1);
+    if (!done) give_back();   /* the driver hangs. Without this the whole Mac would stay with this song's rate there */
+    _exit(0);
     return arg;
 }
 
