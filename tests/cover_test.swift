@@ -62,6 +62,11 @@ import AppKit
             let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, o = NSMutableData()
             let d = CGImageDestinationCreateWithData(o, type as CFString, 1, nil)!; CGImageDestinationAddImage(d, c.makeImage()!, nil); precondition(CGImageDestinationFinalize(d)); return o as Data
         }
+        // Its drive is away at first, then back; one that has none isn't looked for again.
+        let far = nas.appendingPathExtension("far"), there = far.appendingPathComponent("song.wav"), before = await Cover.of(there); try! FileManager.default.createDirectory(at: far, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: far) }
+        try! picture(90, "public.png").write(to: far.appendingPathComponent("cover.png")); let after = await Cover.of(there); ck("no cover isn't final while the drive is away", before == nil && after?.size.width == 90)
+        let bare = nas.appendingPathComponent("bare.wav"), nothing = await Cover.of(bare); try! picture(90, "public.png").write(to: file); let still = await Cover.of(bare); ck("but it is, where there is none", nothing == nil && still == nil); try! FileManager.default.removeItem(at: file)
         // Another cover is saved, and undone. The list reads each before the library has seen it, so still under the address of the one before.
         func save(_ side: Int) { try! picture(side, "public.png").write(to: file) }
         try? FileManager.default.removeItem(at: Cover.samples)

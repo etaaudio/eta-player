@@ -30,7 +30,8 @@ enum Cover {
             }
             return i
         }.value
-        kept.setObject(i ?? none, forKey: url as NSURL)
+        if let i { kept.setObject(i, forKey: url as NSURL) }
+        else if await Task.detached(operation: { FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) }).value { kept.setObject(none, forKey: url as NSURL) }   // not while its drive is away
         return i
     }
 
