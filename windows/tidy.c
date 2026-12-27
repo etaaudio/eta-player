@@ -1,5 +1,5 @@
 /* Tidy Up Library: a window that lets ETA Meta look through a music folder, shows what it found, and does what the user ticks. ETA Meta is a program of its own
- * (engine.c). It is started by the Start button, by Album Art's Open and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT */
+ * (engine.c). It is started by the Start button, by the Open of Album Art and Release Dates, and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT */
 #include "app.h"
 #include "engine.h"
 #include "../mac/App/cd.h"      /* the disc and the icons are the Mac's own */
@@ -8,10 +8,12 @@
 #include <dwmapi.h>
 #include <initguid.h>
 #include <oleacc.h>
+#include <time.h>
 
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
-       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_DISCOGS };
+       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_DISCOGS,
+       T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
@@ -84,20 +86,8 @@ HBITMAP tidy_mark(int side)   /* logo/cd-mark-light-small.svg, 168 wide: Windows
     return m;
 }
 bool tidy_there(void) { return GetFileAttributesW(engine_exe()) != INVALID_FILE_ATTRIBUTES; }
-static int with_online = -1;   /* -1: not looked yet, as each time the window opens */
-bool tidy_online(void)   /* only an engine with that part has this order's name in its file */
-{
-    static const char WORD[] = "options-online";
-    if (with_online >= 0) return with_online;
-    with_online = 0;
-    FILE *f = _wfopen(engine_exe(), L"rb");
-    if (!f) return false;
-    size_t k = 0;
-    for (int c; WORD[k] && (c = fgetc(f)) != EOF; ) k = c == WORD[k] ? k + 1 : c == 'o' ? 1 : c == 'p' && k && WORD[k - 1] == 'o' ? 2 : 0;   /* that o may be its first */
-    fclose(f);
-    with_online = !WORD[k];
-    return with_online;
-}
+static volatile LONG knows_online;   /* set when the window opens: look_in_engine */
+bool tidy_online(void) { return knows_online && tidy_there(); }
 static bool step_there(int i) { return (i != FIX && i != COVERS) || tidy_online(); }
 static answer *answer_new(char **f, int n)
 {
@@ -150,10 +140,12 @@ static void all_anew(void)   /* after an undo that doesn't say where it was: all
     char p[LONG_PATH * 3];
     cover_changed(NULL, NULL); library_undone(utf8(folder, p, sizeof p)); keys_again(); redraw();
 }
+static void dates_free(void);
 static const wchar_t *R(const char *path);
 static void finish(const wchar_t *title, const wchar_t *more)
 {
     engine_stop();
+    dates_free();
     art_free();
     if (key_page) key_is = K_FAILED;
     opened = stopping = false; step = -1;
@@ -327,7 +319,7 @@ static void discogs_open(const char *page_) { ShellExecuteW(tidy_win, L"open", W
 enum { FIND, ARTIST, TITLE, EDITS, MOST_ALBUMS = 100000, MOST_CHOICES = 40, MOST_SHOWN = 24, MOST_BYTES = 20 << 20 };
 typedef struct { int number; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why */
 typedef struct { int n, w, h; bool online; char *file, page[120]; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; page: where Discogs has it, empty: not from there; file: the user's own instead */
-static enum { NO_ART, GRID, ALBUM } page;
+static enum { NO_ART, GRID, ALBUM, DATES } page;
 static art_album *arts, *coming;
 static int narts, ncoming, cur, *row, nrow, across = 1, stale, other, seeking, grid_turn, album_turn;   /* turns: an answer to an earlier one is for nobody */
 static choice choices[MOST_CHOICES];
@@ -753,7 +745,7 @@ static LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_KEYDOWN && (wp == VK_ESCAPE || wp == VK_RETURN)) {
         if (id == T_FIND && wp == VK_ESCAPE && GetWindowTextLengthW(h)) { SetWindowTextW(h, L""); return 0; }
-        T.focus_id = id == T_FIND ? T_FIND : T_SEARCH; T.focus_arg = 0; T.ring = true;   /* Enter searches nothing yet: that takes the button */
+        T.focus_id = id == T_FIND ? T_FIND : page == DATES ? T_DASK : T_SEARCH; T.focus_arg = 0; T.ring = true;   /* Enter searches nothing yet: that takes the button */
         SetFocus(tidy_win); again();
         return 0;
     }
@@ -768,6 +760,14 @@ static void edit_name(HWND e, const wchar_t *name)   /* for screen readers */
     IAccPropServices_SetHwndPropStr(s, e, (DWORD)OBJID_CLIENT, CHILDID_SELF, PROPID_ACC_NAME, name);
     IAccPropServices_Release(s);
 }
+static bool edit_new(int i, const wchar_t *name)
+{
+    if (!(edits[i] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, tidy_win, (HMENU)(INT_PTR)(T_FIND + i), GetModuleHandleW(NULL), NULL))) return false;
+    edit_was = (WNDPROC)SetWindowLongPtrW(edits[i], GWLP_WNDPROC, (LONG_PTR)edit_proc);
+    SendMessageW(edits[i], EM_SETLIMITTEXT, 240, 0);
+    edit_name(edits[i], name);
+    return true;
+}
 static void art_open(void)
 {
     static const wchar_t *const NAME[EDITS] = { L"Search for an artist or album", L"Artist", L"Album title" };
@@ -775,16 +775,561 @@ static void art_open(void)
     if (eng || page || is != IDLE) return;
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); return; }
-    for (int i = 0; i < EDITS; i++) {
-        if (!(edits[i] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, tidy_win, (HMENU)(INT_PTR)(T_FIND + i), GetModuleHandleW(NULL), NULL))) { art_free(); return; }
-        edit_was = (WNDPROC)SetWindowLongPtrW(edits[i], GWLP_WNDPROC, (LONG_PTR)edit_proc);
-        SendMessageW(edits[i], EM_SETLIMITTEXT, 240, 0);
-        edit_name(edits[i], NAME[i]);
-    }
+    for (int i = 0; i < EDITS; i++) if (!edit_new(i, NAME[i])) { art_free(); return; }
     if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
     page = GRID; loading = true; step = -1; wait_for = 0; scrolled = 0;
     choices_free();
     wcscpy(head, L"Album Art"); wcscpy(count, L"Reading the folder");
+    ORDER("open", utf8(folder, f, sizeof f));
+    enter(LOOKING);
+}
+
+/* ---- release dates ---- */
+
+/* When each album first came out. ETA Meta is asked for one album after the other, so that it can be stopped anywhere and go on from there. What it found is kept in dates.txt
+ * until its date is in the songs. */
+typedef struct { char *key; char year[8], date[12], by[16], look[80], says[2][16], link[200]; long long at; wchar_t name[160], artist[150], title[150]; bool on, saved; } first_out;   /* year: the one in the tags then. date "": nothing was found. by: whose date it is; says: MusicBrainz' and Discogs'. at: when, in seconds since 1970. artist, title: what was asked for. link: the page at Discogs */
+typedef struct { int number; char *folder, *key, *plain; wchar_t year[8], artist[150], title[150], says[400]; float long_; first_out *got; bool untitled, busy, saved, trouble; } dated;   /* says: below its name; long_: in one line */
+typedef struct { char *key; wchar_t title[150]; } undoable;
+enum { D_NONE, D_SEARCH, D_ONE, D_SAVE, D_UNDO, BUSY_MOST = 5, NOT_FOUND_FOR = 30 * 86400, DISCOGS_FOR = 5 * 3600 };   /* seconds */
+static const struct { const char *word; const wchar_t *text; } MARK[] = { { "sources", L"The two sources disagree" }, { "compilation", L"Compilation" }, { "live", L"Live album" }, { "match", L"Not a sure match" },
+    { "later", L"Later than the year in your files" }, { "changes", L"Would replace another date" } };
+static volatile LONG knows_dates;   /* the engine that is installed has these orders */
+static map answers;                 /* first_out *, by key */
+static bool answers_read, answers_new;
+static ULONGLONG answers_kept;
+static dated *ds, *ds_coming;
+static int nds, nds_coming, have, cannot, *drow, ndrow, d_open = -1;   /* have, cannot: albums that aren't in the list. d_open: its details show */
+static int job, job_at, job_n, job_of, in_a_row, late, saved_n, failed_n, untagged_n;   /* job_at: the album at work; late: were busy */
+static bool to_check, d_heard, d_key_bad, no_room, nothing_there, go_on_undo, cut_have, untagged_other, repairing;
+static double job_since;
+static undoable *gone_in;           /* what Undo takes back: the last go of Save, one for each album */
+static int ngone;
+static char *cut_key;               /* the album at work when the engine ended */
+static char **touched;              /* folders the library has to read again */
+static int ntouched;
+static wchar_t untagged[300], after[120];
+static float d_w = 300, d_h = 300;
+
+static bool has_word(const char *b, size_t n, const char *w, size_t len)
+{
+    for (const char *p = b, *end = b + n; (size_t)(end - p) >= len && (p = memchr(p, *w, (size_t)(end - p) - len + 1)); p++) if (!memcmp(p, w, len)) return true;
+    return false;
+}
+static DWORD WINAPI look_in_engine(void *h)   /* what it can do, by words in its file: nothing is started before the user does */
+{
+    HANDLE f = CreateFileW(engine_exe(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    LARGE_INTEGER size = { 0 };
+    DWORD n = 0;
+    char *b = NULL;
+    bool dates_ = false, online_ = false;
+    if (f != INVALID_HANDLE_VALUE && GetFileSizeEx(f, &size) && size.QuadPart < 1 << 28 && (b = malloc((size_t)size.QuadPart + 1)) && ReadFile(f, b, (DWORD)size.QuadPart, &n, NULL))
+        { dates_ = has_word(b, n, "dated", 6); online_ = has_word(b, n, "options-online", 14); }
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    free(b);
+    InterlockedExchange(&knows_dates, dates_); InterlockedExchange(&knows_online, online_);
+    InvalidateRect(h, NULL, FALSE);
+    return 0;
+}
+
+/* dates.txt, UTF-8: DATES_FIRST, then a line for each album with its values between tabs, as in the engine's answers, and at its end the line's own checksum, so what was cut off or damaged is left out. */
+#define DATES_FIRST "ETA release dates 1"
+enum { D_VALUES = 14 };
+static uint32_t line_sum(const char *s, size_t n) { uint32_t h = 2166136261u; while (n--) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
+static bool is_date(const char *d)
+{
+    size_t n = strlen(d);
+    if (n != 4 && n != 7 && n != 10) return false;
+    for (size_t i = 0; i < n; i++) if (i == 4 || i == 7 ? d[i] != '-' : d[i] < '0' || d[i] > '9') return false;
+    return true;
+}
+static void answer_line(char *l)
+{
+    char *v[D_VALUES], *end = strrchr(l, '\t'), key[4000];
+    int n = 0;
+    if (!end || strlen(end) != 9 || strtoul(end + 1, NULL, 16) != line_sum(l, (size_t)(end - l))) return;
+    *end = 0;
+    for (char *p = l, *o; n < D_VALUES && p; ) {
+        char *next = strchr(p, '\t');
+        if (next) *next++ = 0;
+        v[n++] = o = p;
+        for (; *p; p++) if (*p == '\\' && p[1]) { p++; *o++ = *p == 't' ? '\t' : *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p; } else *o++ = *p;
+        *o = 0;
+        p = next;
+    }
+    if (n < D_VALUES || (v[5][0] && !is_date(v[5])) || !strcmp(v[6], "discogs")) return;
+    snprintf(key, sizeof key, "%s\x1f%s\x1f%s", v[1], v[3], v[2]);
+    void **at_ = map_at(&answers, key, true);
+    first_out *g = *at_ ? *at_ : calloc(1, sizeof *g);
+    if (!g) abort();
+    *at_ = g;
+    g->at = atoll(v[0]);
+    snprintf(g->year, sizeof g->year, "%s", v[4]); snprintf(g->date, sizeof g->date, "%s", v[5]); snprintf(g->by, sizeof g->by, "%s", v[6]); snprintf(g->look, sizeof g->look, "%s", v[7]);
+    snprintf(g->says[0], sizeof g->says[0], "%s", v[8]); strcpy(g->says[1], strcmp(v[9], "no-key") ? "old" : "no-key"); g->link[0] = 0;
+    lstrcpynW(g->name, W(v[10]), N(g->name)); lstrcpynW(g->artist, W(v[11]), N(g->artist)); lstrcpynW(g->title, W(v[12]), N(g->title));
+    g->on = g->date[0] && !g->look[0];
+}
+static void answers_load(void)
+{
+    enum { CAP = 32768 };
+    wchar_t p[LONG_PATH], q[LONG_PATH];
+    char *l = answers_read ? NULL : malloc(CAP);
+    FILE *f = l ? _wfopen(app_file(L"dates.txt", p), L"rb") : NULL;
+    if (l) answers_read = true;
+    if (f) {
+        bool known = false, skip = false;
+        if (fgets(l, CAP, f)) { l[strcspn(l, "\r\n")] = 0; known = !strcmp(l, DATES_FIRST); }
+        while (known && fgets(l, CAP, f)) {   /* a line that is too long comes in parts: none of them counts */
+            size_t n = strlen(l);
+            bool whole = n && l[n - 1] == '\n';
+            if (whole) l[strcspn(l, "\r\n")] = 0;
+            if (whole && !skip) answer_line(l);
+            skip = !whole;
+        }
+        fclose(f);
+        if (!known) CopyFileW(p, app_file(L"dates.other.txt", q), FALSE);   /* a newer player's, perhaps: not lost */
+    }
+    free(l);
+}
+static void d_say(dated *a, const wchar_t *trouble);
+static void drows_make(void);
+typedef struct { char *b; size_t n, cap; } text_out;
+static void put_value(text_out *o, const char *s, char end)
+{
+    size_t need = o->n + 2 * strlen(s) + 2;
+    if (need > o->cap) { o->cap = need * 2; if (!(o->b = realloc(o->b, o->cap))) abort(); }
+    for (; *s; s++) { char is_ = *s == '\t' ? 't' : *s == '\n' ? 'n' : *s == '\r' ? 'r' : *s == '\\' ? '\\' : 0; if (is_) { o->b[o->n++] = '\\'; o->b[o->n++] = is_; } else o->b[o->n++] = *s; }
+    o->b[o->n++] = end;
+}
+static SRWLOCK answers_lock = SRWLOCK_INIT;
+static volatile LONG answers_turn;
+typedef struct { text_out t; LONG turn; wchar_t at[LONG_PATH], half[LONG_PATH]; } answers_job;
+static void CALLBACK answers_write(PTP_CALLBACK_INSTANCE i, void *p)   /* a new file, whole and on the disk, takes the old one's place */
+{
+    answers_job *j = p;
+    DWORD n = 0;
+    (void)i;
+    AcquireSRWLockExclusive(&answers_lock);
+    if (j->turn == answers_turn) {   /* else a newer one waits */
+        HANDLE h = CreateFileW(j->half, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, j->t.b, (DWORD)j->t.n, &n, NULL) && n == j->t.n && FlushFileBuffers(h);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        if (ok) MoveFileExW(j->half, j->at, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    }
+    ReleaseSRWLockExclusive(&answers_lock);
+    free(j->t.b); free(j);
+}
+static void answers_keep(bool wait)
+{
+    answers_job *j = answers_new ? calloc(1, sizeof *j) : NULL;
+    if (!j) return;
+    put_value(&j->t, DATES_FIRST, '\n');
+    for (size_t i = 0; i < answers.cap; i++) if (answers.k[i] && answers.v[i]) {
+        const first_out *g = answers.v[i];
+        char key[4000], u[4][700], at_[24], sum[12], *title, *artist;
+        size_t from = j->t.n;
+        if (g->saved || !strcmp(g->by, "discogs")) continue;   /* nothing that Discogs said goes into the file: its terms */
+        snprintf(key, sizeof key, "%s", answers.k[i]);
+        if (!(title = strchr(key, '\x1f')) || !(artist = strchr(title + 1, '\x1f'))) continue;
+        *title++ = *artist++ = 0;
+        snprintf(at_, sizeof at_, "%lld", g->at);
+        const char *v[D_VALUES - 1] = { at_, key, artist, title, g->year, g->date, g->by, g->look, g->says[0], strcmp(g->says[1], "no-key") ? "" : "no-key", utf8(g->name, u[0], sizeof u[0]), utf8(g->artist, u[1], sizeof u[1]), utf8(g->title, u[2], sizeof u[2]) };
+        for (int k = 0; k < D_VALUES - 1; k++) put_value(&j->t, v[k], '\t');
+        put_value(&j->t, "end", '\t');
+        snprintf(sum, sizeof sum, "%08x", (unsigned)line_sum(j->t.b + from, j->t.n - from - 1));
+        put_value(&j->t, sum, '\n');
+    }
+    answers_new = false; answers_kept = GetTickCount64();
+    app_file(L"dates.txt", j->at); app_file(L"dates.new", j->half);
+    j->turn = InterlockedIncrement(&answers_turn);
+    if (wait || !TrySubmitThreadpoolCallback(answers_write, j, NULL)) answers_write(NULL, j);
+}
+
+static void answers_age(void)   /* after some hours only what MusicBrainz said is left, but for those that Undo may bring back. A mark stays: it only says to look */
+{
+    long long now_ = time(NULL);
+    for (size_t i = 0; i < answers.cap; i++) {
+        first_out *g = answers.k[i] ? answers.v[i] : NULL;
+        if (!g || g->saved || (!is_date(g->says[1]) && !g->link[0]) || (now_ - g->at < DISCOGS_FOR && g->at < now_ + 60)) continue;
+        strcpy(g->says[1], "old"); g->link[0] = 0;
+        if (strcmp(g->by, "discogs")) continue;
+        for (int k = 0; k < nds; k++) if (ds[k].got == g) ds[k].got = NULL;
+        free(g);
+        answers.v[i] = NULL;
+    }
+}
+
+static void d_touch(const char *key)   /* its folder */
+{
+    char **p = realloc(touched, (size_t)(ntouched + 1) * sizeof *p);
+    if (!p) return;
+    touched = p;
+    if ((p[ntouched] = _strdup(key))) { char *c = p[ntouched++]; c[strcspn(c, "\x1f")] = 0; for (; *c; c++) if (*c == '/') *c = '\\'; }
+}
+static void d_library(void)   /* it reads them again, also where a song's date is the same as before: undo gives it back */
+{
+    if (!ntouched) return;
+    while (ntouched) { library_cover(touched[--ntouched]); free(touched[ntouched]); }
+    library_look(LOOK_CHANGED);
+}
+static void d_forget(void)   /* what Undo would take back: another change has come, or the screen was closed */
+{
+    while (ngone) free(gone_in[--ngone].key);
+    free(cut_key);
+    cut_key = NULL;
+}
+static void ds_free(dated **a, int *n)
+{
+    for (int i = 0; i < *n; i++) { free((*a)[i].folder); free((*a)[i].key); free((*a)[i].plain); }
+    free(*a);
+    *a = NULL; *n = 0;
+}
+static void dates_free(void)
+{
+    if (page != DATES) return;
+    if ((job == D_SAVE || job == D_UNDO) && job_at >= 0) {   /* cut off: opened again, `dated` tells whether that one was still done */
+        const char *k = job == D_SAVE ? job_at < nds ? ds[job_at].key : NULL : ngone ? gone_in[ngone - 1].key : cut_key;
+        char *c = k ? _strdup(k) : NULL;
+        free(cut_key);
+        cut_key = c;
+    }
+    ds_free(&ds, &nds); ds_free(&ds_coming, &nds_coming);
+    free(drow);
+    drow = NULL; ndrow = 0; d_open = -1; job = D_NONE; to_check = go_on_undo = repairing = false; after[0] = 0;
+    answers_keep(true);
+    d_library();
+}
+static void undoable_add(const char *key, const wchar_t *title)
+{
+    undoable *p = realloc(gone_in, (size_t)(ngone + 1) * sizeof *p);
+    if (!p) return;
+    gone_in = p;
+    if ((p[ngone].key = _strdup(key))) lstrcpynW(p[ngone++].title, title, N(p->title));
+}
+static const wchar_t *when(const char *d)   /* "Feb 4, 1977", "Feb 1977" or "1977" */
+{
+    static const wchar_t *const MONTH[] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
+    int y = 0, m = 0, day = 0, n = sscanf(d, "%d-%d-%d", &y, &m, &day);
+    return n < 2 || m < 1 || m > 12 ? F(L"%d", y) : n < 3 ? F(L"%ls %d", MONTH[m - 1], y) : F(L"%ls %d, %d", MONTH[m - 1], day, y);
+}
+static const wchar_t *service(const char *s) { return !strcmp(s, "musicbrainz") ? L"MusicBrainz" : !strcmp(s, "discogs") ? L"Discogs" : W(s); }
+static const wchar_t *lasts(double s)
+{
+    int n = (int)fmax(1, s + 0.5), m = (int)(s / 60 + 0.5);
+    return n < 90 ? F(L"%d second%ls", n, n == 1 ? L"" : L"s") : m < 90 ? F(L"%d minutes", m) : F(L"%d hour%ls %d minute%ls", m / 60, m < 120 ? L"" : L"s", m % 60, m % 60 == 1 ? L"" : L"s");
+}
+static const wchar_t *d_name(const dated *a) { const char *cut = strrchr(a->folder, '/'); return a->title[0] ? a->title : W(cut ? cut + 1 : a->folder); }
+static bool can_save(const dated *a) { return a->got && a->got->date[0] && !a->saved; }
+static bool to_search(const dated *a)   /* what wasn't found is asked for again after a while: the services learn */
+{
+    long long now_ = (long long)time(NULL);
+    return !a->saved && (a->got ? !a->got->date[0] && (now_ - a->got->at > NOT_FOUND_FOR || a->got->at > now_ + 86400) : !a->untitled);
+}
+static void d_say(dated *a, const wchar_t *trouble)   /* what stands below its name. trouble L"": none any more; NULL: as it was */
+{
+    if (trouble) { a->trouble = trouble[0]; if (a->trouble) lstrcpynW(a->says, trouble, N(a->says)); }
+    if (!a->trouble) {
+        a->says[0] = 0;
+        for (size_t i = 0; can_save(a) && i < N(MARK); i++) if (strstr(a->got->look, MARK[i].word)) { if (a->says[0]) wcscat(a->says, L" \u00b7 "); wcscat(a->says, MARK[i].text); }
+        if (a->untitled && !a->got) wcscpy(a->says, L"The files have no artist or album name. Click to type them.");
+    }
+    a->long_ = a->says[0] ? text_width(a->says, 12, REGULAR) : 0;
+}
+static void drows_make(void)
+{
+    bool there = false;
+    ndrow = 0;
+    for (int i = 0; i < nds; i++) if (!to_check || ds[i].trouble || (can_save(&ds[i]) && ds[i].got->look[0])) { drow[ndrow++] = i; there |= i == d_open; }
+    if (!there) d_open = -1;
+}
+static int by_plain(const void *a, const void *b) { const dated *x = a, *y = b; int c = strcmp(x->plain, y->plain); return c ? c : x->number - y->number; }
+
+static void d_reload(void)   /* undo closes the folder, whatever came of it */
+{
+    char p[LONG_PATH * 3];
+    job = D_NONE; stopping = false; loading = true;
+    ORDER("open", utf8(folder, p, sizeof p));
+    wcscpy(count, L"Reading the folder");
+    enter(LOOKING);
+}
+static void d_over(void)   /* a search, a save or an undo ended, or was stopped */
+{
+    const wchar_t *st = stopping ? L"Stopped. " : L"";
+    int was = job;
+    bool any = false;
+    job = D_NONE; job_at = -1;
+    for (int i = 0; i < nds; i++) any |= can_save(&ds[i]);
+    count[0] = 0;
+    answers_keep(false);
+    if (was == D_SEARCH || was == D_ONE) {
+        if (was == D_SEARCH && in_a_row >= BUSY_MOST) wcscpy(note, L"MusicBrainz or Discogs is busy, or there is no internet. What was found stays. Try again later.");
+        else {
+            if (was == D_SEARCH) wcscpy(count, stopping ? L"Stopped. Search Online goes on from here." : any ? L"Search finished. Check the dates, then save them." : L"Search finished.");
+            if (late) swprintf(note, N(note), L"%d album%ls couldn't be looked up. MusicBrainz or Discogs is busy. Try again later.", late, late == 1 ? L"" : L"s");
+            else if (d_key_bad && !note[0]) wcscpy(note, L"Discogs doesn't accept your key.");
+        }
+    } else if (was == D_SAVE) {
+        if (saved_n) swprintf(count, N(count), L"%lsSaved %d album%ls.", st, saved_n, saved_n == 1 ? L"" : L"s"); else swprintf(count, N(count), L"%lsNothing was saved.", st);
+        if (no_room) wcscpy(note, L"There isn't enough room on the disk.");
+        else if (failed_n) swprintf(note, N(note), L"%d album%ls couldn't be saved. The list says why.", failed_n, failed_n == 1 ? L"" : L"s");
+        d_library();
+    } else {
+        if (!note[0]) wcscpy(after, stopping ? L"Stopped. Undo goes on from here." : nothing_there ? L"There was nothing to undo." : L"Undone. Your songs are as they were before.");
+        d_library();
+        d_reload();
+        return;
+    }
+    stopping = false;
+    drows_make();
+    enter(IDLE);
+}
+static void d_next(void)   /* the next album's order, or the end */
+{
+    char n[16], p[LONG_PATH * 3];
+    d_heard = untagged_other = false; untagged_n = 0; untagged[0] = 0;
+    if (stopping || no_room || in_a_row >= BUSY_MOST) { d_over(); return; }
+    if (job == D_UNDO) {
+        if (!ngone && !repairing) { d_over(); return; }
+        job_at = 0;
+        swprintf(count, N(count), L"Undoing %d of %d album%ls", ++job_n, job_of, job_of == 1 ? L"" : L"s");
+        ORDER("undo", utf8(folder, p, sizeof p));
+        return;
+    }
+    while (++job_at < nds && !(job == D_SEARCH ? to_search(&ds[job_at]) : can_save(&ds[job_at]) && ds[job_at].got->on)) {}
+    if (job_at >= nds) { d_over(); return; }
+    dated *a = &ds[job_at];
+    snprintf(n, sizeof n, "%d", a->number);
+    if (job == D_SEARCH) {
+        swprintf(count, N(count), L"Looking up %d of %d album%ls, %ls left", job_n + 1, job_of, job_of == 1 ? L"" : L"s", lasts((job_of - job_n) * (3 * 1.2 + now_s() - job_since) / (3 + job_n)));
+        a->busy = false;
+        ORDER("released", n);
+    } else {
+        swprintf(count, N(count), L"Saving %d of %d album%ls", job_n + 1, job_of, job_of == 1 ? L"" : L"s");
+        d_touch(a->key);
+        ORDER("write-released", n, a->got->date);
+    }
+    job_n++;
+}
+static void d_start(int what, int of)
+{
+    job = what; job_of = of; job_at = -1; job_n = in_a_row = late = saved_n = failed_n = 0;
+    d_key_bad = no_room = nothing_there = stopping = false;
+    note[0] = count[0] = 0;
+    job_since = now_s();
+}
+static int searchable(void) { int n = 0; for (int i = 0; i < nds; i++) n += to_search(&ds[i]); return n; }
+static void d_search(void)
+{
+    int n = searchable();
+    if (is != IDLE || !n) return;
+    d_start(D_SEARCH, n);
+    enter(LOOKING);
+    d_next();
+}
+static void d_search_one(void)   /* the open one, with what is typed there */
+{
+    wchar_t w[300];
+    char a[900], t[900], n[16];
+    if (is != IDLE || d_open < 0) return;
+    GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
+    GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
+    if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
+    d_start(D_ONE, 1);
+    job_at = d_open; job_n = 1; d_heard = false;
+    wcscpy(count, L"Looking\u2026");
+    snprintf(n, sizeof n, "%d", ds[job_at].number);
+    ORDER("released", n, a, t);
+    enter(LOOKING);
+}
+static int ticked_dates(void) { int n = 0; for (int i = 0; i < nds; i++) n += can_save(&ds[i]) && ds[i].got->on; return n; }
+static void d_save(void)
+{
+    int n = ticked_dates();
+    if (is != IDLE || unfinished || !n) return;
+    moved_last = false;
+    d_start(D_SAVE, n);
+    enter(DOING);
+    d_next();
+}
+static void d_undo(void)   /* one order for each album, the last one first */
+{
+    if (is != IDLE || (!ngone && !unfinished)) return;
+    repairing = unfinished;   /* the change that was cut off is on top, and isn't one of the saved */
+    d_start(D_UNDO, repairing ? 1 : ngone);
+    enter(DOING);
+    d_next();
+}
+static void d_stop(void) { if (job && !stopping) { stopping = true; engine_send(eng, "stop", NULL); } }
+
+static void d_list(void)   /* it is whole */
+{
+    ds_free(&ds, &nds);
+    ds = ds_coming; nds = nds_coming; ds_coming = NULL; nds_coming = 0;
+    free(drow);
+    if (!(drow = calloc((size_t)nds + 1, sizeof *drow))) abort();
+    if (nds) qsort(ds, (size_t)nds, sizeof *ds, by_plain);
+    d_open = -1; scrolled = 0; loading = false;
+    if (cut_key && !unfinished) {
+        bool on_top = ngone && !strcmp(gone_in[ngone - 1].key, cut_key);
+        if (cut_have && !on_top) undoable_add(cut_key, L""); else if (on_top && !cut_have) free(gone_in[--ngone].key);
+        free(cut_key);
+        cut_key = NULL;
+    }
+    drows_make();
+    T.focus_id = 0;
+    wcscpy(count, after);
+    after[0] = 0;
+    enter(IDLE);
+    if (go_on_undo) { go_on_undo = false; if (ngone && !unfinished) d_undo(); }
+}
+static void d_found(char **f, int n)   /* "first", for the album that was asked for */
+{
+    if (job_at < 0 || job_at >= nds || atoi(f[1]) != ds[job_at].number) return;
+    dated *a = &ds[job_at];
+    bool date = is_date(f[3]);
+    d_heard = true;
+    d_key_bad |= !strcmp(f[7], "key-refused");
+    if (!date && (f[3][0] || !strcmp(f[6], "busy") || !strcmp(f[7], "busy"))) { a->busy = true; return; }
+    void **v = map_at(&answers, a->key, true);
+    first_out *g = *v ? *v : calloc(1, sizeof *g);
+    if (!g) abort();
+    *v = g;
+    *g = (first_out){ .at = (long long)time(NULL), .on = date && !f[5][0] };
+    utf8(a->year, g->year, sizeof g->year);
+    snprintf(g->date, sizeof g->date, "%s", f[3]); snprintf(g->by, sizeof g->by, "%s", f[4]); snprintf(g->look, sizeof g->look, "%s", f[5]);
+    snprintf(g->says[0], sizeof g->says[0], "%s", f[6]); snprintf(g->says[1], sizeof g->says[1], "%s", f[7]);
+    lstrcpynW(g->name, W(f[12]), N(g->name));
+    if (n > 13) snprintf(g->link, sizeof g->link, "%s", f[13]);
+    if (job == D_ONE) { GetWindowTextW(edits[ARTIST], g->artist, N(g->artist)); GetWindowTextW(edits[TITLE], g->title, N(g->title)); }
+    else { wcscpy(g->artist, a->artist); wcscpy(g->title, a->title); }
+    a->got = g; a->busy = false;
+    answers_new = true;
+    if (GetTickCount64() - answers_kept > 30000) answers_keep(false);
+}
+static void d_ended(char **f, int n)
+{
+    bool ok = !strcmp(f[0], "done");
+    const char *o = n > 1 ? f[1] : "", *why = n > 2 ? f[2] : "";
+    dated *a = job_at >= 0 && job_at < nds ? &ds[job_at] : NULL;
+    if (!wait_for || (loading ? strcmp(o, "open") && strcmp(o, "dated") : strcmp(o, job == D_SAVE ? "write-released" : job == D_UNDO ? "undo" : "released"))) return;   /* nothing that was asked for */
+    wait_for--;
+    if (!strcmp(o, "open") && loading) {
+        if (!ok && !strcmp(why, "unfinished")) { unfinished = true; loading = false; count[0] = 0; enter(IDLE); }
+        else if (!ok) finish(L"It didn't work", reason(why));
+        else { ds_free(&ds_coming, &nds_coming); have = cannot = 0; cut_have = false; answers_age(); ORDER("dated"); }
+    } else if (!strcmp(o, "dated") && loading) {
+        bool old = !strcmp(why, "unknown");
+        if (ok) d_list(); else finish(old ? L"Please update ETA" : L"It didn't work", old ? L"Release Dates needs a newer version of ETA Meta" : reason(why));
+    } else if (!strcmp(o, "released") && (job == D_SEARCH || job == D_ONE) && a) {
+        if (!strcmp(why, "stopped")) stopping = true;
+        else if (!strcmp(why, "no-format")) d_say(a, L"This kind of file can't keep the date.");
+        else if (!strcmp(why, "no-title")) { a->untitled = true; d_say(a, L""); }
+        else if (!ok && strcmp(why, "busy")) { lstrcpynW(note, reason(why), N(note)); stopping = true; }
+        else {
+            if (!d_heard) a->busy = true;
+            late += a->busy; in_a_row = a->busy ? in_a_row + 1 : 0;
+            if (!a->busy) d_say(a, L"");
+        }
+        if (to_check) drows_make();
+        if (job == D_ONE) d_over(); else d_next();
+    } else if (!strcmp(o, "write-released") && job == D_SAVE && a) {
+        const wchar_t *some = untagged_n ? F(L"%d song%ls couldn't be changed. %ls", untagged_n, untagged_n == 1 ? L"" : L"s", untagged) : L"";
+        if (ok) {
+            if (!saved_n++) while (ngone) free(gone_in[--ngone].key);   /* only the last go can be undone */
+            undoable_add(a->key, d_name(a));
+            a->saved = a->got->saved = answers_new = true;
+            d_say(a, some);
+        } else if (!strcmp(why, "stopped")) stopping = true;
+        else {
+            failed_n++;
+            no_room = !strcmp(why, "no-room");
+            d_say(a, no_room ? L"There isn't enough room on the disk." : !strcmp(why, "no-date") ? L"That date can't be right. It must be from 1860 to next year." : !strcmp(why, "no-format") ? L"This kind of file can't keep the date."
+                : some[0] ? some : !strcmp(why, "not-moved") ? L"The files couldn't be changed. Is the disk write-protected?" : reason(why));
+        }
+        d_next();
+    } else if (!strcmp(o, "undo") && job == D_UNDO) {
+        if (ok && repairing) {
+            unfinished = repairing = false;
+            all_anew();   /* it may have been a cover */
+            if (cut_key) d_touch(cut_key); else library_look(LOOK_CHANGED);
+            go_on_undo = !stopping && (ngone || cut_key);
+            d_over();
+        } else if (ok && nothing_there) { d_forget(); d_over(); }
+        else if (ok) {
+            void **v = map_at(&answers, gone_in[--ngone].key, false);
+            first_out *g = v ? *v : NULL;
+            if (g) { g->saved = false; g->on = answers_new = true; }   /* ready to be saved again */
+            d_touch(gone_in[ngone].key);
+            free(gone_in[ngone].key);
+            d_next();
+        } else {
+            if (!strcmp(why, "stopped")) stopping = true;
+            else {
+                wchar_t more[200];
+                lstrcpynW(more, note[0] ? note : strcmp(why, "not-moved") ? reason(why) : L"", N(more));
+                if (!repairing && ngone && gone_in[ngone - 1].title[0]) swprintf(note, N(note), L"Undo didn't work for \u201c%.80ls\u201d, and stopped there. %.180ls", gone_in[ngone - 1].title, more);
+                else swprintf(note, N(note), L"Undo didn't work. %.200ls", more);
+            }
+            repairing = false;
+            d_over();
+        }
+    }
+}
+static void dates_hear(answer *a)
+{
+    char **f = a->f;
+    int n = a->n;
+    if (a->own) return;
+    if (!strcmp(f[0], "done") || !strcmp(f[0], "failed")) d_ended(f, n);
+    else if (!strcmp(f[0], "at") && n > 3) { if (loading && !strcmp(f[1], "songs")) swprintf(count, N(count), L"%.20ls of %.20ls songs read", W(f[2]), W(f[3])); }
+    else if (!strcmp(f[0], "unfinished")) unfinished = true;
+    else if (!strcmp(f[0], "dated") && n > 7 && loading && nds_coming < MOST_ALBUMS) {
+        char u[4000], q[2000];
+        const char *cut = strrchr(f[7], '/');
+        bool untitled = !strcmp(f[3], "no-title"), none = untitled || !strcmp(f[3], "none"), has = !strcmp(f[3], "have");
+        snprintf(u, sizeof u, "%.2200s\x1f%.800s\x1f%.800s", f[7], f[6], f[5]);
+        void **v = map_at(&answers, u, false);
+        first_out *g = v ? *v : NULL;
+        if (g && !g->saved && (has || strcmp(g->year, f[2]))) { free(g); *v = g = NULL; answers_new = true; }   /* it has a date from elsewhere, or is another edition now */
+        if (!none) { have += has; cannot += !has; cut_have |= has && cut_key && !strcmp(cut_key, u); return; }
+        if (g) g->saved = false;   /* it was, but isn't any more */
+        if (nds_coming % 256 == 0) { dated *p = realloc(ds_coming, (size_t)(nds_coming + 256) * sizeof *p); if (!p) return; ds_coming = p; }
+        dated *b = &ds_coming[nds_coming];
+        *b = (dated){ .number = atoi(f[1]), .folder = _strdup(f[7]), .key = _strdup(u), .untitled = untitled, .got = g };
+        lstrcpynW(b->year, W(f[2]), N(b->year)); lstrcpynW(b->artist, W(f[5]), N(b->artist)); lstrcpynW(b->title, W(f[6]), N(b->title));
+        snprintf(u, sizeof u, "%.900s %.900s", f[5], f[6][0] ? f[6] : cut ? cut + 1 : f[7]);
+        plain_text(u, q, sizeof q);
+        b->plain = _strdup(q);
+        if (!b->folder || !b->key || !b->plain) abort();
+        d_say(b, NULL);
+        nds_coming++;
+    } else if (!strcmp(f[0], "first") && n > 12) d_found(f, n);
+    else if (!strcmp(f[0], "untagged") && n > 2) {   /* the one to name is one that isn't just of another kind */
+        const char *cut = strrchr(f[1], '/');
+        size_t l = strlen(f[1]);
+        bool kind = strstr(f[2], "Tags can only be written to") != NULL;
+        cut = cut ? cut + 1 : f[1];
+        untagged_n++;
+        if (untagged[0] && (kind || untagged_other)) return;
+        untagged_other = !kind;
+        if (kind) swprintf(untagged, N(untagged), L"%.100ls: This kind of file can't keep the date.", W(cut));
+        else if (!strncmp(f[2], f[1], l)) swprintf(untagged, N(untagged), L"%.100ls%.180ls", W(cut), W(f[2] + l));   /* "D:/Music/03.mp3 can't be written": its name is enough */
+        else swprintf(untagged, N(untagged), L"%.100ls: %.180ls", W(cut), W(f[2]));
+    } else if (!strcmp(f[0], "undone") && n > 1) nothing_there = !atoi(f[1]);
+    else if (!strcmp(f[0], "unmoved") && n > 1 && job == D_UNDO) lstrcpynW(note, R(f[1]), N(note));
+}
+static void dates_open(void)
+{
+    char f[LONG_PATH * 3];
+    if (eng || page || is != IDLE) return;
+    note[0] = 0;
+    if (!folder[0]) { wcscpy(head, L"First, choose a folder"); return; }
+    if (!edit_new(ARTIST, L"Artist") || !edit_new(TITLE, L"Album")) { art_free(); return; }
+    if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); art_free(); return; }
+    answers_load();
+    page = DATES; step = -1; wait_for = 0; scrolled = 0; job_at = -1; T.focus_id = 0;
+    loading = true;
+    wcscpy(head, L"Release Dates"); wcscpy(count, L"Reading the folder");
     ORDER("open", utf8(folder, f, sizeof f));
     enter(LOOKING);
 }
@@ -801,6 +1346,7 @@ static void hear(answer *a)
     char **f = a->f;
     int n = a->n;
     if (!eng) return;
+    if (!n && page == DATES) { finish(L"ETA Meta stopped", L"There was a problem. Open Release Dates to try again"); return; }
     if (!n && page) {
         if (is == DOING && cur < narts) new_cover(arts[cur].folder);   /* it may be there */
         finish(L"ETA Meta stopped", L"There was a problem. Open Album Art to try again");
@@ -808,6 +1354,7 @@ static void hear(answer *a)
     }
     if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
     if (!strcmp(f[0], "eta-meta")) { if (n < 2 || strcmp(f[1], "1")) finish(L"Please update ETA", L"ETA Player and ETA Meta are from different versions"); }
+    else if (page == DATES) dates_hear(a);
     else if (page) art_hear(a);
     else if (a->own) {}
     else if (!strcmp(f[0], "unfinished")) { finish(L"First, press Undo", L""); lstrcpynW(note, UNFINISHED, N(note)); return; }
@@ -1028,33 +1575,40 @@ static void edit_draw(view *v, box f, int id, const wchar_t *name, HWND e)   /* 
 }
 static const step_icon ART_ICON = { "art", "M 10 7 L 18 7 C 19.7 7 21 8.3 21 10 L 21 18 C 21 19.7 19.7 21 18 21 L 10 21 C 8.3 21 7 19.7 7 18 L 7 10 C 7 8.3 8.3 7 10 7 Z M 10 27 L 18 27 C 19.7 27 21 28.3 21 30 L 21 38 C 21 39.7 19.7 41 18 41 L 10 41 C 8.3 41 7 39.7 7 38 L 7 30 C 7 28.3 8.3 27 10 27 Z M 30 7 L 38 7 C 39.7 7 41 8.3 41 10 L 41 18 C 41 19.7 39.7 21 38 21 L 30 21 C 28.3 21 27 19.7 27 18 L 27 10 C 27 8.3 28.3 7 30 7 Z", "",
     "M 30 27 L 38 27 C 39.7 27 41 28.3 41 30 L 41 38 C 41 39.7 39.7 41 38 41 L 30 41 C 28.3 41 27 39.7 27 38 L 27 30 C 27 28.3 28.3 27 30 27 Z" };   /* four covers, and the one that was picked */
+static const step_icon DATES_ICON = { "dates", "M 12 11 L 36 11 C 38.8 11 41 13.2 41 16 L 41 36 C 41 38.8 38.8 41 36 41 L 12 41 C 9.2 41 7 38.8 7 36 L 7 16 C 7 13.2 9.2 11 12 11 Z M 16 7 L 16 14 M 32 7 L 32 14", "M 7 20 L 41 20", "O 24 30.5 5" };   /* a calendar with one day marked */
+static void opens(view *v, box r, const step_icon *i, const wchar_t *name, const wchar_t *about, int id)   /* a screen of its own */
+{
+    step_icon_at(v, r.x + 54, r.y + r.h / 2 - 16, 32, i, 1);
+    text(v, at(r.x + 100, r.y + r.h / 2 - 19, r.w - 186, 20), name, 14, SEMIBOLD, LEFT, fg(1));
+    text(v, at(r.x + 100, r.y + r.h / 2, r.w - 186, 18), about, 12, REGULAR, LEFT, fg(0.65f));
+    button(v, at(r.x + r.w - 78, r.y + r.h / 2 - 14, 70, 28), id, L"Open", false);
+    swprintf(v->spots[v->nspots - 1].name, N(v->spots->name), L"Open %ls", name);
+}
 static void switches(view *v, box b)
 {
+    bool dates_too = knows_dates && tidy_online();
+    float each = dates_too ? fminf(52, (b.h - 112) / (STEPS + 2)) : 52, mid = each / 2;   /* closer together in a small window */
     int k = 0;
     for (int i = 0; i < STEPS; i++) if (step_there(i)) {
-        box r = { b.x, b.y + 52 * (float)k++, b.w, 52 };
+        box r = { b.x, b.y + each * (float)k++, b.w, each };
         bool now = step == i && is != IDLE;
         spot *s = spot_add(v, r, T_SWITCH, i, ROLE_CHECK, STEP[i].name);
         s->on = on[i];
         if (is_hot(v, T_SWITCH, i)) round_box(v, inset(r, 1), 8, fg(0.05f));
-        switch_box(v, r.x + 8, r.y + 16, on[i]);
-        step_icon_at(v, r.x + 54, r.y + 10, 32, &STEP_ICON[i], on[i] ? 1 : 0.45f);
-        text(v, at(r.x + 100, r.y + 7, r.w - 220, 20), STEP[i].name, 14, SEMIBOLD, LEFT, fg(1));
-        text(v, at(r.x + 100, r.y + 26, r.w - 108, 18), STEP[i].about, 12, REGULAR, LEFT, fg(0.65f));
-        text(v, at(r.x + r.w - 128, r.y + 7, 120, 20), now ? L"Looking\u2026" : result[i], 12, REGULAR, RIGHT, fg(0.6f));
+        switch_box(v, r.x + 8, r.y + mid - 10, on[i]);
+        step_icon_at(v, r.x + 54, r.y + mid - 16, 32, &STEP_ICON[i], on[i] ? 1 : 0.45f);
+        text(v, at(r.x + 100, r.y + mid - 19, r.w - 220, 20), STEP[i].name, 14, SEMIBOLD, LEFT, fg(1));
+        text(v, at(r.x + 100, r.y + mid, r.w - 108, 18), STEP[i].about, 12, REGULAR, LEFT, fg(0.65f));
+        text(v, at(r.x + r.w - 128, r.y + mid - 19, 120, 20), now ? L"Looking\u2026" : result[i], 12, REGULAR, RIGHT, fg(0.6f));
     }
     if (is != IDLE) return;
-    box r = { b.x, b.y + 52 * (float)k, b.w, 52 };
+    box r = { b.x, b.y + each * (float)k, b.w, each };
     if (tidy_there()) {
-        step_icon_at(v, r.x + 54, r.y + 10, 32, &ART_ICON, 1);
-        text(v, at(r.x + 100, r.y + 7, r.w - 186, 20), L"Album Art", 14, SEMIBOLD, LEFT, fg(1));
-        text(v, at(r.x + 100, r.y + 26, r.w - 186, 18), L"Choose or replace a cover", 12, REGULAR, LEFT, fg(0.65f));
-        button(v, at(r.x + r.w - 78, r.y + 12, 70, 28), T_ART, L"Open", false);
-        spot *s = &v->spots[v->nspots - 1];
-        wcscpy(s->name, L"Open Album Art");
-        if (tidy_online()) button(v, at(b.x + 100, r.y + 60, 118, 28), T_KEY, L"Discogs Key\u2026", false);
+        opens(v, r, &ART_ICON, L"Album Art", L"Choose or replace a cover", T_ART);
+        if (dates_too) { r.y += each; opens(v, r, &DATES_ICON, L"Release Dates", L"Find when each album first came out", T_DATES); }
+        if (tidy_online()) button(v, at(b.x + 100, r.y + each + 8, 118, 28), T_KEY, L"Discogs Key\u2026", false);
     }
-    if (tidy_online()) para(v, b.x + 100, r.y + 96, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
+    if (tidy_online()) para(v, b.x + 100, r.y + each + 44, b.w - 108, L"Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.", 12, REGULAR, LEFT, 4, fg(0.65f));
 }
 static void discogs_link(view *v, box b, int arg, const char *page_)
 {
@@ -1288,19 +1842,192 @@ static void art_press(int id, int arg)
     }
 }
 
+/* ---- release dates: its page ---- */
+
+enum { D_TICK = 34, D_YEAR = 62, D_FIRST = 118, D_ROW = 46 };
+static float d_says_high(const dated *a) { return a->says[0] ? 16 * fminf(ceilf(a->long_ * 1.06f / (d_w - D_TICK - 8)), 4) + 4 : 0; }
+static const wchar_t *const D_SENDS = L"Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.";
+static bool from_discogs(const first_out *g) { return is_date(g->says[1]) || g->link[0]; }
+static float d_owner_high(void) { return discogs_says(NULL, 0, 0, d_w - D_TICK - 6); }
+static float d_more_high(const dated *a) { return (a->got ? 40 + (a->got->name[0] ? 18 : 0) + (from_discogs(a->got) ? 28 + d_owner_high() : 0) : 4) + 56 + fmaxf(28, para(NULL, 0, 0, d_w - D_TICK - 130, D_SENDS, 12, REGULAR, LEFT, 0, fg(1))) + 10; }
+static float d_high(int i) { return D_ROW + d_says_high(&ds[i]) + (i == d_open ? d_more_high(&ds[i]) : 0); }
+static void d_see(int i)   /* scrolls it into view, as much of it as fits */
+{
+    float y = 0;
+    for (int k = 0; k < ndrow; k++) if (drow[k] == i) { scrolled = fminf(fmaxf(scrolled, y + d_high(i) - d_h), y); return; } else y += d_high(drow[k]);
+}
+static void d_toggle(int i)
+{
+    if (i < 0 || i >= nds) return;
+    const dated *a = &ds[i];
+    d_open = d_open == i ? -1 : i;
+    if (d_open < 0) { SetFocus(tidy_win); return; }
+    SetWindowTextW(edits[ARTIST], a->got ? a->got->artist : a->artist); SetWindowTextW(edits[TITLE], a->got ? a->got->title : a->title);
+    d_see(i);
+}
+static const wchar_t *d_first(const dated *a)
+{
+    bool now_ = (job == D_SEARCH || job == D_ONE) && job_at == (int)(a - ds);
+    return now_ ? L"Looking\u2026" : can_save(a) || (a->saved && a->got) ? when(a->got->date) : a->busy ? L"Service busy" : a->got ? L"Not found" : L"Not looked up yet";
+}
+static const wchar_t *d_said(const char *s) { return !s[0] ? L"Not found" : !strcmp(s, "busy") ? L"Service busy" : !strcmp(s, "old") ? L"search again to see it" : !strcmp(s, "no-key") ? L"You haven't added a key yet." : !strcmp(s, "key-refused") ? L"Discogs doesn't accept your key." : is_date(s) ? when(s) : W(s); }
+static void d_field(view *v, box l, box f, int i, const wchar_t *name)   /* only while all of it can be seen: a text field is a window, and nothing cuts that */
+{
+    text(v, at(f.x, f.y - 17, f.w, 16), name, 11, MEDIUM, LEFT, fg(0.7f));
+    if (f.y >= l.y && f.y + f.h <= l.y + l.h) { edit_draw(v, f, T_FIND + i, name, edits[i]); return; }
+    round_line(v, f, 8, 1, fg(0.2f));
+    if (GetFocus() == edits[i]) SetFocus(tidy_win);
+    if (IsWindowVisible(edits[i])) ShowWindow(edits[i], SW_HIDE);
+}
+static void d_details(view *v, box l, box r)
+{
+    const dated *a = &ds[d_open];
+    const first_out *g = a->got;
+    float y = r.y;
+    if (g) {
+        text(v, at(r.x, y, r.w, 18), F(L"MusicBrainz: %ls", d_said(g->says[0])), 12, REGULAR, LEFT, fg(0.8f));
+        text(v, at(r.x, y + 18, r.w, 18), F(L"Discogs: %ls", d_said(g->says[1])), 12, REGULAR, LEFT, fg(0.8f));
+        y += 36;
+        if (from_discogs(g)) {
+            box b = { r.x, y, text_width(L"Data provided by Discogs", 12, REGULAR) + 2, 20 };
+            ink c = dark ? rgba(0.55f, 0.72f, 1, 1) : rgba(0.1f, 0.33f, 0.78f, 1);
+            spot_add(v, b, T_DLINK, 0, ROLE_BUTTON, L"Data provided by Discogs. Opens its page in the browser");
+            text(v, b, L"Data provided by Discogs", 12, REGULAR, LEFT, c);
+            fill(v, at(b.x, b.y + 18, b.w - 2, 1), fade(c, is_hot(v, T_DLINK, 0) ? 1 : 0.5f));
+            y += 22;
+            y += discogs_says(v, r.x, y, r.w) + 6;
+        }
+        if (g->name[0]) { text(v, at(r.x, y, r.w, 18), F(L"Found as \u201c%ls\u201d", g->name), 12, REGULAR, LEFT, fg(0.8f)); y += 18; }
+    }
+    float half = (r.w - 8) / 2;
+    d_field(v, l, at(r.x, y + 20, half, 30), ARTIST, L"Artist"); d_field(v, l, at(r.x + half + 8, y + 20, half, 30), TITLE, L"Album");
+    y += 58;
+    button_if(v, at(r.x, y, 112, 28), T_DASK, g ? L"Search Again" : L"Search", false, is == IDLE);
+    para(v, r.x + 122, y - 1, r.w - 122, D_SENDS, 12, REGULAR, LEFT, 0, fg(0.65f));
+}
+static void dates_draw(view *v, box b)
+{
+    static const wchar_t *const SHOW[] = { L"All", L"To Check" }, *const SENDS = L"Sends artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.";
+    float x = b.x + 4, w = b.w - 18, y = b.y;
+    int n = ticked_dates(), left = searchable();
+    y += para(v, x, y, w, L"Finds when each album first came out, so that a new edition of an old album is in the right decade.", 12, REGULAR, LEFT, 3, fg(0.65f)) + 8;
+    for (int i = 0; i < 2; i++) {
+        box r = { x + (i ? 54 : 0), y, i ? 88 : 48, 30 };
+        spot *s = spot_add(v, r, T_DSHOW, i, ROLE_RADIO, SHOW[i]);
+        s->on = to_check == i;
+        round_box(v, r, 15, s->on ? rgba(0.2f, 0.48f, 0.95f, 1) : fg(is_hot(v, T_DSHOW, i) ? 0.15f : 0.1f));
+        text(v, r, SHOW[i], 13, MEDIUM, CENTRE, s->on ? grey(1, 1) : fg(1));
+    }
+    if (nds && (have || cannot)) {
+        const wchar_t *s = have ? F(L"%d album%ls already ha%ls the date%ls", have, have == 1 ? L"" : L"s", have == 1 ? L"s" : L"ve", cannot ? F(L", %d can't keep one", cannot) : L"") : F(L"%d album%ls can't keep the date", cannot, cannot == 1 ? L"" : L"s");
+        float h = para(NULL, 0, 0, w - 154, s, 12, REGULAR, RIGHT, 2, fg(1));
+        para(v, x + 154, y + (30 - h) / 2, w - 154, s, 12, REGULAR, RIGHT, 2, fg(0.65f));
+    }
+    y += 36;
+
+    const wchar_t *hint = n ? L"Save adds the first release to the files. The year in them stays." : L"Click an album for details, or to search again.";
+    float sends = para(NULL, 0, 0, w, SENDS, 12, REGULAR, LEFT, 3, fg(1)), hints = para(NULL, 0, 0, w, hint, 12, REGULAR, LEFT, 2, fg(1));
+    float low = b.y + b.h - sends - 40 - hints - 6;
+    bool looks = job == D_SEARCH || job == D_ONE;
+    if (nds) para(v, x, low, w, hint, 12, REGULAR, LEFT, 2, fg(0.65f));
+    box c = { x, low + hints + 6, 118, 32 };
+    if (looks) button_if(v, c, T_DSEARCH, stopping ? L"Stopping\u2026" : L"Stop", false, !stopping); else button_if(v, c, T_DSEARCH, L"Search Online", !n, left && is == IDLE);
+    if (!looks && left && !loading) {
+        const wchar_t *s = F(L"%d album%ls, about %ls", left, left == 1 ? L"" : L"s", lasts(left * 1.2));
+        float r = w - 118 - 140 - 16, h = para(NULL, 0, 0, r, s, 12, REGULAR, LEFT, 2, fg(1));
+        para(v, x + 126, c.y + 16 - h / 2, r, s, 12, REGULAR, LEFT, 2, fg(0.65f));
+    }
+    box d = { x + w - 140, c.y, 140, 32 };
+    if (job == D_SAVE) button_if(v, d, T_DSAVE, stopping ? L"Stopping\u2026" : L"Stop", false, !stopping);
+    else button_if(v, d, T_DSAVE, n ? F(L"Save %d Date%ls", n, n == 1 ? L"" : L"s") : L"Save Dates", true, n && is == IDLE && !unfinished);
+    para(v, x, c.y + 38, w, SENDS, 12, REGULAR, LEFT, 3, fg(0.65f));
+
+    text(v, at(x + D_TICK, y, w - D_TICK - D_YEAR - D_FIRST, 16), L"Album", 11, MEDIUM, LEFT, fg(0.7f));
+    text(v, at(x + w - D_FIRST - D_YEAR, y, D_YEAR, 16), L"Year now", 11, MEDIUM, LEFT, fg(0.7f));
+    text(v, at(x + w - D_FIRST, y, D_FIRST, 16), L"First release", 11, MEDIUM, LEFT, fg(0.7f));
+    box l = { b.x, y + 20, b.w, low - 6 - y - 20 };
+    d_w = w; d_h = l.h;
+    all_high = 0;
+    for (int i = 0; i < ndrow; i++) all_high += d_high(drow[i]);
+    scroll_bar(v, at(l.x + l.w - 10, l.y, 10, l.h), &scrolled, all_high, T_SCROLL);
+    clip_push(v, l);
+    bool fields = false;
+    float to = l.y - scrolled;
+    for (int k = 0; k < ndrow && to < l.y + l.h; k++) {
+        int i = drow[k];
+        const dated *a = &ds[i];
+        float h = d_high(i), at_ = to;
+        to += h;
+        if (to < l.y) continue;
+        box r = { l.x, at_, l.w - 14, h - 2 }, top = { r.x, r.y, r.w, D_ROW - 2 + d_says_high(a) };
+        const wchar_t *first = d_first(a);
+        bool dated_ = a->got && (can_save(a) || a->saved);
+        const wchar_t *name = d_name(a), *by = a->saved ? L"Saved" : dated_ ? service(a->got->by) : L"";
+        spot *s = spot_add(v, top, T_DROW, i, ROLE_BUTTON, F(L"%.70ls, %.40ls. Year now: %ls. First release: %ls%ls", name, a->artist, a->year[0] ? a->year : L"None", first, a->saved ? L", Saved" : L""));
+        lstrcpynW(s->tip, a->says, N(s->tip));
+        if (i == d_open) round_box(v, r, 8, fg(0.07f)); else if (is_hot(v, T_DROW, i)) round_box(v, r, 8, fg(0.05f));
+        text(v, at(x + D_TICK, r.y + 4, w - D_TICK - D_YEAR - D_FIRST - 8, 19), name, 13, MEDIUM, LEFT, fg(1));
+        text(v, at(x + D_TICK, r.y + 22, w - D_TICK - D_YEAR - D_FIRST - 8, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
+        text(v, at(x + w - D_FIRST - D_YEAR, r.y + 4, D_YEAR - 4, 19), a->year[0] ? a->year : L"None", 13, REGULAR, LEFT, fg(a->year[0] ? 0.85f : 0.55f));
+        text(v, at(x + w - D_FIRST, r.y + 4, D_FIRST, 19), first, dated_ ? 13 : 12, dated_ ? SEMIBOLD : REGULAR, LEFT, fg(dated_ ? 1 : 0.65f));
+        text(v, at(x + w - D_FIRST, r.y + 22, D_FIRST, 18), by, 12, REGULAR, LEFT, fg(0.65f));
+        if (a->says[0]) para(v, x + D_TICK, r.y + D_ROW - 5, w - D_TICK - 4, a->says, 12, REGULAR, LEFT, 4, a->untitled && !a->trouble ? fg(0.65f) : warn());
+        if (can_save(a)) {
+            s = spot_add(v, at(r.x, r.y, D_TICK, D_ROW - 2), T_DTICK, i, ROLE_CHECK, F(L"Save %.80ls, %ls", name, first));
+            s->on = a->got->on; s->off = is == DOING;
+            lstrcpynW(s->tip, a->says, N(s->tip));
+            tick(v, r.x + 9, r.y + 13, s->on);
+        }
+        if (i == d_open) fields = true, d_details(v, l, at(x + D_TICK, r.y + D_ROW + d_says_high(a), w - D_TICK - 6, 0));
+    }
+    clip_pop(v);
+    for (int i = ARTIST; !fields && i <= TITLE; i++) if (edits[i] && IsWindowVisible(edits[i])) { if (GetFocus() == edits[i]) SetFocus(tidy_win); ShowWindow(edits[i], SW_HIDE); }
+    if (!ndrow && !loading && !(unfinished && !have && !cannot && !nds)) para(v, l.x + 20, l.y + 50, l.w - 40, nds ? L"Nothing to check" : have || cannot ? L"No album needs a date" : L"No music in this folder", 13, REGULAR, CENTRE, 2, fg(0.7f));
+}
+static bool dates_key(WPARAM k)
+{
+    if (k == VK_ESCAPE && d_open >= 0) { T.focus_id = T_DROW; T.focus_arg = d_open; d_toggle(d_open); return true; }
+    int page_ = max(1, (int)(d_h / 60)), i = 0, by = k == VK_DOWN ? 1 : k == VK_UP ? -1 : k == VK_NEXT ? page_ : k == VK_PRIOR ? -page_ : k == VK_HOME ? -ndrow : k == VK_END ? ndrow : 0;
+    bool row_ = T.focus_id == T_DROW || T.focus_id == T_DTICK;
+    if (k == VK_SPACE && row_ && T.ring) { tidy_press(T_DTICK, T.focus_arg); return true; }
+    if (!by || !ndrow) return false;
+    while (i < ndrow && (!row_ || drow[i] != T.focus_arg)) i++;
+    i = i == ndrow ? 0 : min(max(i + by, 0), ndrow - 1);
+    if (!row_) T.focus_id = T_DROW;
+    T.focus_arg = drow[i]; T.ring = true;
+    if (T.focus_id == T_DTICK && !can_save(&ds[drow[i]])) T.focus_id = T_DROW;
+    d_see(drow[i]);
+    return true;
+}
+static void dates_press(int id, int arg)
+{
+    if (id == T_START) { if (is != DOING) { finish(L"", L""); d_forget(); } }
+    else if (id == T_UNDO) { if (job == D_UNDO) d_stop(); else d_undo(); }
+    else if (id == T_ARTIST || id == T_TITLE) SetFocus(edits[id - T_FIND]);
+    else if (loading) return;
+    else if (id == T_DSHOW) { to_check = arg; scrolled = 0; drows_make(); }
+    else if (id == T_DROW) d_toggle(arg);
+    else if (id == T_DTICK) { if (is != DOING && arg >= 0 && arg < nds && can_save(&ds[arg])) ds[arg].got->on = !ds[arg].got->on; }
+    else if (id == T_DLINK) { if (d_open >= 0 && ds[d_open].got) discogs_open(discogs_page(&(char *){ ds[d_open].got->link }, 1)); }
+    else if (id == T_DASK) d_search_one();
+    else if (id == T_DSEARCH) { if (job == D_SEARCH || job == D_ONE) d_stop(); else d_search(); }
+    else if (id == T_DSAVE) { if (job == D_SAVE) d_stop(); else d_save(); }
+}
+
 static void paint(void)
 {
     view *v = &T;
     if (!view_begin(v, wash())) return;
     float x = 130, r = 84;
-    for (int i = 0; i < EDITS; i++) if (edits[i] && IsWindowVisible(edits[i]) && page != (i == FIND ? GRID : ALBUM)) ShowWindow(edits[i], SW_HIDE);
+    for (int i = 0; i < EDITS; i++) if (edits[i] && IsWindowVisible(edits[i]) && page != (i == FIND ? GRID : ALBUM) && (i == FIND || page != DATES)) ShowWindow(edits[i], SW_HIDE);
     cd(v, x, 24 + r, r);
     text(v, at(10, 204, 240, 24), head[0] ? head : L"Ready", 16, SEMIBOLD, CENTRE, fg(1));
-    para(v, 20, 230, 220, is == REVIEW ? L"Check the list, then choose" : count[0] ? count : page ? art_count() : L"Nothing changes until you press Start", 12, REGULAR, CENTRE, 2, fg(0.65f));
+    para(v, 20, 230, 220, is == REVIEW ? L"Check the list, then choose" : count[0] ? count : page == DATES ? L"Nothing changes until you press Save Dates" : page ? art_count() : L"Nothing changes until you press Start", 12, REGULAR, CENTRE, 2, fg(0.65f));
     para(v, 20, 266, 220, L"Warning: you could lose music. Make a backup before you start.", 12, SEMIBOLD, CENTRE, 2, warn());
     if (page) {
         button_if(v, at(x - 60, 308, 120, 34), T_START, L"Done", false, is != DOING);
-        if (changes || unfinished) button_if(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo", unfinished, is != DOING && !loading);
+        if (page == DATES && job == D_UNDO) button_if(v, at(x - 70, 350, 140, 28), T_UNDO, stopping ? L"Stopping\u2026" : L"Stop", false, !stopping);
+        else if (page == DATES ? ngone || unfinished : changes || unfinished) button_if(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo", unfinished, page == DATES ? is == IDLE : is != DOING && !loading);
     } else button(v, at(x - 60, 308, 120, 34), T_START, is == IDLE ? L"Start" : stopping ? L"Stopping\u2026" : L"Stop", is == IDLE);
     if (is == IDLE && !page) button(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo Last Move", false);
     const wchar_t *says = page && unfinished && !note[0] ? UNFINISHED : note;
@@ -1312,7 +2039,7 @@ static void paint(void)
     text(v, at(f.x + 36, f.y, f.w - 44, f.h), folder[0] ? cut && cut[1] ? cut + 1 : folder : L"Choose a folder", 13, MEDIUM, LEFT, fg(1));
     fill(v, at(260, 16, 1, v->h_ - 32), fg(0.12f));
     box right = { 272, 20, v->w - 288, v->h_ - 36 };
-    if (key_page) key_draw(v, right); else if (page == GRID) grid_draw(v, right); else if (page == ALBUM) album_draw(v, right); else if (nitems && (is == REVIEW || is == DOING)) review(v, right); else switches(v, right);
+    if (key_page) key_draw(v, right); else if (page == DATES) dates_draw(v, right); else if (page == GRID) grid_draw(v, right); else if (page == ALBUM) album_draw(v, right); else if (nitems && (is == REVIEW || is == DOING)) review(v, right); else switches(v, right);
     view_end(v);
     access_focus(v);
 }
@@ -1342,9 +2069,11 @@ void tidy_press(int id, int arg)
 {
     char f[LONG_PATH * 3];
     int ticked = 0, rows = 0;
+    if (page == DATES) { dates_press(id, arg); again(); return; }
     if (page) { art_press(id, arg); again(); return; }
     switch (id) {
-    case T_ART: if (is == IDLE) { key_close(); art_open(); } break;
+    case T_ART: if (is == IDLE) { key_close(); d_forget(); art_open(); } break;
+    case T_DATES: if (is == IDLE && tidy_online()) { key_close(); dates_open(); } break;
     case T_KEY: key_open(); break;
     case T_KEY_WEB: if (key_page) ShellExecuteW(tidy_win, L"open", L"https://www.discogs.com/settings/developers", NULL, NULL, SW_SHOWNORMAL); break;
     case T_KEY_FIELD: if (key_edit) SetFocus(key_edit); break;
@@ -1353,7 +2082,7 @@ void tidy_press(int id, int arg)
     case T_KEY_BACK: key_close(); break;
     case T_START:
         key_close();
-        if (is == IDLE) start();
+        if (is == IDLE) { d_forget(); start(); }
         else if (is == REVIEW) { wcscpy(result[step], L"Skipped"); finish(L"Stopped", L"Earlier changes stay"); }
         else if (!stopping) { stopping = true; engine_send(eng, "stop", NULL); }
         break;
@@ -1371,12 +2100,13 @@ void tidy_press(int id, int arg)
         break;
     case T_DO: if (is == REVIEW) do_it(); break;
     case T_SKIP: if (is == REVIEW) { if (!done_n) wcscpy(result[step], L"Skipped"); next_step(true); } break;
-    case T_FOLDER: if (is == IDLE) choose(); break;
+    case T_FOLDER: if (is == IDLE) { d_forget(); choose(); } break;
     case T_UNDO:
         if (is != IDLE || !folder[0]) break;
         key_close();
-        if (MessageBoxW(tidy_win, L"This moves the files from the last move back, or takes back the last cover. It puts back one .zip file at a time.\n\nUndo it?", L"Undo Last Move", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
+        if (MessageBoxW(tidy_win, L"This moves the files from the last move back, or takes back the last cover or release date. It puts back one .zip file at a time.\n\nUndo it?", L"Undo Last Move", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
         if (!(eng = engine_start(engine_exe(), hears, NULL))) { wcscpy(head, L"ETA Meta didn't start"); break; }
+        d_forget();
         note[0] = 0; wait_for = 0; step = -1;
         wcscpy(head, L"Undo"); wcscpy(count, L"Putting files back");
         ORDER("undo", utf8(folder, f, sizeof f));
@@ -1442,11 +2172,12 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_CAPTURECHANGED: if (T.down_id) { T.down_id = 0; again(); } return 0;
-    case WM_KEYDOWN: if ((page && art_key(wp)) || tab_key(&T, wp)) { again(); return 0; } break;
+    case WM_KEYDOWN: if ((page == DATES ? dates_key(wp) : page && art_key(wp)) || tab_key(&T, wp)) { again(); return 0; } break;
     case WM_GETOBJECT: { LRESULT r = access_object(&T, wp, lp); if (r) return r; break; }
     case WM_APP_PRESS: tidy_press((int)wp, (int)lp); return 0;
     case WM_CLOSE:
-        if (is == DOING && page && MessageBoxW(h, L"The cover isn't saved yet. Close anyway?\n\nIf your songs are only partly changed, open Album Art again and press Undo.", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
+        if (is == DOING && page == DATES && MessageBoxW(h, L"Your songs are still being changed. Close anyway?\n\nIf an album is only partly changed, open Release Dates again and press Undo.", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
+        if (is == DOING && page && page != DATES && MessageBoxW(h, L"The cover isn't saved yet. Close anyway?\n\nIf your songs are only partly changed, open Album Art again and press Undo.", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
         if (is == DOING && !page && MessageBoxW(h, L"Files are being moved. Stop, and put them back?", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
         tidy_end();
         return 0;
@@ -1459,6 +2190,7 @@ void tidy_end(void)
     KillTimer(tidy_win, 1);
     key_close();
     finish(L"", L"");
+    d_forget();
     note[0] = 0;
     HWND h = tidy_win;
     tidy_win = NULL;
@@ -1476,7 +2208,6 @@ void tidy_show(void)   /* starts nothing but the window */
         WNDCLASSEXW c = { .cbSize = sizeof c, .style = CS_DBLCLKS, .lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .hIcon = app_icon, .hCursor = LoadCursorW(NULL, IDC_ARROW), .lpszClassName = L"EtaTidy" };
         known = RegisterClassExW(&c);
     }
-    with_online = -1;
     for (int i = 0; i < STEPS; i++) { on[i] = setting(STEP[i].key, 1); result[i][0] = 0; }
     if (!folder[0] && lib && lib->nfolders == 1) wide(lib->folders[0], folder, N(folder));
     int d = (int)GetDpiForSystem();
@@ -1485,5 +2216,7 @@ void tidy_show(void)   /* starts nothing but the window */
     BOOL black = dark;
     DwmSetWindowAttribute(tidy_win, 20, &black, sizeof black);
     T.h = tidy_win;
+    HANDLE look_ = CreateThread(NULL, 0, look_in_engine, tidy_win, 0, NULL);
+    if (look_) CloseHandle(look_);
     ShowWindow(tidy_win, SW_SHOW);
 }

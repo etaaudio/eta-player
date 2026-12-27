@@ -5,7 +5,7 @@
 #include <string.h>
 #include <windows.h>
 
-enum { LINE = 65536, FIELDS = 12, PICTURE = 32 << 20 };
+enum { LINE = 65536, FIELDS = 16, PICTURE = 32 << 20 };
 struct engine { HANDLE to, from, thread, process; engine_hears *hears; void *with; char b[65536]; DWORD at, n; };
 
 static bool next(engine *e, char *c)
