@@ -692,7 +692,8 @@ static float bubble_rows(view *v, float x, float y, float w, bool draw)
             box b = at(x, y, w, th);
             spot_add(v, b, B_HINT, i, ROLE_BUTTON, F(L"%ls. %ls", W(h->label), W(h->note)));
             if (is_hot(v, B_HINT, i)) round_box(v, b, 8, fg(0.08f));
-            if (h->l.known) { circle(v, x + 23, y + th / 2, 8, look_ink(h->l)); ring(v, x + 23, y + th / 2, 8, 1, fg(0.25f)); }
+            const float *rate = h->field == F_FORMAT && h->count ? eta_sound_tint(h->label) : NULL;   /* the colour of a sample rate, as over the covers */
+            if (h->l.known || rate) { circle(v, x + 23, y + th / 2, 8, rate ? tinted(rate) : look_ink(h->l)); ring(v, x + 23, y + th / 2, 8, 1, fg(0.25f)); }
             else icon(v, x + 23, y + th / 2, ICONS[h->field >= 0 && h->field < (int)N(ICONS) ? h->field : 0], 17, fg(0.6f));
             text(v, at(x + 50, y + (h->note[0] ? 6 : 0), w - 150, h->note[0] ? 20 : th), W(h->label), 14, h->note[0] ? SEMIBOLD : REGULAR, LEFT, fg(1));
             if (h->note[0]) text(v, at(x + 50, y + 26, w - 60, 18), W(h->note), 13, REGULAR, LEFT, fg(0.6f));

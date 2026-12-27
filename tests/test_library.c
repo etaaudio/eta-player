@@ -75,7 +75,9 @@ static void test_library(void)
     n = search_hints("artist:bjork miles", s, BY_TEMPO, h, 40); assert(n == 0);
     n = search_hints("genre:", s, BY_TEMPO, h, 40); assert(n == 3 && h[0].count == 1 && !strcmp(h[0].query, "genre:Electronic "));
     n = search_hints("artist:mil", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" "));
-    n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 4 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[3].label, "FLAC") && h[3].count == 2);
+    n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 6 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[2].label, "CD") && strstr(h[3].label, " kHz") && !strcmp(h[4].label, "44.1 kHz") && !strcmp(h[5].label, "FLAC") && h[5].count == 2);
+    n = search_hints("miles 44.1 k", s, BY_TEMPO, h, 40); assert(n == 0);
+    n = search_hints("house 44.1 k", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "house format:44.1 "));   /* one word, and what stands before it stays */
     n = search_hints("color:b", s, BY_TEMPO, h, 40); assert(n == 2 && h[0].l.known);
     n = search_hints("bpm:", s, BY_TEMPO, h, 40); assert(n == 2);
     assert(search_boxes("miles color:blue so") == 17 && search_boxes("genre:ja") == 6 && !search_boxes("miles davis") && search_boxes("artist:\"miles davis\" ") == 21);
