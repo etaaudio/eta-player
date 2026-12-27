@@ -1,6 +1,5 @@
 /* Direct2D, DirectWrite and WIC: see draw.h. SPDX-License-Identifier: MIT */
 #include "draw.h"
-#include "glow.h"
 static const IID DWRITE_FACTORY = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48 } };   /* mingw's libraries have none */
 #include "LibraryCore.h"
 #include "library.h"
@@ -668,7 +667,7 @@ bool cover_second(const char *song, double changed, double *main, float c[3], bo
     *two = false;
     if (!p) { if (none) *main = -1; return none; }
     int side = p->w < p->h ? p->w : p->h;
-    *two = glow_second(p->px + 4 * ((size_t)((p->h - side) / 2) * (size_t)p->w + (size_t)((p->w - side) / 2)), side, p->w * 4, 2, main, c);
+    *two = eta_glow_second(p->px + 4 * ((size_t)((p->h - side) / 2) * (size_t)p->w + (size_t)((p->w - side) / 2)), side, p->w * 4, 2, main, c);
     return true;
 }
 

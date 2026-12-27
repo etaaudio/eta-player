@@ -91,7 +91,7 @@ void icon(view *v, float x, float y, wchar_t code, float size, ink c);   /* its 
 typedef struct picture picture;
 picture *cover(const char *song, double changed, bool large, bool *none);
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
-bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (glow.h), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
+bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (eta_glow_second), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
 extern const wchar_t *const COVER_FILES[5];                      /* cover.jpg and so on, beside the songs */
 #define NO_COVER_FILES 125911584000000000u                       /* `beside`: this and the dates of the COVER_FILES in the song's folder, all added up; 0: not known */
