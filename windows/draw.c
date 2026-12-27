@@ -280,7 +280,9 @@ uint8_t *cover_file(const char *song, size_t *n)
         tags t;
         eta_tags_read(f, ext, true, &t);
         fclose(f);
-        if (t.npic) { uint8_t *b = t.pic; *n = t.npic; t.pic = NULL; eta_tags_free(&t); return b; }
+        if (t.npic > 64) {   /* fewer bytes are no picture: go on to the files */
+            uint8_t *b = t.pic; *n = t.npic; t.pic = NULL; eta_tags_free(&t); return b;
+        }
         eta_tags_free(&t);
     }
     wchar_t *cut = wcsrchr(p, L'\\');
