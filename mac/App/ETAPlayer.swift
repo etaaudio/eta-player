@@ -495,7 +495,7 @@ struct ContentView: View {
         p.loading += 1
         Task {
             let (new, albums) = await Task.detached {
-                let t = audioFiles(dirs.map { realpath($0.path, nil).map { defer { free($0) }; return URL(fileURLWithPath: String(cString: $0)) } ?? $0 }).map(Track.init)   // as the library names them
+                let t = audioFiles(dirs.map { d in realpath(d.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? d }).map(Track.init)   // as the library names them
                 var ids = Set<Album.ID>()
                 for t in t where t.format != "unreadable" && ids.count < 2 { ids.insert(await LibrarySong.read(t.url, changed: 0).albumID) }
                 return (t, ids)
