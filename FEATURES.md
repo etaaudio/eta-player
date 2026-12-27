@@ -30,6 +30,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
+| A Stop button in the player, which releases the output | yes | to do |
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | to do |
 | Media keys | yes | yes |

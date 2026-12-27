@@ -78,6 +78,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         for i in two.indices { two[i].playable = true }
         unlink(late); mkfifo(late, 0o600)
         nonisolated(unsafe) var sent: [String] = []
+        r.ask = { _ in ["ok": true] }   // never the service that runs here
         r.send = { files, start in sent.append(files[start].name); files.forEach { close($0.fd) }; return nil }
         try await wait("ready") { r.loading == 0 }
         r.tracks = two
@@ -99,6 +100,45 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let fresh = Player(); fresh.tracks = [x1, y1, y2]
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "02.wav"]]; check(fresh.playing?.id == y2.id, "one of that name is it")
+
+        // Play after Stop: the song that was stopped, unless another row was selected meanwhile.
+        let z = Player()
+        try await wait("an empty playlist") { z.loading == 0 }
+        nonisolated(unsafe) var began: [Int] = [], commands: [String] = []
+        z.send = { files, start in began.append(start); files.forEach { close($0.fd) }; return nil }
+        z.ask = { if $0.hasPrefix("play") { usleep(200_000); commands.append($0) }; return ["ok": true] }
+        z.tracks = (0..<4).map { _ in var t = Track(URL(fileURLWithPath: a)); t.playable = true; return t }
+        func now(_ i: Int) { z.status = ["player": ["state": "playing", "index": i + 1, "position_s": 8.0, "duration_s": 9.0]] }
+        func sends(_ n: Int, _ what: String) async throws { try await wait(what) { began.count == n && !z.busy } }
+        check(!z.busy && z.next(nil) == 0 && z.next(2) == 2, "nothing was stopped: the selected row, or the first")
+        z.picked = true; z.play(row: 1)
+        check(z.busy, "a song on its way can be stopped")
+        try await sends(1, "the song is sent")
+        now(2); z.stop()
+        check(!z.busy && z.next(nil) == 2, "the stopped song plays again")
+        check(z.next(1) == 2, "also when the row that was double-clicked, songs ago, is still selected")
+        z.picked = true
+        check(z.next(0) == 0 && z.next(nil) == 2, "another row selected since plays")
+        z.playPause(selected: nil)
+        check(z.busy && began.count == 1 && commands.isEmpty, "Play right after Stop waits for the stop")
+        try await sends(2, "and then starts the song")
+        check(began == [1, 2] && commands == ["play stop"], "the stopped one, without a toggle: \(began) \(commands)")
+        z.play(row: 3); z.stop()
+        check(z.next(0) == 3 && !z.busy, "a song stopped on its way is the one to play again")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        check(began.count == 2, "and it doesn't start by itself")
+        z.remove([z.tracks[3].id])
+        check(z.next(1) == 1 && z.next(nil) == 0, "a stopped song that left the playlist is forgotten")
+
+        // At the end of what was sent the next song in the playlist follows, but not after Stop.
+        var add = Track(URL(fileURLWithPath: a)); add.playable = true
+        z.play(row: 2); try await sends(3, "the last song"); z.tracks.append(add)
+        now(2); z.stop(); now(2)   // a late answer still shows it
+        await z.poll()?.value; try await Task.sleep(nanoseconds: 500_000_000)
+        check(began.count == 3 && !z.busy, "Stop in the last seconds: nothing follows")
+        z.tracks.removeLast(); z.play(row: 2); try await sends(4, "once more"); z.tracks.append(add)
+        now(2); await z.poll()?.value
+        try await sends(5, "without Stop the next one follows"); check(began.last == 3, "the right one")
 
         let t0 = Date(), same = sideBySide(Array(0..<64)) { i -> Int in usleep(50_000); return i }
         check(same == Array(0..<64) && -t0.timeIntervalSinceNow < 1.5, "64 slow answers take the time of a few, in order")
