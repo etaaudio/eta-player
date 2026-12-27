@@ -270,7 +270,8 @@ static void look_through(int what)
         void **v = map_at(&K.songs, all.f[i].path, false);
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
         if (had && had->day != UNDATED) continue;
-        song *s = read_song(all.f[i].path, all.f[i].changed);
+        song *s = read_song(all.f[i].path, all.f[i].changed), *old = v ? *v : NULL;
+        if (old && old->changed < 0 && s->seconds > 0 && s->seconds == old->seconds && (old->heard || old->key != UNHEARD)) { song *t = song_heard(s, old->bpm, old->key); song_drop(s); s = t; }   /* library_tags: it sounds as before */
         if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
@@ -356,6 +357,8 @@ static DWORD WINAPI library(void *arg)
             else if (j->what == 'c') {   /* its picture may be a file beside the songs: nothing else would tell */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && in_album_folder(K.songs.k[i], j->folder)) { album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
+            } else if (j->what == 't') {
+                for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && in_album_folder(K.songs.k[i], j->folder)) { keep_put(&K, song_unread(K.songs.v[i])); unsaved = true; }
             } else if (j->what > what) what = j->what;
             free(j->folder); free(j);
             j = n;
@@ -383,6 +386,7 @@ static void post(int what, const char *folder)
 void library_add(const char *folder) { post('a', folder); }
 void library_remove(const char *folder) { post('r', folder); }
 void library_cover(const char *folder) { post('c', folder); }
+void library_tags(const char *folder) { post('t', folder); }
 void library_look(int what) { post(what, NULL); }
 
 void library_start(void)

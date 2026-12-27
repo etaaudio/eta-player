@@ -133,6 +133,7 @@ void library_add(const char *folder);
 void library_remove(const char *folder);
 void library_look(int what);
 void library_cover(const char *folder);              /* the album in it has another cover: its colour is looked for again */
+void library_tags(const char *folder);               /* the songs in it have other tags, and perhaps the same date: read again at the next look */
 enum { ON_SCREEN, IN_QUEUE, NEAR_MOST = 12 };
 void library_near(int which, const char *const *ids, int n);   /* these albums' keys are listened for first; while music plays only the queue's */
 
@@ -191,6 +192,7 @@ void small_press(int id);
 
 /* ---- tidy.c ---- */
 extern HWND tidy_win;
+bool tidy_online(void);                              /* it has the part that asks MusicBrainz and Discogs */
 bool tidy_there(void);                               /* is ETA Meta installed? */
 void tidy_show(void);
 HBITMAP tidy_mark(int side);                         /* the CD as an outline, for the menu */

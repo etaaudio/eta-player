@@ -28,6 +28,7 @@ enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1 };
 song *song_new(const char *path, double changed, const tags *t, bool heard);
 song *song_dated(const song *s, int year, int day);      /* a copy with the day of its release */
 song *song_heard(const song *s, double bpm, int key);   /* a copy that was listened to; a tempo from a tag stays */
+song *song_unread(const song *s);                       /* a copy that is read again, as if its file had changed */
 song *song_ref(song *s);
 void song_drop(song *s);
 

@@ -38,5 +38,6 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | to do | yes |
 | Choose or replace an album's cover (beta) | to do | yes |
 | Updates for ETA Player and the receiver | yes | yes |

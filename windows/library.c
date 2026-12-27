@@ -139,6 +139,11 @@ song *song_dated(const song *s, int year, int day)
     tags t = { .year = s->year ? s->year : year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
     return make(s->path, s->changed, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard, s->key);
 }
+song *song_unread(const song *s)
+{
+    tags t = { .year = s->year, .day = s->day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
+    return make(s->path, -1, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard, s->key);
+}
 song *song_ref(song *s) { __atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED); return s; }
 void song_drop(song *s) { if (s && !__atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL)) free(s); }
 

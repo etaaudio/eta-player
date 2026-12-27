@@ -5,7 +5,7 @@
 #include <string.h>
 #include <windows.h>
 
-enum { LINE = 65536, FIELDS = 12, PICTURE = 32 << 20 };
+enum { LINE = 65536, FIELDS = 16, PICTURE = 32 << 20 };
 struct engine { HANDLE to, from, thread, process; engine_hears *hears; void *with; char b[65536]; DWORD at, n; };
 
 static bool next(engine *e, char *c)
@@ -32,8 +32,8 @@ static DWORD WINAPI listen_to(void *p)
         n = 0;
         size_t size = 0;
         uint8_t *body = NULL;
-        if ((!strcmp(f[0], "found") && k == 4) || (!strcmp(f[0], "option") && k == 7)) {
-            size = strtoul(f[k - 1], NULL, 10);
+        if ((!strcmp(f[0], "found") && k > 3) || (!strcmp(f[0], "option") && k > 6)) {   /* what a newer engine adds comes after the size */
+            size = strtoul(f[*f[0] == 'f' ? 3 : 6], NULL, 10);
             if (!size || size > PICTURE || !(body = malloc(size))) break;
             size_t i = 0;
             while (i < size && next(e, &c)) body[i++] = (uint8_t)c;
