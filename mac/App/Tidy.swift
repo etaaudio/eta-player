@@ -11,8 +11,8 @@ import SwiftUI
         case unpack, doubles, merge, fix, sort, covers
         var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
         var about: String {
-            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Puts albums split over several folders together",
-             "Asks MusicBrainz for missing names and numbers", "Puts songs in folders: Artist / Album / Song", "Asks Discogs and MusicBrainz for missing covers"][rawValue]
+            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Joins albums split over several folders",
+             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
     }
@@ -54,19 +54,15 @@ import SwiftUI
     private var asked = Asked.look
 
     static let lists = ["sort", "pictures", "leftovers"]
-    static let engine = Bundle.main.url(forAuxiliaryExecutable: "eta-meta")
     var runs: Bool { eng != nil }
-
-    /// Whether this ETA Meta knows an order, without starting it: an older one is a file without that word.
-    nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
 
     /// An ETA Meta built without the part that asks MusicBrainz and Discogs: what needs them isn't shown.
     let online: Bool
     var steps: [Step] { Step.allCases.filter { online || $0 != .fix && $0 != .covers } }
 
     init(_ exe: URL, settings: UserDefaults = .standard, dates: Bool? = nil, online: Bool? = nil) {
-        let net = online ?? dates ?? Self.knows("options-online", exe); self.online = net
-        self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = net && (dates ?? Self.knows("dated", exe))
+        let net = online ?? dates ?? MetaEngine.knows("options-online", exe); self.online = net
+        self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = net && (dates ?? MetaEngine.knows("dated", exe))
         art.online = net
         on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
         art.changed = { [weak self] in self?.written($0) }; self.dates.changed = { [weak self] in self?.written($0) }
@@ -111,9 +107,9 @@ import SwiftUI
     func undo() {
         closeKey()
         guard state == .idle, eng == nil, !folder.isEmpty else { return }
-        guard begin() else { head = "ETA Meta didn't start"; return }
+        guard begin(MetaEngine.own) else { head = "ETA Meta didn't start"; return }
         note = ""; step = nil; head = "Undo"; count = "Putting files back"
-        order("undo", folder)
+        order("undo", folder)   // to the player's own, whatever the add-on is
         state = .doing
     }
     func tick(_ id: Int) { if state == .review, let i = place[id], items[i].under == nil { items[i].on.toggle() } }
@@ -180,8 +176,8 @@ import SwiftUI
 
     // MARK: the engine
 
-    private func begin() -> Bool {
-        eng = MetaEngine(exe) { [weak self] f, body in self?.hear(f, body) }
+    private func begin(_ exe: URL? = nil) -> Bool {
+        eng = MetaEngine(exe ?? self.exe) { [weak self] f, body in self?.hear(f, body) }
         waiting = 0; stopping = false
         root = folder
         if let p = realpath(folder, nil) { root = String(cString: p); free(p) }   // it answers with the folder's real path
@@ -223,7 +219,7 @@ import SwiftUI
         case .merge: order("merges")
         case .fix: order("tags")
         case .sort: order(Self.lists[part])
-        case .covers: order("covers"); order("search", "discogs"); order("search", "musicbrainz")
+        case .covers: order("covers"); order("search", "musicbrainz")
         }
         state = .looking
     }
@@ -242,12 +238,13 @@ import SwiftUI
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         var i = Item(id: n(1))
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("Please update ETA", "ETA Player and ETA Meta are from different versions") }
+        case "eta-meta": if t(1) != "1" { finish("Different versions", MetaEngine.mismatch(exe)) }
         case "at":
             let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"
         case "unfinished": keepNote = true; note = "The last change didn't finish. Press Stop, then Undo Last Move."
         case "looks": count = "\(t(2)) of \(t(3)) albums"
+        case "again": count = "MusicBrainz is busy. Trying \(t(1)) again\u{2026}"
         case "twice":
             i.songs = n(2); i.head = relative(t(4)); i.sub = "\(songs(i.songs)), \(size(t(3))). Stays in \(relative(t(5)))"
             add(i)
@@ -503,12 +500,12 @@ struct TidyView: View {
             if t.state == .idle {
                 Divider()
                 opens("Album Art", "See every album's cover, and pick another one", icon: 0, .art)
-                if t.hasDates { opens("Release Dates", "Find when each album first came out", icon: 1, .dates) }
+                if t.hasDates { opens("Release Dates", "When albums first came out", icon: 1, .dates) }
                 if t.online { HStack(spacing: 14) {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Discogs Key…") { t.openKey() }.buttonStyle(Filled())
-                        Text("Fix tags and Covers search MusicBrainz. If you add a key, Covers also searches Discogs. They send only the names of artists and albums, never your music files.")
+                        Text("Fix tags and Covers search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } }
@@ -614,7 +611,7 @@ struct TidyView: View {
     private var keyPage: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Discogs key").font(.title3.weight(.semibold))
-            Text("Discogs has covers that MusicBrainz doesn't. It is free, but you need your own key.").foregroundStyle(.secondary)
+            Text("Release Dates also asks Discogs when an album first came out. It is free, but you need your own key.").foregroundStyle(.secondary)
             Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
             Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }.buttonStyle(Filled())
             Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)
@@ -640,10 +637,9 @@ struct TidyView: View {
 struct TidyItem: View {
     let library: MusicLibrary, ground: AnyView
     var body: some View {
-        if Tidy.engine != nil {
+        if MetaEngine.here != nil {
             Section {
                 Button { TidyWindow.shared.show(library, ground: ground) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
-                Button { TidyWindow.shared.show(library, ground: ground, art: true) } label: { Label("Album Art…", systemImage: "photo") }.labelStyle(.titleAndIcon)
             }
         }
     }
@@ -668,10 +664,9 @@ struct TidyItem: View {
     static let shared = TidyWindow()
     private var window: NSWindow?, tidy: Tidy?, title: AnyCancellable?
 
-    func show(_ library: MusicLibrary, ground: AnyView, art: Bool = false) {
-        defer { if art { tidy?.open(.art) } }   // not while a step runs
+    func show(_ library: MusicLibrary, ground: AnyView) {
         if let window { window.makeKeyAndOrderFront(nil); return }
-        guard let exe = Tidy.engine else { return }
+        guard let exe = MetaEngine.here else { return }
         let t = Tidy(exe), folders = library.folders
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
         t.changed = { library.scan() }; t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }

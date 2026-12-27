@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* The Windows player's play modes and what it says of sizes that don't fit: windows/modes.h, as in the Mac's EtaPanel.swift. */
 #include "../windows/modes.h"
 #include <assert.h>

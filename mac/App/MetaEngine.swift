@@ -1,9 +1,10 @@
 // ETA Player's side of ETA Meta, for the Mac: starts it, sends orders, hears answers. SPDX-License-Identifier: MIT
 import Foundation
+import Security
 
 @MainActor final class MetaEngine {
     private let process = Process(), orders = Pipe()
-    private var over = false
+    private var over = false, greeted = false, held: [String] = []
 
     /// Only when the user pressed a button. `hears` gets each answer's fields, and the picture if it has one; no fields: the engine is gone.
     init?(_ exe: URL, hears: @escaping @MainActor ([String], Data?) -> Void) {
@@ -13,27 +14,65 @@ import Foundation
         process.standardInput = orders
         process.standardOutput = answers
         _ = fcntl(orders.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)   // it may end while an order is on its way
-        do { try process.run() } catch { return nil }
+        do { try process.run() } catch { if exe == Self.addOn { Self.old = true }; return nil }
         let from = answers.fileHandleForReading
         let mine = Weak(self)
         Thread.detachNewThread {
             MetaEngine.read(from) { f, body in
-                DispatchQueue.main.async { MainActor.assumeIsolated { if let e = mine.engine, !e.over { hears(f, body) } } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { if let e = mine.engine, !e.over { e.greeted || e.greet(f, exe) ? hears(f, body) : hears(["eta-meta", "?"], nil) } } }
             }
         }
     }
 
+    // MARK: which one: the player's own, or the add-on with live search in a folder that updates of the player leave alone
+
+    nonisolated static let folder = URL.applicationSupportDirectory.appending(path: "ETA/Add-ons")
+    static let own = Bundle.main.url(forAuxiliaryExecutable: "eta-meta")
+    private static let addOn = usable(folder.appending(path: "eta-meta"))
+    private static var old = false
+    static var here: URL? { old ? own : addOn ?? own }
+
+    /// It is made for another version of the player: from now on its own one is used. What to tell the user.
+    static func mismatch(_ exe: URL) -> String {
+        guard exe == addOn else { return "Please update ETA: ETA Player and ETA Meta are from different versions." }
+        old = true
+        return "The live search add-on needs an update. Please reopen this window."
+    }
+    /// Only one that has live search, and only from ETA: it runs with the player's permission to read the music.
+    nonisolated static func usable(_ exe: URL, by who: String = "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"") -> URL? {
+        var code: SecStaticCode?, rule: SecRequirement?
+        guard knows("options-online", exe), FileManager.default.isExecutableFile(atPath: exe.path),
+              SecStaticCodeCreateWithPath(exe as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(who as CFString, [], &rule) == errSecSuccess, let rule,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), rule) == errSecSuccess else { return nil }
+        return exe
+    }
+    /// Whether an ETA Meta knows an order, without starting it: an older one is a file without that word.
+    nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
+
     private final class Weak: @unchecked Sendable { weak var engine: MetaEngine?; init(_ e: MetaEngine) { engine = e } }
+
+    /// Its first line. Orders wait for it, so that one from another version gets none. False: it doesn't fit, or is an add-on that ended at once.
+    private func greet(_ f: [String], _ exe: URL) -> Bool {
+        guard f == ["eta-meta", "1"] else { return f.isEmpty && exe != Self.addOn }
+        greeted = true
+        held.forEach { _ = write($0) }; held = []
+        return true
+    }
 
     /// False: it is too long, or the engine is gone.
     func send(_ fields: String...) -> Bool {
         let line = fields.map { $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\t", with: "\\t").replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\r", with: "\\r") }
             .joined(separator: "\t") + "\n"
+        guard !over, line.utf8.count < 1 << 17 else { return false }
+        if !greeted { held.append(line); return true }
+        return write(line)
+    }
+    private func write(_ line: String) -> Bool {
         let b = Array(line.utf8), fd = orders.fileHandleForWriting.fileDescriptor
-        guard !over, b.count < 1 << 17 else { return false }
         var at = 0
         while at < b.count {
-            let n = b[at...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            let n = b[at...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if n < 0 && errno == EINTR { continue }
             if n <= 0 { return false }
             at += n

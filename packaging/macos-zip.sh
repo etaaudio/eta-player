@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Build a macOS development-install zip:  sh packaging/macos-zip.sh [outdir]
 # For this Mac's chip; for the other one: ARCH=x86_64 (Intel) or ARCH=arm64 (Apple Silicon).
 # Contents keep the repo layout that mac/dev_install.sh expects, so after unzipping:

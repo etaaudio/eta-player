@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 # Did this exact commit of a part already pass its own tests, in its own repository, on this kind of machine?
 #   sh packaging/passed.sh eta-sender || sh eta-sender/tests/run.sh
 # 0 only with a record of it on GitHub; no record, no network, changed files or no git: 1, and the tests run.

@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
     struct Choice: Identifiable {
         let id: Int                 // the engine's number; less than 0: the user's own file
         let kind, from, size: String
-        var picture: NSImage?, file: URL?, page: String?   // page: at Discogs
+        var picture: NSImage?, file: URL?
     }
     private struct Order { let what: String, album: Int, visit: Int, choice: Int }
     private struct Saved { let album: Int, had: Bool, doubt: String }
@@ -154,14 +154,14 @@ import UniformTypeIdentifiers
         func t(_ i: Int) -> String { i < f.count ? f[i] : "" }
         func n(_ i: Int) -> Int { Int(t(i)) ?? 0 }
         switch what {
-        case "eta-meta": if t(1) != "1" { finish("Please update ETA: ETA Player and ETA Meta are from different versions.") }
+        case "eta-meta": if t(1) != "1" { finish(MetaEngine.mismatch(exe)) }
         case "at": if t(1) == "songs" { count = "\(t(2)) of \(t(3)) songs read" }
         case "art": coming.append(Entry(id: n(1), has: t(2) != "none", shared: t(2) == "shared", artist: t(4), title: t(5), folder: t(6), find: Self.plain("\(t(4)) \(t(5)) \((t(6) as NSString).lastPathComponent)")))
         case "option":
             guard let o = orders.first, o.visit == visit, let body else { break }   // else it is for the album before
             let id = n(1)
             if t(2) == "now" { present = id }
-            choices.append(Choice(id: id, kind: t(2), from: t(3), size: Self.size(n(4), n(5)), page: t(7)))
+            choices.append(Choice(id: id, kind: t(2), from: t(3), size: Self.size(n(4), n(5))))
             if picked == nil { picked = present }
             Task { [visit] in
                 let i = await Task.detached { Cover.small(CGImageSourceCreateWithData(body as CFData, nil), 600) }.value
@@ -215,7 +215,7 @@ import UniformTypeIdentifiers
                 say(choices.reduce(0) { $0 + ($1.id < 0 ? 0 : 1) } < 24 ? "Nothing new was found online. Try another artist or title." : "You have 24 pictures, which is the limit. To start again, go back and click the album.")
             }
             else if failed == "stopped" { say("Stopped") }
-            else if !failed.isEmpty { say(Self.reason(failed), bad: failed != "no-key") }
+            else if !failed.isEmpty { say(Self.reason(failed), bad: true) }
         case "use", "use-file":
             if !failed.isEmpty || !why.isEmpty { say(Self.reason(why.isEmpty ? failed : why), bad: true); break }
             guard let at = albums.firstIndex(where: { $0.id == o.album }) else { break }
@@ -246,9 +246,8 @@ import UniformTypeIdentifiers
     }
 
     static func reason(_ r: String) -> String {
-        ["busy": "Some covers couldn't be looked up. MusicBrainz or Discogs is busy, or there is no internet. You can still use the ones here.",
-         "no-key": "To search Discogs too, add your own key with the Discogs Key button on the Tidy Up screen.",
-         "key-refused": "Discogs doesn't accept your key. You can still use the covers here.", "no-folder": "Can't find the folder.", "unread": "Some of the folder can't be read.",
+        ["busy": "Some covers couldn't be looked up. MusicBrainz is busy, or there is no internet. You can still use the ones here.",
+         "no-folder": "Can't find the folder.", "unread": "Some of the folder can't be read.",
          "no-picture": "That isn't a JPEG or PNG picture, or it is damaged.", "too-large": "That picture is too large. The limit is 20 MB and 50 million pixels.",
          "no-title": "First, type a title to search for.", "no-album": "That album isn't there any more.",
          "shared": "Other albums are in the same folder, and would get this cover too. Nothing was changed.",
@@ -364,7 +363,7 @@ struct ArtView<Folders: View>: View {
             Text(album.name).font(.title2.weight(.bold)).lineLimit(2).padding(.top, 8).layoutPriority(1)
             if !album.artist.isEmpty { Text(album.artist).font(.title3).lineLimit(1).layoutPriority(1) }
             Text(a.picked == nil ? a.looking ? "Looking on this Mac…" : "No cover" : a.picked == a.present ? "The cover now" : "Not used yet").font(.headline).padding(.top, 4)
-            if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from); DiscogsPage(page: c.page) }
+            if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from) }
             if !album.doubt.isEmpty, a.picked == a.present {
                 Text(["folder": "May be wrong: its folder has another front picture.", "copy": "May be wrong: a copy of this album has another cover."][album.doubt] ?? "May be wrong.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true)
             }
@@ -402,14 +401,13 @@ struct ArtView<Folders: View>: View {
                 if a.searching { ProgressView().controlSize(.small); Button("Stop") { a.stop() }.buttonStyle(Filled()) }
                 else { Button("Search Online") { a.search(artist, title) }.buttonStyle(Filled()).keyboardShortcut(.return).disabled(title.isEmpty || a.saving).help("⌘Return") }
             }
-            Text("Sends this artist and album title to MusicBrainz, and to Discogs if you added a key. Never a file.").font(.callout).fixedSize(horizontal: false, vertical: true)
-            if a.choices.contains(where: { $0.kind == "discogs" }) { DiscogsNotice() }
+            Text("Sends this artist and album title to MusicBrainz. Never a file.").font(.callout).fixedSize(horizontal: false, vertical: true)
         }
         .padding(14).modifier(Floating(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
     }
 
     private func source(_ c: ArtPicker.Choice) -> String {
-        ["now": "Cover now", "disk": "On this Mac", "songs": "Inside the songs", "discogs": "Discogs", "musicbrainz": "MusicBrainz", "own": "Your file"][c.kind == "now" && a.present != c.id ? "" : c.kind] ?? "Cover before"
+        ["now": "Cover now", "disk": "On this Mac", "songs": "Inside the songs", "musicbrainz": "MusicBrainz", "own": "Your file"][c.kind == "now" && a.present != c.id ? "" : c.kind] ?? "Cover before"
     }
     private func from(_ c: ArtPicker.Choice) -> String { c.from.hasPrefix("/") ? (c.from as NSString).lastPathComponent : c.from }
 
@@ -504,7 +502,7 @@ struct TidyTop<Folders: View>: View {
 }
 /// Discogs' terms ask for these two, word for word: the first where the app uses it, the second beside what came from there.
 struct DiscogsNotice: View {
-    var body: some View { Text("This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    var body: some View { Text("This application uses Discogs' API but is not affiliated with, sponsored or endorsed by Discogs. 'Discogs' is a trademark of Zink Media, LLC.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 struct DiscogsPage: View {
     let page: String?

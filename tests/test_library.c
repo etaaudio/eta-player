@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* The Windows player's tags, library, search, order and tempo: eta-library's C and windows/library.c, with the same answers as the Mac (its tests/answers.txt). */
 #include "../windows/library.h"
 #include "../windows/release.h"

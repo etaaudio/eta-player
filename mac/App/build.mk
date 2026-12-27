@@ -14,6 +14,7 @@ LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swif
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
 # META=<path to eta-meta> puts ETA Meta beside the player. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
+# "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
 TIDY := App/Tidy.swift App/ArtPicker.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
@@ -98,6 +99,8 @@ test-app: $(OUT)/LibraryCore.o $(OUT)/output.a
 	$(OUT)/cover_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/FoundDates.swift ../tests/found_dates_test.swift -o $(OUT)/found_dates_test
 	$(OUT)/found_dates_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
+	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
 	{ sed -n '/^struct Told/,/^}/p' App/MediaKeys.swift; cat ../tests/media_keys_test.swift; } > $(OUT)/media_keys_test.swift
@@ -110,4 +113,9 @@ test-app: $(OUT)/LibraryCore.o $(OUT)/output.a
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Moment.swift $(OUT)/Tell.swift ../tests/widget_test.swift -o $(OUT)/widget_test
 	$(OUT)/widget_test
 
-.PHONY: app check test-app
+ADDONS ?= $(HOME)/Library/Application Support/ETA/Add-ons
+addon:
+	[ -n "$(META)" ]
+	mkdir -p "$(ADDONS)"
+	cp "$(META)" "$(ADDONS)/eta-meta.new" && sh ../packaging/mac-sign.sh -i eta-meta "$(ADDONS)/eta-meta.new" && mv -f "$(ADDONS)/eta-meta.new" "$(ADDONS)/eta-meta"
+.PHONY: app check test-app addon
