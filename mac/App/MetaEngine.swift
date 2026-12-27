@@ -63,7 +63,7 @@ import Foundation
             let f = b[at..<seen].split(separator: 9, omittingEmptySubsequences: false).map { plain($0) }
             seen += 1; at = seen
             var body: Data?
-            if f[0] == "found" && f.count == 4 || f[0] == "option" && f.count == 7, let n = Int(f.last!), n > 0 {   // the picture, and a line's end
+            if f[0] == "found" && f.count == 4 || f[0] == "option" && f.count >= 7, let n = Int(f[f[0] == "found" ? 3 : 6]), n > 0 {   // the picture, and a line's end
                 while b.count - at < n + 1 { if !more() { hear([], nil); return } }
                 body = Data(b[at..<at + n])
                 at += n + 1; seen = at

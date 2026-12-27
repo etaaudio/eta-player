@@ -578,6 +578,8 @@ struct ArtCell: View {
         func songs(_ l: [URL]) -> [URL] { l.filter { LibrarySong.kinds.contains($0.pathExtension.lowercased()) } }
         let here = inside(URL(fileURLWithPath: folder)), found = songs(here)
         if shared { return found.prefix(60).first { SongTags($0)?.album == title } }
-        return found.first ?? here.lazy.filter(\.hasDirectoryPath).compactMap { songs(inside($0)).first }.first   // "CD 1"
+        if let f = found.first { return f }
+        for d in here where d.hasDirectoryPath { if let f = songs(inside(d)).first { return f } }   // "CD 1"
+        return nil
     }
 }
