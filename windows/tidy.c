@@ -1359,6 +1359,7 @@ static void hear(answer *a)
     else if (!strcmp(f[0], "unfinished")) { finish(L"First, press Undo", L""); lstrcpynW(note, UNFINISHED, N(note)); return; }
     else if (!strcmp(f[0], "at") && n > 3) swprintf(count, N(count), L"%ls%ls of %ls %ls", archive_at, W(f[2]), W(f[3]), !strcmp(f[1], "archives") ? L"archives" : !strcmp(f[1], "files") ? L"files" : !strcmp(f[1], "folders") ? L"folders checked" : !strcmp(f[1], "written") ? L"songs written" : !strcmp(f[1], "songs") ? L"songs read" : !strcmp(f[1], "moved") ? L"files moved" : L"MP3s compared");
     else if (!strcmp(f[0], "looks") && n > 3) swprintf(count, N(count), L"%ls of %ls albums", W(f[2]), W(f[3]));
+    else if (!strcmp(f[0], "again") && n > 1) swprintf(count, N(count), L"MusicBrainz is busy. Trying %.20ls again\u2026", W(f[1]));   /* as many albums, after a wait */
     else if (!strcmp(f[0], "twice") && n > 5) {
         item *i = item_of(atoi(f[1]), true);
         if (i) { i->songs = atoi(f[2]); i->bytes = atof(f[3]); lstrcpynW(i->head, R(f[4]), N(i->head)); swprintf(i->sub, N(i->sub), L"%d song%ls, %.1f MB. Stays in %.400ls", i->songs, i->songs == 1 ? L"" : L"s", i->bytes / 1e6, R(f[5])); }
