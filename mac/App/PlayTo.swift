@@ -1,0 +1,70 @@
+// Where the music goes: an ETA receiver, or one of this Mac's own outputs. SPDX-License-Identifier: MIT
+import SwiftUI
+
+/// The row at the panel's foot, with the menu of what there is.
+struct PlayTo: View {
+    @ObservedObject var p: Player
+    @State private var all: [Here.Device] = []
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Tile(icon: "hifispeaker")
+            Text("Play To")
+            Spacer(minLength: 8)
+            Menu {
+                choice("ETA receiver", on: p.here == nil) { p.playTo(nil) }
+                Divider()
+                ForEach(all) { d in choice(d.name, on: p.here?.id == d.id) { p.playTo(d) } }
+            } label: { Value(text: p.here?.name ?? "ETA receiver") }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        }
+        .padding(.horizontal, 16).frame(height: 48).overlay(alignment: .top) { Divider() }
+        .task { while !Task.isCancelled { let now = await Task.detached { Here.all() }.value; if now != all { all = now }; try? await Task.sleep(for: .seconds(2)) } }   // one is plugged in
+    }
+
+    func choice(_ name: String, on: Bool, _ pick: @escaping () -> Void) -> some View { Toggle(name, isOn: Binding(get: { on }, set: { _ in if !on { pick() } })) }
+}
+
+/// In place of the receiver's settings.
+struct HereCard: View {
+    @ObservedObject var p: Player
+    @AppStorage("convert") private var convert = true
+    @AppStorage("volume") private var volume = 100.0
+    @State private var only48 = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(p.here?.name ?? "", systemImage: "hifispeaker.fill").font(.headline).lineLimit(2).padding(.trailing, 40)   // clear of the ✕
+            Text("The music goes straight to this device, past macOS's mixer. Turn your amplifier down before you press play: it may be much louder than other sound.")
+            Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Convert and Dither")
+                    Text("Songs this device can't play get a sample rate and bit depth it has. All others play as they are at 100 % volume.").font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.toggleStyle(.switch).controlSize(.small)
+            if convert {
+                let dsd = p.player?["dop"] as? Bool == true
+                HStack(spacing: 8) {
+                    Image(systemName: volume < 0.5 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundStyle(.secondary).frame(width: 22)
+                    Slider(value: Binding(get: { volume }, set: { volume = $0.rounded(); Task.detached { Here.shared.setVolume() } }), in: 0...100).controlSize(.small).accessibilityLabel("Volume")
+                    Text("\(Int(volume)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
+                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered")
+            }
+            HStack {
+                Text("Sample Rates")
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(get: { only48 }, set: { on in only48 = on; Task.detached { Here.shared.only48(on) } })) { Text("All").tag(false); Text("48 kHz only").tag(true) }.labelsHidden().fixedSize()
+            }.help("No sound with some songs? Choose 48 kHz only.")
+            if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            if p.player?["dop"] as? Bool == true { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        .task(id: p.here?.id) { if let id = p.here?.id { only48 = await Task.detached { Here.only48(id) }.value } }
+    }
+}
+
+/// In the bar, in place of the way to the receiver.
+struct HerePill: View {
+    let name: String
+    var body: some View { Label(name, systemImage: "hifispeaker.fill").labelStyle(.titleAndIcon).lineLimit(1).truncationMode(.tail).frame(maxWidth: 128).padding(.horizontal, 6).contentShape(Rectangle()) }
+}

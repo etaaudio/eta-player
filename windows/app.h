@@ -93,6 +93,8 @@ extern bool out_here;                                /* the music goes to this P
 extern wchar_t out_id[200], out_name[200];
 void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
+bool out_only48(void);   /* the output now chosen gets nothing but 48 kHz: how a screen starts */
+void out_set_only48(bool on);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */
 int  out_ask(int ms, const char *cmd, char *out, size_t cap);   /* as ask_within, for `play ...` and `status` */
 void out_close(void);

@@ -123,7 +123,10 @@ struct SmallView: View {
     }
 
     /// Mac, receiver, DAC. A click: the large window, where their settings are.
-    var path: some View { EtaPanel(p: p, pill: { SmallPlayer.shared.back() }).scaleEffect(0.72).frame(width: 100, height: 18) }
+    @ViewBuilder var path: some View {
+        if let d = p.here { Button { SmallPlayer.shared.back() } label: { HerePill(name: d.name) }.buttonStyle(.plain).font(.caption).frame(height: 18) }
+        else { EtaPanel(p: p, pill: { SmallPlayer.shared.back() }).scaleEffect(0.72).frame(width: 100, height: 18) }
+    }
 
     var change: some View {
         Button { folded.toggle(); SmallPlayer.shared.fold(folded) } label: {

@@ -418,6 +418,11 @@ static void on_player(const char *j)
     if (jstr(pl, "error", w, N(w))[0]) swprintf(now_quality, N(now_quality), L"%ls", w);
     else if (pausing) wcscpy(now_quality, L"Pausing\u2026");
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading into RAM\u2026");
+    else if (jnum_or(pl, "to_rate", 0) > 0) {
+        int loud = (int)jnum_or(pl, "loud", 100);
+        swprintf(now_quality, N(now_quality), L"%ls%ls to %d-bit / %g kHz", loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", loud < 100 && jnum_or(pl, "to_rate", 0) == rate ? L"Dithered" : L"Converted",
+                 (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
+    }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
     else if (dsd > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 DSD%g \u00b7 %ls", dsd / 44100, jbool(pl, "dop") ? L"DoP" : L"native DSD");
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);

@@ -4,6 +4,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
+        for k in ["output", "outputName", "convert", "only48", "volume"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
@@ -68,6 +69,53 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(same == Array(0..<64) && -t0.timeIntervalSinceNow < 1.5, "64 slow answers take the time of a few, in order")
         check(Etad.opened([URL(fileURLWithPath: a), dir.appendingPathComponent("none.wav")]).map { $0.fd >= 0 } == [true, false], "a missing file keeps its place")
 
+        // An output of this Mac: the second process, played here by a script that answers as Output.c does.
+        let fake = dir.appendingPathComponent("fake"), told = dir.appendingPathComponent("told").path
+        try """
+        #!/bin/sh
+        while IFS= read -r l; do
+            echo "$l" >> '\(told)'
+            case "$l" in
+            status) echo '{"ok":true,"stuck":false,"trouble":"","trouble_at":0,"volume":0.500,"exact":true,"player":{"state":"playing","track":"a.wav","index":1,"count":2,"format":"S24_3","rate":96000,"dsd_rate":0,"dop":false,"position_s":1.0,"duration_s":9.0,"bit_perfect":true}}';;
+            "play stop") exit 0;;
+            *) echo '{"ok":true}';;
+            esac
+        done
+        """.write(to: fake, atomically: true, encoding: .utf8)
+        chmod(fake.path, 0o755)
+        let h = Here()
+        h.program = fake
+        check(h.device == nil && h.ask("play pause")["ok"] as? Bool == false, "no output of this Mac until one is chosen")
+        h.choose(.init(id: "x", name: "My DAC"))
+        check(h.play([URL(fileURLWithPath: a), URL(fileURLWithPath: c)], start: 1) == nil, "songs go to the second process")
+        let st = h.state()
+        check(st.player?["index"] as? Int == 2 && st.player?["format"] as? String == "24-bit packed" && st.volume == 0.5, "its answer reads like etad's: \(st)")
+        let next = h.ask("play next")["ok"] as? Bool == true, heard = try String(contentsOfFile: told, encoding: .utf8)
+        check(next && heard == "play convert on\nplay files 1\t\(a)\t\(c)\nstatus\nplay next\n", "commands arrive as they are: \(heard)")
+        _ = h.ask("play stop")
+        check(h.state().trouble.hasPrefix("My DAC: ") && h.state().player == nil, "one that ends is noticed: \(h.state().trouble)")
+        check(Here().device?.name == "My DAC", "the choice is remembered")
+        h.choose(nil)
+        check(Here().device == nil, "and so is going back to a receiver")
+        h.choose(.init(id: "x", name: "My DAC"))
+        h.convert(true)
+        UserDefaults.standard.set(40.0, forKey: "volume")
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0); _ = h.play([URL(fileURLWithPath: a)], start: 0); h.setVolume(); h.convert(false)
+        UserDefaults.standard.removeObject(forKey: "volume")
+        let words = try String(contentsOfFile: told, encoding: .utf8)
+        check(words == "play volume 40\nplay convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay volume 40\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
+        h.only48(true)
+        check(Here.only48("x") && !Here.only48("y"), "48 kHz only is remembered for its own output")
+        h.choose(.init(id: "x", name: "My DAC"))
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0)
+        let first = try String(contentsOfFile: told, encoding: .utf8)
+        check(first.hasPrefix("play only 48000\n"), "and said before the first song: \(first)")
+        UserDefaults.standard.removeObject(forKey: "only48")
+        h.choose(nil)
+        print("this Mac's outputs:", Here.all().map(\.name))
+
         // What isn't bit-perfect plays too, and is called what it is.
         func made(_ how: String, _ name: String) throws -> Track {
             let from = dir.appendingPathComponent("two.wav"), to = dir.appendingPathComponent(name)
@@ -85,6 +133,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         r.tracks = [try made(kinds[0].0, "y.m4a")]
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": false, "to_rate": 44_100, "to_bits": 24, "loud": 40]]
+        check(r.quality == "Volume 40 % · Dithered to 24-bit / 44.1 kHz", "the volume is shown: \(r.quality ?? "")")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "s.wav", "bit_perfect": false, "plain": true]]
+        check(r.quality?.lowercased().contains("perfect") == false, "a Mac's own speakers: only the format: \(r.quality ?? "-")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": true]]
         check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
     }

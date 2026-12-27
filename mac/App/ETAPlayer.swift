@@ -89,6 +89,10 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     var watched = false   // by a phone (Remote.swift)
     private var asked = 0, starting = false   // songs asked for so far; the last one is on its way to etad
     var send = Etad.play   // the test has its own
+    @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
+    @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
+    private var troubleAt = 0
+    private var moving: Task<Void, Never>?   // to another output: a song waits for it
 
     init() {
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
@@ -114,13 +118,19 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         return ([r] + after).filter(tracks.indices.contains).map { tracks[$0] }
     }
 
-    /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
+    /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. Only the format for a Mac's own speakers (`plain`) and what is converted or turned down. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
+        if let to = pl["to_rate"] as? Int, to > 0 {
+            let loud = pl["loud"] as? Int ?? 100, turned = loud < 100 ? "Volume \(loud) % · " : ""
+            return turned + "\(to == r && loud < 100 ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+        }
+        let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
+        if plain { return currentRow.map { tracks[$0].format } ?? bits }
         if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (currentRow.map { tracks[$0].format } ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"
-                       : "Bit-perfect · \(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
+                       : "Bit-perfect · " + bits
     }
 
     func poll() {
@@ -130,9 +140,16 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         ticks += 1
         let slow = ticks % 2 == 1   // pairing and network lists: every 2 s
         Task.detached {
-            let s = Etad.ask("status")
+            var s = Etad.ask("status")
+            let out = Here.shared.device, h = out == nil ? nil : Here.shared.state()
+            if let h { s["player"] = h.player }   // nil takes away etad's own
             let p = slow ? Etad.ask("peers") : nil, i = slow ? Etad.ask("interfaces") : nil
-            await MainActor.run {
+            await MainActor.run { [s] in
+                guard self.here == out else { return }   // another output was chosen meanwhile
+                if let h {
+                    if h.volume != self.hereVolume { self.hereVolume = h.volume }
+                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble } }
+                }
                 // redraw only on a change: an idle status is the same poll after poll
                 let was = self.player
                 if !(s as NSDictionary).isEqual(to: self.status) { self.status = s }
@@ -154,7 +171,7 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     /// A socket command; shows the error if it fails.
     func run(_ cmd: String) {
         Task.detached {
-            let r = Etad.ask(cmd)
+            let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : Etad.ask(cmd)
             await MainActor.run {
                 if r["ok"] as? Bool != true { self.message = "\(cmd): \(r["error"] as? String ?? "failed")" }
                 self.ticks = 0
@@ -223,8 +240,15 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
         queueRows = rows
         asked += 1; starting = true
-        let mine = asked, send = send
+        let mine = asked, send = send, here = here, moving = moving
         Task.detached {
+            await moving?.value
+            if here != nil {   // it opens them itself: it is this user's
+                guard await MainActor.run(body: { self.asked == mine }) else { return }
+                let e = Here.shared.play(urls, start: start)
+                if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }
+                return await MainActor.run { if self.asked == mine { self.starting = false }; if let e { self.message = e }; self.poll() }
+            }
             let files = Etad.opened(urls)
             guard await MainActor.run(body: { self.asked == mine }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
             let e = send(files, start)
@@ -248,6 +272,19 @@ func audioFiles(_ urls: [URL]) -> [URL] {
         }
     }
 
+    /// The music stops first: the next output may be much louder.
+    func playTo(_ d: Here.Device?) {
+        let before = here
+        here = d; hereVolume = -1; status["player"] = nil; asked += 1; starting = false
+        let last = moving
+        moving = Task.detached {
+            await last?.value
+            if before == nil { _ = Etad.ask("play stop") }
+            Here.shared.choose(d)
+            await MainActor.run { self.poll() }
+        }
+    }
+
     func playPause(selected: Int?) {
         if player != nil { run("play toggle") } else if !starting { play(row: selected ?? tracks.firstIndex { $0.playable } ?? 0) }
     }
@@ -255,7 +292,16 @@ func audioFiles(_ urls: [URL]) -> [URL] {
 
 // MARK: - Views
 
-@main struct ETAPlayerApp: App {
+/// The app, or its second process, which has the sound of one of this Mac's outputs (Output.c).
+@main enum Start {
+    @MainActor static func main() {
+        let a = CommandLine.arguments
+        if a.count == 3, a[1] == "--play-here" { exit(out_process(a[2])) }
+        ETAPlayerApp.main()
+    }
+}
+
+struct ETAPlayerApp: App {
     @StateObject private var parts = SystemParts()   // Install.swift: the driver and etad this app carries
 
     @StateObject private var update = PlayerUpdate()   // CheckUpdate.swift
@@ -322,7 +368,7 @@ struct ContentView: View {
                 .overlay(alignment: .topTrailing) { if !folded { receiver } }
         }
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
-            if over, !panel { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
+            if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
@@ -342,7 +388,12 @@ struct ContentView: View {
     var receiver: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         return Grow(open: panel, still: still, away: { show(false) }, done: { folded = !panel }) {
-            EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
+            VStack(spacing: 0) {
+                if p.here == nil {
+                    EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
+                } else { HereCard(p: p).onAppear { scrollBar = 0 } }
+                PlayTo(p: p)
+            }
                 .background { if !browsing { Wash(url: art ? current?.url : nil).opacity(0.7) } }   // the album's colour, and the text on it stays readable; the library has its own, which shows through
                 .background(.regularMaterial).clipShape(shape)
                 .overlay { shape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }
@@ -392,11 +443,14 @@ struct ContentView: View {
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.
     @ViewBuilder var way: some View {
-        if folded { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver") }
+        if folded {
+            if let d = p.here { Button { show(true) } label: { HerePill(name: d.name) }.buttonStyle(.plain).help("Plays to \(d.name)") }
+            else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver") }
+        }
         else {
             Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
                 .buttonStyle(.plain).modifier(Round()).help("Hide the receiver").accessibilityLabel("Hide Receiver").padding(.trailing, 20 + scrollBar)
-                .modifier(Room(room: room, icons: EtaPanel(p: p, pill: {})))
+                .modifier(Room(room: room, icons: Group { if let d = p.here { HerePill(name: d.name) } else { EtaPanel(p: p, pill: {}) } }))
         }
     }
 
