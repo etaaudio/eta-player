@@ -176,6 +176,8 @@ static void test_same_cover(void)
     assert(s->n == 1 && s->a->nversions == 2 && s->a->versions[1] == 5 && s->a->songs[0]->f.bits == 1 && s->a->songs[5]->f.bits == 16 && !strcmp(songs(s->a), "A|B|C|D|E|A|B|C|D|E")); shelf_free(s);
     s = ONE(NULL, { "box/cd 10", "Box", "E", CD, .cover = 1 }, { "box/cd 2", "Box", "C|D", CD, .cover = 1 }, { "box/cd 1", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* only the folders say it */
     s = ONE(NULL, { "x/cd 2", "Box", "B|C", CD, .cover = 1 }, { "y/cd 1", "Box", "A", CD, .cover = 1, .from = 9 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C")); shelf_free(s);
+    s = ONE(NULL, { "x/Disc 2", "Box", "A|B", CD, .cover = 1 }, { "y", "Box", "M|N", CD, .cover = 1, .from = 13 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|M|N")); shelf_free(s);   /* the rest of disc 2, in a folder without a number */
+    s = ONE(NULL, { "x/Disc 2", "Box", "C|D", CD, .cover = 1 }, { "y", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D")); shelf_free(s);   /* the same track numbers: disc 1 */
     s = ONE(NULL, { "a", "Blue (Mono)", "A", CD, .cover = 1 }, { "b", "Blue (Stereo)", "A", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* not the same recording */
     s = ONE("/m/a", plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2 && !strncmp(s->a->songs[0]->path, "/m/b", 4)); shelf_free(s);   /* of two the one that can be read now */
 

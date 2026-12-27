@@ -523,6 +523,12 @@ static album one(part *p, int np, struct block **m)
     a.versions = take(m, (size_t)k * sizeof(int)); a.nversions = k;
     int real = 0;
     for (int i = 0; i < np; i++) if (p[i].n) p[real++] = p[i];
+    for (int i = 0; i < real; i++) for (int j = 0; j < real && !p[i].disc; j++) {   /* without a number, but with a disc's title and none of its track numbers: more of that disc */
+        if (!p[j].disc || p[j].v != p[i].v || strcmp(p[j].a->title, p[i].a->title)) continue;
+        bool more = true;
+        for (int x = p[i].from; x < p[i].from + p[i].n; x++) for (int y = p[j].from; y < p[j].from + p[j].n; y++) more &= in[x]->track > 0 && in[x]->track != in[y]->track;
+        if (more) p[i].disc = p[j].disc;
+    }
     parts_in = in;
     qsort(p, (size_t)real, sizeof *p, by_first);
     for (int i = 0; i < real;) {
