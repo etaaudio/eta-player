@@ -126,7 +126,7 @@ void news_free(news *n);
 typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
 void added_free(added *a);
 enum { ON_PLAYLIST = 1, ON_LIBRARY };
-void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; 0: the Add button */
+void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
 void library_start(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };

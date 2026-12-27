@@ -369,7 +369,7 @@ static void add(bool folders)
 {
     char **p = NULL;
     int n = pick_paths(folders, &p);
-    if (n) { loading++; add_paths(p, n, 0); redraw(); } else free(p);
+    if (n) { loading++; add_paths(p, n, folders ? ON_PLAYLIST : 0); redraw(); } else free(p);
 }
 static void dropped(HDROP d)
 {
