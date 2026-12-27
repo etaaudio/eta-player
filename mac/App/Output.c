@@ -422,7 +422,7 @@ static void *answers(void *arg)
             bool on = !strcmp(line + 13, "on");
             if (!on && turned()) {   /* it would be at full volume at once */
                 command("play pause", r, sizeof r - 1);
-                if (strstr(r, "\"ok\":true")) say("Paused: without Convert and Dither the music plays at full volume. Turn your amplifier down, then press play.");
+                if (strstr(r, "\"ok\":true")) say("Paused: with Convert When Needed off, music plays at full volume. Turn your amplifier down, then press play.");
             }
             convert = on;
             strcpy(r, "{\"ok\":true}");
@@ -485,7 +485,7 @@ int out_process(const char *uid)
         bool still = player_want(&p2, &r2) && p2 == p && r2 == r;   /* else the user went on meanwhile */
         if (still) player_unplayable(why);
         pthread_mutex_unlock(&turn);
-        if (still) say("%s. The song was skipped.%s", why, dop ? "" : convert ? " It couldn't be converted either." : " Convert and Dither, under Play To, would play it.");
+        if (still) say("%s. The song was skipped.%s", why, dop ? "" : convert ? " It couldn't be converted either." : " To play it, turn on Convert When Needed under Play To.");
     }
     give_back();
     done = true;

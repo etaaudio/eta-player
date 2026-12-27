@@ -104,7 +104,7 @@ int main(int argc, char **argv)
     free(R.b);
     puts("ok   output: a song in another rate, whole");
 
-    /* with Convert and Dither: at full volume every sample of a song the device takes, turned down not, and never at full volume by itself */
+    /* with Convert When Needed: at full volume every sample of a song the device takes, turned down not, and never at full volume by itself */
     char r[8000];
     convert = true;
     start(a);

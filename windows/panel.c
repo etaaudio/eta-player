@@ -539,14 +539,14 @@ static float inside(view *v, float x, float y, float w)
     }
     y = setting_row(v, x, y, w, 0xE7F5, L"Play To", out_here ? out_name : rx_name[0] ? rx_name : L"ETA receiver", R_OUT) + 12;
     if (out_here) {
-        y += para(v, x, y, w, L"The music goes straight to this device, past Windows' mixer and volume. Set the volume on the DAC or the amplifier before you press play.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
+        y += para(v, x, y, w, L"Turn the volume down on your DAC or amplifier before you press play. The volume in Windows has no effect here.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
         char s[2048];
         jsub(here_j, "player", s, sizeof s);
         bool conv = setting(L"convert", 1);
-        spot_add(v, at(x, y, w, 40), R_CONVERT, 0, ROLE_CHECK, L"Convert and dither. For songs this device can't play as they are")->on = conv;
+        spot_add(v, at(x, y, w, 40), R_CONVERT, 0, ROLE_CHECK, L"Convert when needed. Changes a song only if this device can't play it, or if you use the settings below")->on = conv;
         tile(v, x, y + 7, 0xE8AB);
-        text(v, at(x + 36, y + 2, w - 80, 20), L"Convert and Dither", 14, REGULAR, LEFT, fg(1));
-        text(v, at(x + 36, y + 21, w - 80, 17), L"For songs this device can't play", 12, REGULAR, LEFT, fg(0.6f));
+        text(v, at(x + 36, y + 2, w - 80, 20), L"Convert When Needed", 14, REGULAR, LEFT, fg(1));
+        text(v, at(x + 36, y + 21, w - 80, 17), L"Only if a song or setting needs it", 12, REGULAR, LEFT, fg(0.6f));
         switch_box(v, x + w - 34, y + 10, conv);
         y += 50;
         if (conv) {
@@ -569,15 +569,15 @@ static float inside(view *v, float x, float y, float w)
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
         bool cross = conv && out_feed() > 0;
-        spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones: some of each side reaches the other ear")->on = cross;
+        spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
         tile(v, x, y + 3, 0xE7F6);
         text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
         switch_box(v, x + w - 34, y + 6, cross);
         y += 36;
         if (cross) y = setting_row(v, x, y, w, 0xE7F6, L"Kind", FEEDS[out_feed() - 1], R_CROSSKIND);
         y += 12;
-        if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
-        return y + para(v, x, y, w, L"Other programs have no sound on it until the music has stopped for 5 seconds.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
+        if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
+        return y + para(v, x, y, w, L"While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
     const wchar_t *more = non > 1 ? F(L" +%d", non - 1) : L"", *more_dacs = ndacon > 1 ? F(L" +%d", ndacon - 1) : L"";
     bool none = now.lost || !dac_name[0];

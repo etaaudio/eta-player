@@ -129,7 +129,7 @@ final class Here: @unchecked Sendable {
         }
     }
 
-    /// With Convert and Dither on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
+    /// With Convert When Needed on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
     func setVolume() { one.withLock { _ = talk("play volume \(loud)") } }
     private var loud: Int { UserDefaults.standard.object(forKey: "volume") == nil ? 100 : Int(UserDefaults.standard.double(forKey: "volume").rounded()) }
 

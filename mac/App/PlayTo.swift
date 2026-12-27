@@ -37,11 +37,11 @@ struct HereCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(p.here?.name ?? "", systemImage: "hifispeaker.fill").font(.headline).lineLimit(2).padding(.trailing, 40)   // clear of the ✕
-            Text("The music goes straight to this device, past macOS's mixer. Turn your amplifier down before you press play: it may be much louder than other sound.")
+            Text("Turn the volume down before you press play. Music can be much louder here than other sounds.")
             Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Convert and Dither")
-                    Text("Songs this device can't play get a sample rate and bit depth it has. All others play as they are at 100 % volume.").font(.caption).foregroundStyle(.secondary)
+                    Text("Convert When Needed")
+                    Text("Changes a song only if this device can't play it, or if you use the settings below.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small)
             if convert {
@@ -50,7 +50,7 @@ struct HereCard: View {
                     Image(systemName: volume < 0.5 ? "speaker.slash.fill" : "speaker.wave.2.fill").foregroundStyle(.secondary).frame(width: 22)
                     Slider(value: Binding(get: { volume }, set: { volume = $0.rounded(); Task.detached { Here.shared.setVolume() } }), in: 0...100).controlSize(.small).accessibilityLabel("Volume")
                     Text("\(Int(volume)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 46, alignment: .trailing)
-                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 % the music is dithered")
+                }.disabled(dsd).help(dsd ? "DSD can't be turned down" : "Below 100 %, the music is dithered: very quiet noise hides rounding errors")
             }
             HStack {
                 Text("Sample Rate")
@@ -60,18 +60,18 @@ struct HereCard: View {
                     ForEach(rates, id: \.self) { Text("\(String(format: "%g", Double($0) / 1000)) kHz").tag($0) }
                     if !Here.dsd(rates).isEmpty { Divider(); ForEach(Here.dsd(rates), id: \.self) { Text("DSD\($0) (DoP)").tag($0) } }
                 }.labelsHidden().fixedSize()
-            }.help("Automatic: each song's own, if this device has it. No sound with some songs? Try 48 kHz. DSD is for a DAC that knows DoP; it is quieter than PCM on many.")
+            }.help("Automatic uses each song's own sample rate if this device supports it. If a song has no sound, choose 48 kHz. Choose DSD only if your DAC supports DSD over PCM (DoP). DSD is often quieter.")
             if made, Here.dsd(rates).contains(rate) {
                 HStack {
                     Text("DSD Modulator")
                     Spacer(minLength: 8)
                     Picker("DSD Modulator", selection: Binding(get: { precise }, set: { on in precise = on; Task.detached { Here.shared.precise(on) } })) { Text("Standard").tag(false); Text("Precision").tag(true) }.labelsHidden().fixedSize()
-                }.help("Standard: 5th order. Precision: 7th order, with less noise near 20 kHz")
+                }.help("How music is turned into DSD. Precision (7th order) has less noise near 20 kHz than Standard (5th order)")
             }
             if p.here != nil { CrossfeedRow(feed: Crossfeed.shared.shown(convert)) }
-            if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-            if p.player?["dop"] as? Bool == true || p.player?["to_dsd"] as? Int ?? 0 > 0 { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-            Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
+            if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound, set it to 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            if p.player?["dop"] as? Bool == true || p.player?["to_dsd"] as? Int ?? 0 > 0 { Label("If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            Text("While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops. If you quit ETA Player, the music stops.").foregroundStyle(.secondary)
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
         .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; cross.load(id); try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
@@ -79,7 +79,7 @@ struct HereCard: View {
 }
 
 extension HereCard {
-    /// DSD, like crossfeed, needs Convert and Dither; a plain rate without it says what plays.
+    /// DSD, like crossfeed, needs Convert When Needed; a plain rate without it says what plays.
     private var made: Bool { convert || rate > 1000 }
     private func converts() { if !convert { convert = true; Task.detached { Here.shared.convert(true) } } }
 }

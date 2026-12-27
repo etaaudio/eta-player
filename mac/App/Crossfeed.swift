@@ -16,7 +16,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     /// As it was last with this output.
     func load(_ id: String) { self.id = id; let f = Feed.of(id); if f != feed { feed = f } }
 
-    /// Crossfeed needs Convert and Dither: it is off without it, and turns it on.
+    /// Crossfeed needs Convert When Needed: it is off without it, and turns it on.
     func shown(_ convert: Bool) -> Binding<Feed> {
         Binding(get: { var f = self.feed; f.on = f.on && convert; return f }, set: { f in
             guard let id = self.id else { return }
@@ -39,7 +39,7 @@ struct CrossfeedRow: View {
             }.buttonStyle(.plain).help("Set crossfeed").accessibilityLabel("Set crossfeed: \(feed.mode)")
                 .onGeometryChange(for: CGPoint.self) { let f = $0.frame(in: .global); return CGPoint(x: f.midX, y: f.midY) } action: { c.from = $0 }
             Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch).controlSize(.small)
-        }.help("For headphones: some of each side reaches the other ear, as from loudspeakers. DSD songs play without it")
+        }.help("For headphones. Each ear also hears some of the other side, as it does with loudspeakers. DSD songs play without crossfeed")
             .onDisappear { c.open = false }
     }
 }
