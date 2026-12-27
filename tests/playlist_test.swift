@@ -161,7 +161,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(s.log.last == "start 3" && s.at == 3, "a slow stop doesn't end the song after the next one: \(s.log)"); p.stop(); p.stop(); check(p.next(nil) == 3, "Stop twice forgets nothing") }
         do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); p.stop(); s.fails = true; p.playPause(selected: nil); try await pause(0.4)
             check(!p.busy && p.next(nil) == 2, "a Play that failed starts the same song again") }
-        do { let (p, s) = try await clicked(), pipe = dir.appendingPathComponent("album.wav"); mkfifo(pipe.path, 0o600); p.play(album: [pipe], from: 0); p.stop(); p.message = nil
+        do { let (p, s) = try await clicked(), pipe = dir.appendingPathComponent("album.wav"); mkfifo(pipe.path, 0o600); p.play(album: [pipe], from: 0)
+            check(p.busy, "an album that is still being read can be stopped"); p.stop(); check(!p.busy, "and is, at once"); p.message = nil
             await Task.detached { release(pipe.path) }.value; try await wait("an album from the NAS is read") { p.loading == 0 }
             check(p.message == nil && !p.busy && s.log == ["stop"], "it doesn't start after a Stop") }   // it can't be played: play(row:) would say so
         do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }

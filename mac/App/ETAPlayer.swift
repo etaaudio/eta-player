@@ -119,7 +119,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     var player: [String: Any]? { status["player"] as? [String: Any] }
-    var busy: Bool { player != nil || starting != nil }   // also between two songs: there is something to stop
+    @Published private var opening = -1   // the album whose songs are being read, by `asked`
+    var busy: Bool { player != nil || starting != nil || opening == asked }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
     var currentRow: Int? {
@@ -316,7 +317,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
     func play(album: [URL], from: Int) {
         if let at = tracks.indices.first(where: { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) }) { return play(row: at + from) }
-        loading += 1; asked += 1; starting = nil   // the last click counts, also if its files are slow
+        loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
             let new = sideBySide(album, Track.init)
@@ -324,7 +325,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 self.loading -= 1
                 self.tracks += new
                 self.save()
-                if self.asked == mine { self.play(row: self.tracks.count - new.count + from) }
+                if self.asked == mine { self.opening = -1; self.play(row: self.tracks.count - new.count + from) }
             }
         }
     }
@@ -350,7 +351,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     func playPause(selected: Int?) {
-        if player != nil { run("play toggle") } else if starting == nil { play(row: next(selected)) }
+        if player != nil { run("play toggle") } else if !busy { play(row: next(selected)) }
     }
     /// What Play starts when nothing plays. The selected row may be the one a double-click began with, songs ago.
     func next(_ selected: Int?) -> Int {
