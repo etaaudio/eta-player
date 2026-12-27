@@ -54,15 +54,15 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
-$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/convert.h)
+$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/convert.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
 	rm -f $@ && ar rcs $@ $(OUT)/output/*.o
 
-$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
+$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio -o $@
 
 # What a receiver's state means, from the panel: the widget needs that alone.
 $(OUT)/Tell.swift: $(SENDER)/App/EtaPanel.swift
@@ -84,7 +84,7 @@ $(OUT)/PlayerWidget: $(WIDGETSRC) $(OUT)/Tell.swift App/Widget.plist App/Widget.
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
 check: $(OUT)/Tell.swift
-	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY)
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY)
 	swiftc -typecheck -swift-version 5 -parse-as-library -application-extension -target $(ARCH)-apple-macos14.0 $(WIDGETSRC) $(OUT)/Tell.swift
 
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).

@@ -268,11 +268,11 @@ static void look_through(int what)
     for (ngone = 0; gone && ngone < all.nunread; ngone++) if (!(gone[ngone] = _strdup(all.unread[ngone]))) break;
     for (int i = 0; i < all.n && !stop; i++) {
         void **v = map_at(&K.songs, all.f[i].path, false);
-        if (v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING) continue;
+        const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
+        if (had && had->day != UNDATED) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
-        keep_put(&K, s);
-        album_id(s, id, sizeof id);
-        *map_at(&fresh, id, true) = s->path;
+        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days */
+        else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
         read++;
         ULONGLONG now = GetTickCount64();
