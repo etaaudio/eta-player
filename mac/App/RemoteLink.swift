@@ -52,7 +52,10 @@ struct Playing: Codable, Equatable {
     var playing = false, title = "", artist = "", album = "", note = "", at = 0.0, of = 0.0
     var cover = ""        // names the picture; it comes by itself, once
     var song: String?     // which of `songs`
+    var toETA: Bool?      // Music's sound goes elsewhere, and could go to ETA
 }
+/// A playlist of the Music app; `all`: the whole library.
+struct MusicList: Codable, Equatable, Identifiable { var id: String, name: String, all: Bool }
 struct Song: Codable, Equatable, Identifiable { var id: String, title: String, artist: String, format: String, seconds: Double, playable: Bool }
 struct Receiver: Codable, Equatable, Identifiable { var id: String, name: String, on: Bool }
 
@@ -79,6 +82,8 @@ struct News: Codable {
     var cover: String?, picture: Data?   // a JPEG; no picture: that song has none
     var album: String?, large: Bool?     // the picture is this album's in the library, as it was asked for
     var library: Data?, version: String? // see Shelved
+    var lists: [MusicList]?              // the Music app's; empty: it is closed, or doesn't let us
+    var list: String?, tracks: [Song]?   // the songs of one of them
 }
 
 /// The library as it travels: its songs and what their covers look like, packed. The phone keeps it, and says at the next connection which one it has.
@@ -94,10 +99,11 @@ enum Shelved {
 
 /// Phone to Mac. This list is all a phone can do: no pairing, updates, settings or files.
 struct Press: Codable {
-    enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add }
+    enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
     var key: Key, source = Source.files
     var at: Double?, id: String?
     var songs: [Int]?   // of the album `id`, to add to the playlist; none: all of them
+    var song: String?   // with `pick`: this one of the Music app's list `id`, at place `at`
 }
 
 /// A connection that carries lines of JSON. Everything on the main queue.

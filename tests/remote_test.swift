@@ -52,6 +52,11 @@ import Network
         check(until(5) { news().count == 1 } && news()[0].now?.files.title == "Lied – ü" && news()[0].picture?.count == 300_000, "a phone with the key hears what plays, cover too")
         a.send(Press(key: .seek, source: .music, at: 61.5))
         check(until(5) { pressed.count == 1 } && pressed[0].key == .seek && pressed[0].source == .music && pressed[0].at == 61.5, "its button arrives")
+        a.send(Press(key: .pick, at: 3, id: "AB12", song: "CD34"))
+        check(until(5) { pressed.count == 2 } && pressed[1].key == .pick && pressed[1].id == "AB12" && pressed[1].song == "CD34" && pressed[1].at == 3, "a song of a playlist too")
+        pressed.removeLast()
+        macs[0].send(News(lists: [MusicList(id: "AB12", name: "Mine", all: false)], list: "AB12", tracks: [Song(id: "CD34", title: "T", artist: "A", format: "B", seconds: 1, playable: true)]))
+        check(until(5) { news().count == 2 } && news()[1].lists?.first?.name == "Mine" && news()[1].tracks?.first?.id == "CD34" && news()[1].now == nil, "and the playlists arrive")
         for bad in ["{\"key\":\"unpair\",\"source\":\"files\"}\n", "{\"key\":\"play\",\"source\":\"/etc/passwd\"}\n", "not json\n"] { a.c.send(content: Data(bad.utf8), completion: .idempotent) }
         a.send(Press(key: .next))
         check(until(5) { pressed.count >= 2 } && pressed.count == 2 && pressed[1].key == .next, "anything not on the list does nothing")

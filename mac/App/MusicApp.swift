@@ -32,6 +32,7 @@ final class MusicApp: @unchecked Sendable {
         p.cover = "m" + (t.value(forKey: "persistentID") as? String ?? "") + title
         let out = Self.output()
         p.note = out.eta ? "" : "Plays on \(out.name), not on ETA"
+        p.toETA = !out.eta && Self.eta != nil
         return p
     }
 
@@ -57,6 +58,63 @@ final class MusicApp: @unchecked Sendable {
         case .seek: if let at, at.isFinite, at >= 0 { app.setValue(at, forKey: "playerPosition") }
         default: break
         }
+    }
+
+    // MARK: its playlists
+
+    private var playlists: SBElementArray? { running ? app?.value(forKey: "playlists") as? SBElementArray : nil }
+    /// One property of all of them with one question: one by one, a large library takes minutes.
+    private func each<T>(_ a: SBElementArray, _ key: String) -> [T?] { ((a.value(forKey: key) as? NSArray) ?? []).map { $0 as? T } }
+    private func tracks(_ list: String) -> SBElementArray? {
+        guard let all = playlists, let i = (each(all, "persistentID") as [String?]).firstIndex(of: list) else { return nil }
+        return (all.object(at: i) as? SBObject)?.value(forKey: "tracks") as? SBElementArray
+    }
+
+    /// The whole library first, then the playlists as Music has them, without its folders.
+    func lists() -> [MusicList] {
+        guard let a = playlists else { return [] }
+        let ids: [String?] = each(a, "persistentID"), names: [String?] = each(a, "name"), kinds: [NSNumber?] = each(a, "specialKind")
+        guard ids.count == names.count, ids.count == kinds.count else { return [] }
+        let folder: UInt32 = 0x6b53_7046, library: UInt32 = 0x6b53_704c, music: UInt32 = 0x6b53_705a   // 'kSpF', 'kSpL', 'kSpZ'
+        let hasLibrary = kinds.contains { $0?.uint32Value == library }
+        let l = ids.indices.compactMap { i -> MusicList? in
+            guard let id = ids[i], let name = names[i], let k = kinds[i]?.uint32Value, k != folder, k != music || !hasLibrary else { return nil }
+            return MusicList(id: id, name: name, all: k == library || k == music)
+        }
+        return l.filter(\.all) + l.filter { !$0.all }
+    }
+    func songs(_ list: String) -> [Song] {
+        guard let t = tracks(list) else { return [] }
+        let ids: [String?] = each(t, "persistentID"), names: [String?] = each(t, "name"), artists: [String?] = each(t, "artist"), albums: [String?] = each(t, "album"), long: [NSNumber?] = each(t, "duration")
+        guard names.count == ids.count, artists.count == ids.count, albums.count == ids.count, long.count == ids.count else { return [] }
+        return ids.indices.map { Song(id: ids[$0] ?? "", title: names[$0] ?? "", artist: artists[$0] ?? "", format: albums[$0] ?? "", seconds: long[$0]?.doubleValue ?? 0, playable: ids[$0] != nil) }
+    }
+    /// This song of the list; Music goes on with the ones after it. `at`: its place, for a song that is in the list twice.
+    func play(_ list: String, _ song: String, at: Int) {
+        guard let t = tracks(list) else { return }
+        let ids: [String?] = each(t, "persistentID")
+        guard let i = ids.indices.contains(at) && ids[at] == song ? at : ids.firstIndex(of: song) else { return }
+        _ = (t.object(at: i) as? SBObject)?.perform(Selector(("playOnce:")), with: nil)   // nil: no, not once
+    }
+
+    /// A song of Apple Music's shop by its number: Music shows its page. It has no command to play what isn't in the library.
+    static func page(_ number: String, _ country: String) -> URL? {
+        guard number.count < 20, let n = UInt64(number), country.count == 2, country.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        return URL(string: "music://music.apple.com/\(country.lowercased())/song/\(n)")
+    }
+
+    /// ETA's own output, if it is installed.
+    static var eta: AudioObjectID? {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var uid = "com.etaaudio.device" as CFString, d = AudioObjectID(0), n = UInt32(MemoryLayout<AudioObjectID>.size)
+        let e = withUnsafeMutablePointer(to: &uid) { AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<CFString>.size), $0, &n, &d) }
+        return e == noErr && d != 0 ? d : nil
+    }
+    /// The Mac's sound goes to ETA from now on.
+    static func toETA() {
+        guard var d = eta else { return }
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &d)
     }
 
     /// The Mac's sound output.
