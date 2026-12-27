@@ -642,6 +642,7 @@ static void paint(void)
     if (!view_begin(v, browsing ? covers_floor() : wash())) return;
     box in = at(0, BAR, v->w, v->h_ - BAR);
     if (browsing) covers_draw(v, in, BELOW); else playlist(v, in);
+    if (browsing && query[0] && !finding) search_draw(v, fminf(search_at + 210, v->w - 12), BAR);
     bar(v);
     capsule(v);
     if (tag_on && !panel_open && panel_room() <= 0) panel_tag(v, v->w - 12, BAR);
