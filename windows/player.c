@@ -366,18 +366,20 @@ static void read_here(added *a, bool last)
     redraw();
 }
 
-int pick_paths(bool folders, char ***out)
+int pick_paths(int what, char ***out)
 {
+    bool folders = what == PICK_FOLDERS;
     IFileOpenDialog *d;
     IShellItemArray *all = NULL;
     DWORD n = 0, o = 0;
     int got = 0;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return 0;
     IFileOpenDialog_GetOptions(d, &o);
-    IFileOpenDialog_SetOptions(d, o | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
-    if (!folders) IFileOpenDialog_SetFileTypes(d, 2, ((COMDLG_FILTERSPEC[]){ { L"Music", L"*.flac;*.wav;*.wave;*.aif;*.aiff;*.aifc;*.dsf;*.dff;*.m4a;*.mp3;*.aac;*.wma" }, { L"All files", L"*.*" } }));
-    IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : L"Add music");
-    if (SUCCEEDED(IFileOpenDialog_Show(d, win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
+    IFileOpenDialog_SetOptions(d, o | (what == PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (what == PICK_PICTURE) IFileOpenDialog_SetFileTypes(d, 1, (&(COMDLG_FILTERSPEC){ L"Pictures", L"*.jpg;*.jpeg;*.png" }));
+    else if (!folders) IFileOpenDialog_SetFileTypes(d, 2, ((COMDLG_FILTERSPEC[]){ { L"Music", L"*.flac;*.wav;*.wave;*.aif;*.aiff;*.aifc;*.dsf;*.dff;*.m4a;*.mp3;*.aac;*.wma" }, { L"All files", L"*.*" } }));
+    IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : what == PICK_PICTURE ? L"Choose a cover" : L"Add music");
+    if (SUCCEEDED(IFileOpenDialog_Show(d, what == PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
         for (DWORD i = 0; i < n; i++) {
             IShellItem *it;
             wchar_t *p;
@@ -1114,7 +1116,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_STATUS: on_status((char *)lp); free((char *)lp); return 0;
     case WM_APP_PEERS: panel_peers((char *)lp); free((char *)lp); redraw(); return 0;
     case WM_APP_ERROR: message((wchar_t *)lp); free((wchar_t *)lp); return 0;
-    case WM_APP_COVER: redraw(); keys_tell(); return 0;
+    case WM_APP_COVER: redraw(); if (tidy_win) InvalidateRect(tidy_win, NULL, FALSE); keys_tell(); return 0;
     case WM_APP_READ: read_here((added *)lp, wp); return 0;
     case WM_APP_ADDED: added_here((added *)lp); return 0;
     case WM_APP_SHELF: covers_news((news *)lp); redraw(); return 0;
