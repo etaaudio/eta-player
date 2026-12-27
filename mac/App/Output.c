@@ -37,11 +37,13 @@ static struct {
     _Atomic bool other;         /* the song due has another format */
     uint8_t mark;
     eta_phys q;                 /* what the device gets: the song's own (p, rate), or what C makes of it */
-    uint32_t out;
+    uint32_t out, only;
 } S;
 static conv C;                  /* C.h: it converts */
 static _Atomic bool convert;   /* the user wants to hear what the device can't take as it is, */
 static _Atomic int loud = 100;   /* and at this volume */
+static _Atomic uint32_t only;   /* 48000: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it that way. 0: whatever it says */
+static bool barred(uint32_t rate) { return only && rate != only; }
 static _Atomic uint32_t to_rate; static _Atomic int to_bits;   /* for the window; 0: nothing is converted */
 static _Atomic bool whole;     /* C.whole: at full volume it is as it was */
 
@@ -81,7 +83,7 @@ static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr
 static void begin(eta_phys p, uint32_t rate)
 {
     conv_close(&C);
-    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false;
+    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false; S.only = only;
     S.lead = (int32_t)(rate / 5);
     S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
 }
@@ -126,7 +128,7 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
     }
 }
 /* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || (C.h ? !convert : turned()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static bool over(void) { return quit || S.only != only || (C.h ? !convert : turned()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100); }
@@ -363,11 +365,14 @@ static bool play(void)
 /* The song in another form, the nearest that the device takes. false: it takes none of them. */
 static bool converted(eta_phys p, uint32_t rate)
 {
-    static struct { eta_phys p, q; uint32_t rate, out; } last;   /* what worked is tried first */
+    static struct { eta_phys p, q; uint32_t rate, out, only; } last;   /* what worked is tried first */
+    if (last.only != only) last.rate = 0;
+    last.only = only;
     for (int i = last.rate == rate && last.p == p ? -1 : 0; !quit; i++) {
         eta_phys q = last.q;
         uint32_t out = last.out;
         if (i >= 0 && !conv_try(rate, i, &q, &out)) return false;
+        if (barred(out)) continue;
         if (!begin_as(p, rate, q, out) || !play()) continue;
         last.p = p; last.q = q; last.rate = rate; last.out = out;
         return true;
@@ -411,6 +416,7 @@ static void *answers(void *arg)
             convert = on;
             strcpy(r, "{\"ok\":true}");
         } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); loud = v < 0 ? 0 : v > 100 ? 100 : v; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
         else command(line, r, sizeof r - 1);
         strcat(r, "\n");
         if (write(1, r, strlen(r)) < 0) break;
@@ -445,11 +451,12 @@ int out_process(const char *uid)
         idle = 0;
         bool dop = is_dop(), full = !turned(), by_c = convert && !dop;
         if (by_c && song_bits(p) <= 24 && converted(p, r)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
-        if (full && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (play()) continue; }
+        if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (play()) continue; }
         if (by_c && song_bits(p) > 24 && converted(p, r)) continue;
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
         else if (dop) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s is set to %g kHz only", dev, only / 1000.0);
         else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
         pthread_mutex_lock(&turn);
         bool still = player_want(&p2, &r2) && p2 == p && r2 == r;   /* else the user went on meanwhile */

@@ -52,6 +52,27 @@ static void name_by_id(const wchar_t *id, wchar_t *out, int cap)
     if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(e, id, &d))) { wchar_t n[200]; if (name_of(d, n, N(n))) lstrcpynW(out, n, cap); IMMDevice_Release(d); }
     IMMDeviceEnumerator_Release(e);
 }
+/* HDMI or DisplayPort. */
+static bool is_screen(const wchar_t *id)
+{
+    IMMDevice *d;
+    IPropertyStore *s;
+    PROPVARIANT v;
+    bool yes = false;
+    IMMDeviceEnumerator *e = out_is_asio(id) ? NULL : devices();
+    if (!e) return false;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(e, id, &d))) {
+        if (SUCCEEDED(IMMDevice_OpenPropertyStore(d, STGM_READ, &s))) {
+            PropVariantInit(&v);
+            yes = SUCCEEDED(IPropertyStore_GetValue(s, &PKEY_AudioEndpoint_FormFactor, &v)) && v.vt == VT_UI4 && v.ulVal == DigitalAudioDisplayDevice;
+            PropVariantClear(&v);
+            IPropertyStore_Release(s);
+        }
+        IMMDevice_Release(d);
+    }
+    IMMDeviceEnumerator_Release(e);
+    return yes;
+}
 static void add_out(outs *o, const wchar_t *id, const wchar_t *name, bool can)
 {
     if (o->n == N(o->d) || wcsstr(name, L"(ETA)") || !wcscmp(name, L"ETA Direct")) return;   /* ETA's own lead to the receiver */
@@ -117,11 +138,13 @@ static struct {
     volatile bool other;        /* the song due has another format */
     uint8_t mark;
     eta_phys q;                 /* what the device gets: the song's own (p, rate), or what C makes of it */
-    uint32_t out;
+    uint32_t out, only;
 } S;
 static conv C;                  /* C.h: it converts */
 static volatile bool convert;   /* the user wants to hear what the device can't take as it is, */
 static volatile int loud = 100;   /* and at this volume */
+static volatile uint32_t only;   /* 48000: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it that way. 0: whatever it says */
+static bool barred(uint32_t rate) { return only && rate != only; }
 static volatile uint32_t to_rate; static volatile int to_bits;   /* for the window; 0: nothing is converted */
 static volatile bool whole;     /* C.whole: at full volume it is as it was */
 
@@ -149,7 +172,7 @@ static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr
 static void begin(eta_phys p, uint32_t rate)
 {
     conv_close(&C);
-    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false;
+    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false; S.only = only;
     S.lead = (int32_t)(rate / 5);
     S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
 }
@@ -194,7 +217,7 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
     }
 }
 /* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || (C.h ? !convert : turned()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static bool over(void) { return quit || S.only != only || (C.h ? !convert : turned()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100); }
@@ -438,12 +461,15 @@ out:
 /* The song in another form, the nearest that the device takes. false: it takes none of them. */
 static bool converted(eta_phys p, uint32_t rate, bool by_asio)
 {
-    static struct { eta_phys p, q; uint32_t rate, out; } last;   /* what worked is tried first */
+    static struct { eta_phys p, q; uint32_t rate, out, only; } last;   /* what worked is tried first */
+    if (last.only != only) last.rate = 0;
+    last.only = only;
     refused = 0;
     for (int i = last.rate == rate && last.p == p ? -1 : 0; !quit; i++) {
         eta_phys q = last.q;
         uint32_t out = last.out;
         if (i >= 0 && !conv_try(rate, i, &q, &out)) return false;
+        if (barred(out)) continue;
         if (out == refused || !begin_as(p, rate, q, out) || !(by_asio ? asio_play() : wasapi_play())) continue;
         last.p = p; last.q = q; last.rate = rate; last.out = out;
         return true;
@@ -487,6 +513,7 @@ static DWORD WINAPI answers(void *arg)
             convert = on;
             strcpy(r, "{\"ok\":true}");
         } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); loud = v < 0 ? 0 : v > 100 ? 100 : v; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
         else command(line, r, sizeof r - 1);
         strcat(r, "\n");
         if (!WriteFile(out, r, (DWORD)strlen(r), &k, NULL)) break;
@@ -524,11 +551,12 @@ int out_process(const wchar_t *id)
         if (!due) { pump(20); continue; }
         bool dop = is_dop(), dsd = dop || p == ETA_PHYS_DSD32, full = !turned(), by_c = convert && !dsd;
         if (by_c && song_bits(p) <= 24 && converted(p, r, by_asio)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
-        if (full && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (by_asio ? asio_play() : wasapi_play()) continue; }
+        if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (by_asio ? asio_play() : wasapi_play()) continue; }
         if (by_c && song_bits(p) > 24 && converted(p, r, by_asio)) continue;
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
         else if (dop) snprintf(why, sizeof why, "%s doesn't take DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
+        else if (barred(r) && !convert) snprintf(why, sizeof why, "%s is set to %g kHz only", dev, only / 1000.0);
         else snprintf(why, sizeof why, "%s doesn't take %d-bit / %g kHz in stereo", dev, song_bits(p), r / 1000.0);
         EnterCriticalSection(&turn);
         if (player_want(&p2, &r2) && p2 == p && r2 == r) {   /* else the user went on meanwhile */
@@ -546,6 +574,10 @@ int out_process(const wchar_t *id)
 
 bool out_here;
 wchar_t out_id[200], out_name[200];
+static bool screen;
+static const wchar_t *only_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"48 %ls", out_id); return k; }   /* each output has its own */
+bool out_only48(void) { return setting(only_key(), screen); }
+void out_set_only48(bool on) { set_setting(only_key(), on); }
 static CRITICAL_SECTION one;
 static HANDLE child, to_child, from_child;
 static char lost[600];
@@ -615,9 +647,10 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     }
     char turn_to[40];
     if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }   /* each command has its own thread: the one that comes last says what is set by then */
-    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12))) had = true;   /* it hears of it when it starts */
+    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
-    if (child && !had && setting(L"convert", 0)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
+    if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
+    if (child && !had && out_only48()) talk(10000, "play only 48000", all, sizeof all);
     if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the driver doesn't answer. Unplug the device and plug it in again, then press play.");
     if (child) snprintf(out, cap, "%s", all);
@@ -635,6 +668,7 @@ void out_choose(const wchar_t *id)   /* NULL: a receiver. The music stops: the n
     lstrcpynW(out_id, id ? id : L"", N(out_id));
     out_name[0] = 0;
     if (id) name_by_id(id, out_name, N(out_name));
+    screen = id && is_screen(id);
     out_here = id != NULL;
     set_setting_words(L"output", out_id);
 }
@@ -643,5 +677,5 @@ void out_start(void)
     InitializeCriticalSection(&one);
     setting_words(L"output", out_id, N(out_id));
     out_here = out_id[0];
-    if (out_here) name_by_id(out_id, out_name, N(out_name));
+    if (out_here) { name_by_id(out_id, out_name, N(out_name)); screen = is_screen(out_id); }
 }

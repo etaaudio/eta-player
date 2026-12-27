@@ -133,6 +133,17 @@ int main(int argc, char **argv)
     command("play stop", r, sizeof r);
     puts("ok   output: at full volume the converter keeps every sample");
 
+    /* a device that is only to get 48 kHz: what plays ends, and no other rate is asked for */
+    assert(!barred(44100));
+    start(a);
+    assert(!over());
+    only = 48000;
+    assert(over() && barred(44100) && barred(96000) && !barred(48000));
+    only = 0;
+    free(R.b);
+    command("play stop", r, sizeof r);
+    puts("ok   output: 48 kHz only");
+
     /* the whole second process, on a device that isn't there */
     snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
     assert(!system(cmd));

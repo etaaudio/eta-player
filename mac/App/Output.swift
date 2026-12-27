@@ -5,7 +5,7 @@ import Foundation
 
 final class Here: @unchecked Sendable {
     static let shared = Here()
-    struct Device: Equatable, Identifiable, Sendable { let id: String, name: String }
+    struct Device: Equatable, Identifiable, Sendable { let id: String, name: String; var screen = false }   // screen: on HDMI or DisplayPort
 
     private let one = NSLock()   // one command at a time; every call may wait, so none on the main thread
     private var out: Device?, child: Process?, to: Int32 = -1, from: Int32 = -1, lost = "", lostAt = 0
@@ -41,7 +41,9 @@ final class Here: @unchecked Sendable {
         return ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size).compactMap { o in
             var s = at(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput), n: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(o, &s, 0, nil, &n) == noErr, n > 0, let id = text(o, kAudioDevicePropertyDeviceUID), id != "com.etaaudio.device" else { return nil }
-            return Device(id: id, name: text(o, kAudioObjectPropertyName) ?? id)
+            var t = at(kAudioDevicePropertyTransportType), how: UInt32 = 0, four: UInt32 = 4
+            _ = AudioObjectGetPropertyData(o, &t, 0, nil, &four, &how)
+            return Device(id: id, name: text(o, kAudioObjectPropertyName) ?? id, screen: how == kAudioDeviceTransportTypeHDMI || how == kAudioDeviceTransportTypeDisplayPort)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -55,7 +57,8 @@ final class Here: @unchecked Sendable {
             if fresh, !launch() { return "ETA Player couldn't start its second process" }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
-            if UserDefaults.standard.bool(forKey: "convert"), fresh { _ = talk("play convert on", 10_000) }
+            if fresh, let out, Self.only48(out.id) { _ = talk("play only 48000", 10_000) }
+            if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
         }
@@ -63,6 +66,17 @@ final class Here: @unchecked Sendable {
 
     /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
     func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
+
+    /// This output gets nothing but 48 kHz. A screen may say that it takes 44.1 kHz too, and then is silent. Nothing tells, so a screen starts this way.
+    static func only48(_ id: String) -> Bool { UserDefaults.standard.dictionary(forKey: "only48")?[id] as? Bool ?? all().first { $0.id == id }?.screen ?? false }
+    func only48(_ on: Bool) {
+        one.withLock {
+            guard let out else { return }
+            var all = UserDefaults.standard.dictionary(forKey: "only48") ?? [:]
+            all[out.id] = on; UserDefaults.standard.set(all, forKey: "only48")
+            _ = talk("play only \(on ? 48000 : 0)")
+        }
+    }
 
     /// With Convert and Dither on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
     func setVolume() { one.withLock { _ = talk("play volume \(loud)") } }
