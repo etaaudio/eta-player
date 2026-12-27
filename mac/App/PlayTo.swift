@@ -31,7 +31,7 @@ struct HereCard: View {
     @AppStorage("volume") private var volume = 100.0
     @State private var rate = 0
     @State private var rates: [Int] = []
-    @State private var feed = Feed()
+    @ObservedObject private var cross = Crossfeed.shared
     @AppStorage("precise") private var precise = false
 
     var body: some View {
@@ -68,19 +68,13 @@ struct HereCard: View {
                     Picker("DSD Modulator", selection: Binding(get: { precise }, set: { on in precise = on; Task.detached { Here.shared.precise(on) } })) { Text("Standard").tag(false); Text("Precision").tag(true) }.labelsHidden().fixedSize()
                 }.help("Standard: 5th order. Precision: 7th order, with less noise near 20 kHz")
             }
-            if let id = p.here?.id {
-                CrossfeedRow(feed: Binding(get: { var f = feed; f.on = f.on && convert; return f }, set: { f in
-                    feed = f; f.keep(id)
-                    if f.on { converts() }
-                    Task.detached { Here.shared.crossfeed() }
-                }))
-            }
+            if p.here != nil { CrossfeedRow(feed: Crossfeed.shared.shown(convert)) }
             if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's own volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound it has to be at 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true || p.player?["to_dsd"] as? Int ?? 0 > 0 { Label("DSD goes as DoP. If you hear only faint noise, this device doesn't know DoP.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("Other programs have no sound on it until the music has stopped for 5 seconds. It stops when you quit ETA Player.").foregroundStyle(.secondary)
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; feed = Feed.of(id); try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
+        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; cross.load(id); try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
     }
 }
 

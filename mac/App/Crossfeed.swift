@@ -5,29 +5,89 @@ import SwiftUI
 private extension Color { static let calm = Color.accentColor, ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
 private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 Ω", 3: "1 kΩ", 4: "10 kΩ", 5: "100 kΩ", 6: "1 MΩ"]
 
+/// The crossfeed of the output in use, for its row in the receiver's place and for the window over the player.
+@MainActor final class Crossfeed: ObservableObject {
+    static let shared = Crossfeed()
+    @Published var feed = Feed()
+    @Published var open = false
+    private var id: String?
+    var from = CGPoint.zero   // the middle of its button, in the receiver
+
+    /// As it was last with this output.
+    func load(_ id: String) { self.id = id; let f = Feed.of(id); if f != feed { feed = f } }
+
+    /// Crossfeed needs Convert and Dither: it is off without it, and turns it on.
+    func shown(_ convert: Bool) -> Binding<Feed> {
+        Binding(get: { var f = self.feed; f.on = f.on && convert; return f }, set: { f in
+            guard let id = self.id else { return }
+            self.feed = f; f.keep(id)
+            Task.detached { if f.on, !convert { Here.shared.convert(true) }; Here.shared.crossfeed() }
+        })
+    }
+}
+
 struct CrossfeedRow: View {
     @Binding var feed: Feed
-    @State private var open = false
+    @ObservedObject private var c = Crossfeed.shared
 
     var body: some View {
         HStack(spacing: 8) {
             Text("Crossfeed")
             Spacer(minLength: 8)
-            Button { open.toggle() } label: {
+            Button { c.open.toggle() } label: {
                 HStack(spacing: 5) { Text(feed.mode.capitalized); Image(systemName: "slider.horizontal.3") }.foregroundStyle(.secondary).padding(.vertical, 3).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Set crossfeed").accessibilityLabel("Set crossfeed: \(feed.mode)")
-                .popover(isPresented: $open, arrowEdge: .leading) { CrossfeedWindow(feed: $feed) }
+                .onGeometryChange(for: CGPoint.self) { let f = $0.frame(in: .global); return CGPoint(x: f.midX, y: f.midY) } action: { c.from = $0 }
             Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }.help("For headphones: some of each side reaches the other ear, as from loudspeakers. DSD songs play without it")
+            .onDisappear { c.open = false }
+    }
+}
+
+/// The window, in the middle of the main player. It grows out of its button; a click beside it, ✕ or Esc sends it back.
+struct CrossfeedOver: View {
+    let receiver: CGPoint   // where the receiver begins, from the right end and the top
+    @ObservedObject private var c = Crossfeed.shared
+    @AppStorage("convert") private var convert = true
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var size = CGSize(width: 440, height: 490)
+
+    var body: some View {
+        GeometryReader { g in
+            let room = CGSize(width: g.size.width, height: max(g.size.height - 92, min(size.height + 16, g.size.height)))   // above the player, where that fits
+            let button = CGPoint(x: g.size.width - receiver.x + c.from.x, y: receiver.y + c.from.y), corner = CGPoint(x: (room.width - size.width) / 2, y: (room.height - size.height) / 2)
+            ZStack {
+                if c.open {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
+                    CrossfeedWindow(feed: c.shown(convert), close: { c.open = false }).modifier(Glass())
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                        .contentShape(Rectangle()).onTapGesture {}
+                        .transition(still ? .opacity : .scale(scale: 0.05, anchor: UnitPoint(x: (button.x - corner.x) / size.width, y: (button.y - corner.y) / size.height)).combined(with: .opacity))
+                }
+            }.frame(width: room.width, height: room.height).animation(.timingCurve(0.4, 0, 0.2, 1, duration: still ? 0.15 : 0.35), value: c.open)
+        }
+    }
+
+    private struct Glass: ViewModifier {
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }.shadow(color: .black.opacity(0.3), radius: 14, y: 4) }
+        }
     }
 }
 
 struct CrossfeedWindow: View {
     @Binding var feed: Feed
+    var close: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Toggle(isOn: $feed.on) { Text("Crossfeed").font(.headline).frame(maxWidth: .infinity, alignment: .leading) }.toggleStyle(.switch)
+            HStack(spacing: 12) {
+                Text("Crossfeed").font(.headline)
+                Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help("Close").accessibilityLabel("Close")
+            }
             Picker("Crossfeed", selection: Binding(get: { feed.mode }, set: { feed.pick($0) })) { ForEach(Feed.modes, id: \.self) { Text($0.capitalized).tag($0) } }.pickerStyle(.segmented).labelsHidden()
             if feed.mode == "resistor" {
                 ResistorDrawing(res: feed.res, src: feed.src, on: feed.on)

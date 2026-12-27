@@ -372,6 +372,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
             if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
+        .overlay { if !folded { CrossfeedOver(receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -389,7 +390,7 @@ struct ContentView: View {
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
     var receiver: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return Grow(open: panel, still: still, away: { show(false) }, done: { folded = !panel }) {
+        return Grow(open: panel, still: still, away: { if !Crossfeed.shared.open { show(false) } }, done: { folded = !panel }) {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
