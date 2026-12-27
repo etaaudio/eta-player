@@ -160,6 +160,8 @@ int menu(HWND h, const wchar_t *const *items, const int *ids, int n)
         t[k] = 0;
         AppendMenuW(m, MF_STRING | (ids[i] ? 0 : MF_GRAYED) | (ids[i] < 0 ? MF_CHECKED : 0), (UINT_PTR)abs(ids[i]), t);
     }
+    HBITMAP cd = tidy_mark(GetSystemMetrics(SM_CXMENUCHECK));
+    SetMenuItemInfoW(m, ID_TIDY, FALSE, &(MENUITEMINFOW){ .cbSize = sizeof(MENUITEMINFOW), .fMask = MIIM_BITMAP, .hbmpItem = cd });   /* only in the menu of folders */
     POINT p;
     GetCursorPos(&p);
     if (h == win && V.ring && V.focus_id)   /* opened with the keyboard: at what has it */
@@ -171,6 +173,7 @@ int menu(HWND h, const wchar_t *const *items, const int *ids, int n)
     SetForegroundWindow(h);
     int r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
     DestroyMenu(m);
+    DeleteObject(cd);
     PostMessageW(h, WM_NULL, 0, 0);
     return r;
 }
@@ -734,6 +737,7 @@ static void folders(void)
     if (n) { t[k] = NULL; ids[k++] = 0; t[k] = lib->nmissing ? L"Remove from Library (some can't be read now)" : L"Remove from Library"; ids[k++] = 0; }
     static wchar_t names[30][300];
     for (int i = 0; i < n && k < 40 && i < 30; i++) { t[k] = wide(lib->folders[i], names[i], 300); ids[k++] = 10 + i; }
+    if (tidy_there()) { t[k] = NULL; ids[k++] = 0; t[k] = L"Tidy Up Library (Beta)\u2026"; ids[k++] = ID_TIDY; }
     int r = menu(win, t, ids, k);
     if (r == 1) {
         char **p = NULL;
@@ -742,6 +746,7 @@ static void folders(void)
         free(p);
     } else if (r == 2) library_look(LOOK_CHANGED);
     else if (r == 3) library_look(LOOK_EVERYTHING);
+    else if (r == ID_TIDY) tidy_show();
     else if (r >= 10 && lib && r - 10 < lib->nfolders) { char *f = _strdup(lib->folders[r - 10]); if (f) { library_remove(f); remove_rows(gone_folder, f); free(f); } }
 }
 static void add_menu(void)
@@ -770,6 +775,7 @@ static void row_menu(int i)
 
 void press_id(view *v, int id, int arg, bool again)
 {
+    if (id >= ID_TIDY) { tidy_press(id, arg); return; }
     if (id >= ID_SMALL) { small_press(id); return; }
     if (id >= ID_PANEL) { panel_click(v, id, arg); return; }
     if (id >= ID_COVERS) { covers_click(v, id, arg, again); return; }
@@ -1085,6 +1091,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else DestroyWindow(h);
         return 0;
     case WM_DESTROY:
+        tidy_end();
         out_close();
         tray(NIM_DELETE, NULL, NULL);
         PostQuitMessage(0);
