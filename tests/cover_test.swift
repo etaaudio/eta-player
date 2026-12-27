@@ -21,7 +21,9 @@ import AppKit
         func frame(_ id: String, _ b: [UInt8]) -> [UInt8] { Array(id.utf8) + be(b.count) + [0, 0] + b }
         func dsf(_ frames: [UInt8]) -> SongTags {
             let n = frames.count, size = [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }
-            let file = Array("DSD ".utf8) + [UInt8](repeating: 0, count: 16) + [80, 0, 0, 0, 0, 0, 0, 0] + Array("fmt ".utf8) + [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1] + [UInt8](repeating: 0, count: 19) + Array("ID3".utf8) + [3, 0, 0] + size + frames
+            let parts: [[UInt8]] = [Array("DSD ".utf8), [UInt8](repeating: 0, count: 16), [80, 0, 0, 0, 0, 0, 0, 0], Array("fmt ".utf8),   // as one sum, older Swift gave up type-checking it
+                                    [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1], [UInt8](repeating: 0, count: 19), Array("ID3".utf8), [3, 0, 0], size, frames]
+            let file = Array(parts.joined())
             let u = FileManager.default.temporaryDirectory.appendingPathComponent("eta-cover-test-\(getpid()).dsf")
             try! Data(file).write(to: u); defer { try? FileManager.default.removeItem(at: u) }
             return SongTags(u, picture: true)!

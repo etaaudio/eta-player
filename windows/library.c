@@ -795,6 +795,79 @@ static int by_count(const void *a, const void *b)
     return x->count != y->count ? y->count - x->count : strcmp(x->label, y->label);
 }
 
+/* The artists meant by what is typed after the filters, up to three: "bgees" and "be gees" suggest artist:"Bee Gees". Once the whole name is there it stays
+ * suggested while more is typed, which is kept: "bee gees stayin" is artist:"Bee Gees" stayin. */
+typedef struct { char typed[9][1100]; size_t end[9]; int n; bool all; } typing;
+static int artist_fit(const typing *t, const char *name, int *words)   /* the rank, and how many of the words are the name; -1: not meant */
+{
+    for (int i = t->n; i-- > 0;) {
+        int r = eta_name_fit((const uint8_t *)name, strlen(name), (const uint8_t *)t->typed[i], strlen(t->typed[i]));
+        if (!r || (r > 0 && t->all && i == t->n - 1)) { *words = i; return r; }
+    }
+    return -1;
+}
+static void count_artist(tally *t, struct block **mem, int nth, const typing *ty, const char *name)
+{
+    char p[1100], cut[100];
+    int k;
+    if (strlen(name) >= sizeof cut || strchr(name, '"')) return;
+    snprintf(cut, sizeof cut, "%s", name);
+    plain_text(cut, p, sizeof p);
+    if (artist_fit(ty, p, &k) >= 0) count(t, mem, nth, p, cut, cut);
+}
+static int artist_hints(const char *q, const shelf *all, order o, hint *out, int cap)
+{
+    typing ty = { .n = 0 };
+    char head[400], cut[400], p[1100];
+    size_t from = (size_t)search_boxes(q), at = from;
+    snprintf(head, sizeof head, "%.*s", (int)from, q);
+    plain_text(head, p, sizeof p);
+    if (!q[from] || strstr(p, "artist:")) return 0;
+    while (q[at] && ty.n < 8) {
+        at += word_at(q + at);
+        unquote(q + from, at - from, cut, sizeof cut);
+        plain_text(cut, ty.typed[ty.n], sizeof ty.typed[0]);
+        ty.end[ty.n++] = at;
+    }
+    ty.all = !q[at];
+    tally t = { 0 };
+    struct block *mem = NULL;
+    album **row;
+    search s = search_parse(head);
+    int many = search_row(&s, all, o, &row), n = 0, most = 0, rank[3];
+    for (int i = 0; i < many; i++) {
+        const album *a = row[i];
+        count_artist(&t, &mem, i, &ty, a->artist);
+        for (int j = 0; j < a->n; j++) if (!j || strcmp(a->songs[j]->artist, a->songs[j - 1]->artist)) count_artist(&t, &mem, i, &ty, a->songs[j]->artist);
+    }
+    if (cap > 3) cap = 3;
+    for (size_t i = 0; i < t.m.cap; i++) if (t.m.k[i]) {
+        const counted *c = t.m.v[i];
+        int k, r, to;
+        plain_text(c->label, p, sizeof p);
+        r = artist_fit(&ty, p, &k);
+        if (k < most) continue;
+        if (k > most) { most = k; n = 0; }
+        for (to = n; to > 0; to--) {   /* the best first, then those with the most albums */
+            const hint *b = &out[to - 1];
+            char than[120];
+            snprintf(than, sizeof than, strchr(c->label, ' ') ? "artist:\"%s\"" : "artist:%s", c->label);
+            if (rank[to - 1] != r ? rank[to - 1] < r : b->count != c->count ? b->count > c->count : strcmp(b->label, than) < 0) break;
+        }
+        if (to >= cap) continue;
+        if (n < cap) n++;
+        for (int j = n - 1; j > to; j--) { out[j] = out[j - 1]; rank[j] = rank[j - 1]; }
+        hint *h = &out[to];
+        *h = (hint){ .field = F_ARTIST, .count = c->count, .note = "Albums by this artist" };
+        rank[to] = r;
+        snprintf(h->label, sizeof h->label, strchr(c->label, ' ') ? "artist:\"%s\"" : "artist:%s", c->label);
+        snprintf(h->query, sizeof h->query, "%.150s%s %.140s", head, h->label, q + ty.end[k]);
+    }
+    free(row); map_free(&t.m);
+    while (mem) { struct block *b = mem->next; free(mem); mem = b; }
+    return n;
+}
+
 int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
 {
     size_t at = 0, last = 0;
@@ -808,6 +881,7 @@ int search_hints(const char *q, const shelf *all, order o, hint *out, int cap)
     int f = field_of(open);
     if (f < 0) {
         size_t l = strlen(open);
+        if (!strchr(open, ':')) n = artist_hints(q, all, o, out, cap);
         for (size_t i = 0; i < NEL(FIELDS) && n < cap; i++) {
             char name[20];
             bare(FIELDS[i].name, name, sizeof name);
