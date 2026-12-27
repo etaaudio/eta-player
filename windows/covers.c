@@ -232,7 +232,7 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     if (fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one */
     if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));
-    if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d", W(a->title), W(a->artist), k + 1, nshown); }
+    if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d%ls", W(a->title), W(a->artist), k + 1, nshown, a != playing_album() ? L"" : paused ? L", paused" : L", playing"); }
 }
 
 /* Genre, tempo, the cover's colour and year. */
@@ -377,7 +377,9 @@ static void song_row(view *v, const album *a, int i, box b, const search *s, boo
     float f = fits ? 1 : 0.4f, r = b.x + b.w;
     wchar_t len[16] = L"";
     if (g->seconds > 0) mmss(g->seconds, len);
-    spot_add(v, b, C_SONG, i, ROLE_ROW, F(L"%ls, %ls", W(g->title), W(g->artist)))->on = song_pick == i;
+    spot *q = spot_add(v, b, C_SONG, i, ROLE_ROW, F(L"%ls, %ls", W(g->title), W(g->artist)));
+    q->on = song_pick == i;
+    if (now) { size_t n = wcslen(q->name), most = N(q->name) - N(L", playing"); wcscpy(q->name + (n < most ? n : most), paused ? L", paused" : L", playing"); }   /* a long name makes room for it */
     bool hot = is_hot(v, C_SONG, i);
     if (hot || song_pick == i) round_box(v, at(b.x - 14, b.y + 1, b.w + 28, b.h - 2), 8, fg(song_pick == i ? 0.16f : 0.06f)); else if (i) fill(v, at(b.x + 40, b.y, b.w - 40, 1), fg(0.08f));
     if (now) icon(v, b.x + 13, b.y + b.h / 2, paused ? 0xE769 : 0xE767, 15, fg(1)); else text(v, at(b.x - 6, b.y, 32, b.h), F(L"%d", g->track ? g->track : i + 1), 14, REGULAR, RIGHT, fg(0.6f * f));
@@ -487,7 +489,12 @@ void covers_draw(view *v, box b, float below)
         }
     clip_pop(v);
     float y = b.y + flow;
-    text(v, at(28, y, b.w - 56, 30), W(a->title), 21, BOLD, CENTRE, fg(1));
+    if (a == playing_album()) {   /* the icon stands before the title, which stays in the middle as long as there is room for both */
+        const wchar_t *t = W(a->title);
+        float x = fmaxf((b.w - text_width(t, 21, BOLD)) / 2, 56);
+        icon(v, x - 18, y + 16, paused ? 0xE769 : 0xE767, 17, fg(1));
+        text(v, at(x, y, b.w - 28 - x, 30), t, 21, BOLD, LEFT, fg(1));
+    } else text(v, at(28, y, b.w - 56, 30), W(a->title), 21, BOLD, CENTRE, fg(1));
     artist_name(v, a, at(28, y + 29, b.w - 56, 24), 17, CENTRE);
     facts_line(v, a, at(28, y + 54, b.w - 56, 20), 13, REGULAR, CENTRE);
     if (lo >= 0) {
