@@ -89,15 +89,14 @@ void icon(view *v, float x, float y, wchar_t code, float size, ink c);   /* its 
 typedef struct picture picture;
 picture *cover(const char *song, double changed, bool large, bool *none);
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
+bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (glow.h), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
 bool cover_look(const char *song, uint8_t px[24 * 24 * 4]);      /* shrunk, for look_of; for a thread */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
-ink picture_edge(picture *p);   /* the mean colour along its edge */
 void lean_fill(view *v, lean l, ink c);
 void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
-void lean_ring(view *v, lean out, lean in, ink c);                    /* what is between the two */
 #define GLOW_ROOM 0.15f                                               /* on each side, for a square of 1 */
 void lean_glow(view *v, lean l, bool turned, ink c);                  /* a blurred square; l: with that room around it. turned: as far as covers turn, always the same */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */

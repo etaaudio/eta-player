@@ -1,5 +1,6 @@
 /* Direct2D, DirectWrite and WIC: see draw.h. SPDX-License-Identifier: MIT */
 #include "draw.h"
+#include "glow.h"
 static const IID DWRITE_FACTORY = { 0xb859ee5a, 0xd838, 0x4b5b, { 0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48 } };   /* mingw's libraries have none */
 #include "LibraryCore.h"
 #include "library.h"
@@ -253,7 +254,6 @@ struct picture {
     int side, state, w, h;
     unsigned used;
     uint8_t *px;   /* premultiplied BGRA */
-    ink edge;        /* picture_edge()'s, once it has been asked for */
     struct { unsigned target; ID2D1Bitmap *b; } on[2];   /* the large window's and the small player's */
 };
 static picture *pics[720];
@@ -413,6 +413,17 @@ bool cover_hue(const char *song, double changed, double *hue)
     return ok;
 }
 
+bool cover_second(const char *song, double changed, double *main, float c[3], bool *two)
+{
+    bool none;
+    picture *p = cover(song, changed, false, &none);
+    *two = false;
+    if (!p) { if (none) *main = -1; return none; }
+    int side = p->w < p->h ? p->w : p->h;
+    *two = glow_second(p->px + 4 * ((size_t)((p->h - side) / 2) * (size_t)p->w + (size_t)((p->w - side) / 2)), side, p->w * 4, 2, main, c);
+    return true;
+}
+
 static ID2D1Bitmap *bitmap(view *v, picture *p)
 {
     int at = 0;
@@ -437,12 +448,6 @@ void draw_picture(view *v, picture *p, box to, float alpha)
 
 static float lean_height(lean l, float x) { return l.right - l.left < 0.01f ? l.hl : l.hl + (l.hr - l.hl) * (x - l.left) / (l.right - l.left); }
 static float lean_place(lean l, float x) { return (x - l.left) * l.hr / ((x - l.left) * l.hr + (l.right - x) * l.hl); }   /* in the picture, 0 to 1: the nearer edge has more room */
-static void four_in(ID2D1GeometrySink *k, lean l)
-{
-    ID2D1GeometrySink_BeginFigure(k, ((D2D1_POINT_2F){ l.left, l.y - l.hl / 2 }), D2D1_FIGURE_BEGIN_FILLED);
-    ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.right, l.y - l.hr / 2 })); ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.right, l.y + l.hr / 2 })); ID2D1GeometrySink_AddLine(k, ((D2D1_POINT_2F){ l.left, l.y + l.hl / 2 }));
-    ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
-}
 static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D1_POINT_2F d, ID2D1Brush *with_)
 {
     ID2D1PathGeometry *g = NULL;
@@ -453,18 +458,6 @@ static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D
         ID2D1GeometrySink_AddLine(k, b); ID2D1GeometrySink_AddLine(k, c); ID2D1GeometrySink_AddLine(k, d);
         ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
         if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with_, NULL);
-        ID2D1GeometrySink_Release(k);
-    }
-    ID2D1PathGeometry_Release(g);
-}
-void lean_ring(view *v, lean out, lean in, ink c)
-{
-    ID2D1PathGeometry *g = NULL;
-    ID2D1GeometrySink *k = NULL;
-    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return;
-    if (SUCCEEDED(ID2D1PathGeometry_Open(g, &k))) {   /* filled only where the two don't both lie */
-        four_in(k, out); four_in(k, in);
-        if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with(v, c), NULL);
         ID2D1GeometrySink_Release(k);
     }
     ID2D1PathGeometry_Release(g);
@@ -486,20 +479,6 @@ void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom)
         ID2D1LinearGradientBrush_Release(g);
     }
     ID2D1GradientStopCollection_Release(c);
-}
-/* The mean colour along the edge of the square that is shown. */
-ink picture_edge(picture *p)
-{
-    if (p->edge.a > 0 || !p->px) return p->edge.a > 0 ? p->edge : grey(0.24f, 1);
-    int side = p->w < p->h ? p->w : p->h, x0 = (p->w - side) / 2, y0 = (p->h - side) / 2, deep = side / 25 > 1 ? side / 25 : 1;
-    double sum[3] = { 0 }, n = 0;
-    for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) {
-        if (y >= deep && y < side - deep && x == deep && side > 2 * deep) x = side - deep;   /* over the inside */
-        const uint8_t *q = p->px + 4 * ((size_t)(y0 + y) * (size_t)p->w + (size_t)(x0 + x));
-        for (int i = 0; i < 3; i++) sum[i] += q[i];
-        n++;
-    }
-    return p->edge = rgba((float)(sum[2] / n / 255), (float)(sum[1] / n / 255), (float)(sum[0] / n / 255), 1);
 }
 /* In upright columns that end where the screen's own do: each is as high as the picture is there, so the edges are smooth, and none overlaps the next. */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)

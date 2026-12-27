@@ -1,6 +1,7 @@
 /* The library: a row of covers to flick through, the slab of glass that is all of it, an album by itself, and the search bubble (the Mac's eta-library).
  * SPDX-License-Identifier: MIT */
 #include "app.h"
+#include "glow.h"
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
@@ -198,6 +199,11 @@ bool covers_artist(const char *name)
 
 /* The colour of the cover you stopped at, so that nothing flashes while you scroll. */
 static look ground = { -1, 0.5, false };
+static ink floor_of(look l)
+{
+    double h = l.known ? l.hue : -1;
+    return hsv(h < 0 ? 0 : h, h < 0 ? 0 : dark ? 0.75 : 0.34, dark ? h < 0 ? 0.16 : 0.26 : 0.92);
+}
 ink covers_floor(void)
 {
     static glide g;
@@ -206,8 +212,7 @@ ink covers_floor(void)
     const album *a = opened() ? opened() : here();
     if (a && strcmp(a->id, id)) { snprintf(id, sizeof id, "%s", a->id); at_since = now_s(); }
     if (a && (now_s() - at_since >= 0.3 || !g.set)) ground = a->l; else if (a) go_on();
-    double h = ground.known ? ground.hue : -1;
-    return glide_to(&g, hsv(h < 0 ? 0 : h, h < 0 ? 0 : dark ? 0.75 : 0.34, dark ? h < 0 ? 0.16 : 0.26 : 0.92), 0, 0.8);
+    return glide_to(&g, floor_of(ground), 0, 0.8);
 }
 
 /* A colour as Windows would name it: clear steps round the wheel, not a rainbow. */
@@ -278,20 +283,27 @@ static void plain_cover(view *v, const album *a, box b, float squeeze)   /* one 
     para(v, b.x + b.w * 0.08f, b.y + (b.h + h) / 2 - b.h * 0.02f, b.w * 0.84f, W(a->artist), b.h * 0.055f, REGULAR, CENTRE, 2, grey(1, 0.7f));
 }
 
-/* The highlight of the album that plays: the inverse of what it lies on, moved towards white or black as far as it takes to stand out from that, by a contrast of 3. */
-static float light_of(ink c) { return 0.2126f * powf(c.r, 2.2f) + 0.7152f * powf(c.g, 2.2f) + 0.0722f * powf(c.b, 2.2f); }
-static float towards(ink c, ink from, bool white)   /* how far, 0 to 1; more than 1: not even white or black would do */
+/* The glow of the album that plays, soft: its cover's other colour. Chosen once for as long as the album plays, and comes up gently if its cover has yet to be read. */
+static ink shine(const album *a)
 {
-    float l = light_of(from) + 0.05f, least = white ? l * 3 : l / 3, low = 0, high = 1;
-#define ENOUGH(t) (white ? light_of(mix(c, grey(1, 1), t)) + 0.05f >= least : light_of(mix(c, grey(0, 1), t)) + 0.05f <= least)
-    if (ENOUGH(0)) return 0;
-    if (!ENOUGH(1)) return 2;
-    for (int i = 0; i < 16; i++) { float t = (low + high) / 2; if (ENOUGH(t)) high = t; else low = t; }
-#undef ENOUGH
-    return high;
+    static char id[2300];
+    static double changed, main, since;
+    static float second[3];
+    static bool two, is;
+    static glide g;
+    const song *s = a->songs[0];
+    if (strcmp(id, a->id) || changed != s->changed) { snprintf(id, sizeof id, "%s", a->id); changed = s->changed; is = g.set = false; since = 0; }
+    if (!is) {
+        main = a->l.known ? a->l.hue : 2;
+        is = cover_second(s->path, s->changed, &main, second, &two);
+        if (!is) { since = now_s(); return grey(0, 0); }
+    }
+    ink f = floor_of(ground);
+    float c[3], back[3] = { f.r, f.g, f.b }, there = still ? 1 : (float)fmin((now_s() - since) / 0.25, 1);
+    if (there < 1) go_on();
+    glow_colour(main, two ? second : NULL, back, dark, c);
+    return fade(glide_to(&g, rgba(c[0], c[1], c[2], 1), 0, 0.8), 0.6f * there);   /* on its way together with the background */
 }
-static ink inverse(ink of, bool white) { ink c = rgba(1 - of.r, 1 - of.g, 1 - of.b, 1); return mix(c, grey(white ? 1 : 0, 1), fminf(towards(c, of, white), 1)); }
-static ink line_on(ink cover_) { ink c = rgba(1 - cover_.r, 1 - cover_.g, 1 - cover_.b, 1); return inverse(cover_, towards(c, cover_, true) <= towards(c, cover_, false)); }
 
 /* A square of `size` in the middle of x, y, turned; half 0.5: the square itself, more or less: one around it or in it, turned with it. */
 static lean leaning(float x, float y, float size, float tilt, float half)
@@ -310,7 +322,6 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     picture *p = cover(s->path, s->changed, fabs(d) < 2.5, &none);
     if (!p && fabs(d) < 2.5) p = cover(s->path, s->changed, false, &none);
     bool plays = a == playing_album();
-    ink shine = plays ? inverse(floor_, dark) : floor_;
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
     bool turned = !still && fabsf(c) >= 1;
@@ -319,18 +330,12 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     lean_floor(v, l, 0, 2 + refl, floor_, floor_);
     if (p) draw_lean(v, p, l, 2, refl, 0.28f);
     lean_floor(v, l, 2, refl, fade(floor_, 0.2f), floor_);
-    if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), turned, shine);
+    if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), turned, shine(a));
     if (p) draw_lean(v, p, l, 0, 0, 1);
     else if (fabsf(tilt) < 0.01f) plain_cover(v, a, at(left, my - size / 2, right - left, size), 1);
     else lean_fill(v, l, grey(0.24f, 1));
     if (!plays && fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one, and on the one that plays */
     if (!p && fabsf(tilt) >= 0.01f) icon(v, (left + right) / 2, my, 0xEC4F, size * 0.2f, grey(1, 0.5f));
-    if (plays) {   /* its frame, and a line in that, which reaches under it so that nothing shows between them */
-        float w = fmaxf(3 / side, 0.02f);
-        lean in = leaning(x, my, size, tilt, 0.5f - 1.5f * w);
-        lean_ring(v, leaning(x, my, size, tilt, 0.5f - 0.5f * w), in, line_on(p ? picture_edge(p) : grey(0.24f, 1)));
-        lean_ring(v, leaning(x, my, size, tilt, 0.5f + 48 / v->dpi / size), leaning(x, my, size, tilt, 0.5f - w), shine);   /* half a pixel more, or the picture would shine through at the edge */
-    }
     spot *q = spot_add(v, at(left, my - size / 2, right - left, size), C_COVER, k, ROLE_AREA, F(L"%ls, %ls", W(a->title), W(a->artist)));
     if (fabs(d) < 0.5) { q->role = ROLE_BUTTON; swprintf(q->name, N(q->name), L"%.70ls, %.50ls, %d of %d%ls", W(a->title), W(a->artist), k + 1, nshown, !plays ? L"" : paused ? L", paused" : L", playing"); }
 }
