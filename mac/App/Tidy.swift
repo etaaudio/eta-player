@@ -640,7 +640,6 @@ struct TidyItem: View {
         if MetaEngine.here != nil {
             Section {
                 Button { TidyWindow.shared.show(library, ground: ground) } label: { Label { Text("Tidy Up Library (Beta)…") } icon: { Image(nsImage: Self.mark) } }.labelStyle(.titleAndIcon)
-                Button { TidyWindow.shared.show(library, ground: ground, art: true) } label: { Label("Album Art…", systemImage: "photo") }.labelStyle(.titleAndIcon)
             }
         }
     }
@@ -665,8 +664,7 @@ struct TidyItem: View {
     static let shared = TidyWindow()
     private var window: NSWindow?, tidy: Tidy?, title: AnyCancellable?
 
-    func show(_ library: MusicLibrary, ground: AnyView, art: Bool = false) {
-        defer { if art { tidy?.open(.art) } }   // not while a step runs
+    func show(_ library: MusicLibrary, ground: AnyView) {
         if let window { window.makeKeyAndOrderFront(nil); return }
         guard let exe = MetaEngine.here else { return }
         let t = Tidy(exe), folders = library.folders
