@@ -634,11 +634,11 @@ static void sort_row(album **row, int n, order o)
 /* ---- search ---- */
 
 static const struct { const char *name, *key, *note; } FIELDS[] = {
-    [F_COLOUR] = { "Color", "color:", "Blue covers first, then blue in names" }, [F_GENRE] = { "Genre", "genre:", "Jazz, electronic and others you have" },
-    [F_YEAR] = { "Year", "year:", "A decade, or a year such as 1959" }, [F_TEMPO] = { "Tempo", "bpm:", "Slow to fast, or beats a minute" },
-    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist" }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD, 44.1 kHz or a type such as FLAC" },
-    [F_COMPOSER] = { "Composer", "composer:", "Albums with a composer's music" }, [F_ALBUM] = { "Album", "album:", "Only in album names" },
-    [F_TITLE] = { "Title", "title:", "Only in song titles" } };
+    [F_COLOUR] = { "Color", "color:", "Blue shows blue covers first, then names with blue" }, [F_GENRE] = { "Genre", "genre:", "Jazz, electronic or another genre you have" },
+    [F_YEAR] = { "Year", "year:", "A decade, or a year such as 1959" }, [F_TEMPO] = { "Tempo", "bpm:", "From slow to fast, or in beats per minute" },
+    [F_ARTIST] = { "Artist", "artist:", "Albums by an artist" }, [F_FORMAT] = { "Format", "format:", "DSD256, hi-res, CD, 44.1 kHz or a file type such as FLAC" },
+    [F_COMPOSER] = { "Composer", "composer:", "Albums with a composer's music" }, [F_ALBUM] = { "Album", "album:", "Search only album names" },
+    [F_TITLE] = { "Title", "title:", "Search only song titles" } };
 
 /* A quote's length at p, straight or curly; 0: none. */
 static int quote(const char *p) { return *p == '"' ? 1 : !strncmp(p, "\xE2\x80\x9C", 3) || !strncmp(p, "\xE2\x80\x9D", 3) ? 3 : 0; }

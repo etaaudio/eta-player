@@ -251,7 +251,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             }
         }
     }
-    static let noMusic = "There is no music in this folder that ETA Player can play."
+    static let noMusic = "ETA Player found no music it can play in this folder."
 
     func remove(_ ids: Set<Track.ID>) {
         if ids.isEmpty { return }
@@ -421,7 +421,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 960, minHeight: 560)
+        .frame(minWidth: 1040, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -492,7 +492,7 @@ struct ContentView: View {
                 Text("Playlist").tag(false); Text(browsing && library.opened != nil ? "Album" : "Library").tag(true)
             }.pickerStyle(.segmented).labelsHidden()
         }
-        if browsing {
+        if browsing, !library.inAlbum {
             if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
@@ -521,12 +521,12 @@ struct ContentView: View {
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.
     @ViewBuilder var way: some View {
         if folded {
-            if let d = p.here { Button { show(true) } label: { HerePill(name: d.name) }.buttonStyle(.plain).help("Plays to \(d.name)") }
-            else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver") }
+            if let d = p.here { Button { show(true) } label: { HerePill(name: d.name) }.buttonStyle(.plain).help("Music plays on \(d.name)") }
+            else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver's settings") }
         }
         else {
             Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
-                .buttonStyle(.plain).modifier(Round()).help("Hide the receiver").accessibilityLabel("Hide Receiver").padding(.trailing, 20 + scrollBar)
+                .buttonStyle(.plain).modifier(Round()).help("Close the settings").accessibilityLabel("Close Settings").padding(.trailing, 20 + scrollBar)
                 .modifier(Room(room: room, icons: Group { if let d = p.here { HerePill(name: d.name) } else { EtaPanel(p: p, pill: {}) } }))
         }
     }
@@ -616,7 +616,7 @@ struct ContentView: View {
         .overlay {
             if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
                 ContentUnavailableView("Drop music here", systemImage: "music.note.list",
-                                       description: Text("FLAC, ALAC, WAV, AIFF or CAF (DSF and DFF in beta): files or whole folders.\nEach track plays bit-perfect from RAM. MP3 and AAC play too."))
+                                       description: Text("Add songs or whole folders.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3 and AAC. DSF and DFF are in beta."))
             }
         }
         .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }
@@ -666,13 +666,13 @@ struct InstallBanner: View {
     var body: some View {
         let (title, text): (String, String) = switch parts.state {
         case .notInApplications: ("Move ETA Player to Applications",
-                                  "Drag it from the disk image to the Applications folder, then open it from there to finish installing.")
-        case .newerInstalled: ("A newer ETA is installed",
-                               "This copy of ETA Player is older than the ETA output and service on this Mac. Open the newer ETA Player, or download the latest, and delete this one.")
-        case .outdated: ("Update ETA's driver and service",
-                         "This ETA Player is newer than the ETA output on this Mac. Updating asks for your password; sound stops for a moment. Pairing and settings stay.")
-        default: ("Install ETA's driver and service",
-                  "ETA Player adds the ETA output to Sound settings, starts ETA's background service and installs the eta and eta-tui commands. It asks for your password once; sound stops for a moment.")
+                                  "Drag ETA Player from the disk image to the Applications folder. Then open it from there.")
+        case .newerInstalled: ("This copy of ETA Player is too old",
+                               "This Mac has newer ETA software. Open the newer ETA Player, or download the latest one. Then delete this copy.")
+        case .outdated: ("Finish updating ETA",
+                         "Press Update, then enter your Mac's password. The sound stops for a moment. Your pairing and settings stay.")
+        default: ("Finish installing ETA",
+                  "Press Install, then enter your Mac's password. The sound stops for a moment. This adds an ETA output to Sound settings, a background service, and the eta and eta-tui commands.")
         }
         HStack(alignment: .top, spacing: 12) {
             Tile(icon: "arrow.down")

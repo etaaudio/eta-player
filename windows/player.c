@@ -315,7 +315,7 @@ static void added_here(added *a)
     int albums = 0;
     loading--;
     for (int i = 0; i < a->n && albums < 2; i++) { album_id(a->s[i], other, sizeof other); if (!albums || strcmp(id, other)) { albums++; strcpy(id, other); } }
-    if (!a->n) message(a->folders ? L"There is no music in this folder that ETA Player can play." : L"ETA Player can't play this file.");
+    if (!a->n) message(a->folders ? L"ETA Player found no music it can play in this folder." : L"ETA Player can't play this file.");
     else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
         for (int i = 0; i < a->ndirs; i++) library_add(a->dirs[i]);
         if (albums == 1 && !a->files) { covers_open(id); browse(true); } else { add_songs(a->s, a->n); browse(false); }
@@ -420,7 +420,7 @@ static void on_player(const char *j)
     now_quality[0] = 0;
     if (jstr(pl, "error", w, N(w))[0]) swprintf(now_quality, N(now_quality), L"%ls", w);
     else if (pausing) wcscpy(now_quality, L"Pausing\u2026");
-    else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading into RAM\u2026");
+    else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
         bool cross = jbool(pl, "crossfeed");
@@ -546,7 +546,7 @@ static void playlist(view *v, box b)
         if (loading) { text(v, at(0, y + 60, v->w, 30), L"Loading playlist\u2026", 16, REGULAR, CENTRE, fg(0.6f)); return; }
         icon(v, v->w / 2, y + 24, 0xEC4F, 44, fg(0.5f));
         text(v, at(0, y + 62, v->w, 34), L"Drop music here", 22, BOLD, CENTRE, fg(1));
-        para(v, v->w / 2 - 260, y + 100, 520, L"FLAC, Apple Lossless, WAV or AIFF (DSF and DFF in beta): files or whole folders. Each track plays bit-perfect from RAM. MP3, AAC and WMA play too, decoded by Windows.", 14, REGULAR, CENTRE, 4, fg(0.6f));
+        para(v, v->w / 2 - 260, y + 100, 520, L"Add songs or whole folders. ETA Player plays FLAC, Apple Lossless, WAV, AIFF, MP3, AAC and WMA. DSF and DFF are in beta.", 14, REGULAR, CENTRE, 4, fg(0.6f));
         box a = at(v->w / 2 - 75, y + 176, 150, 34);
         spot_add(v, a, P_ADD, 1, ROLE_BUTTON, L"Add Music\u2026");
         round_box(v, a, 17, fg(is_hot(v, P_ADD, 1) ? 0.2f : 0.12f));
@@ -698,8 +698,8 @@ static void show(void)
 /* Inno Setup's uninstaller when ETA came from the installer, else the zip's uninstall.ps1 next to this exe. */
 static void uninstall(void)
 {
-    if (MessageBoxW(win, F(L"This removes %lsETA Direct, eta-send and its logon task, this PC's settings and ETA Player. "
-                           L"The receiver keeps its own pairing list.%ls\n\nUninstall ETA?", has_driver() ? L"Speakers (ETA), " : L"", has_driver() ? L" Test signing stays on." : L""),
+    if (MessageBoxW(win, F(L"This removes %lsETA Player, ETA Direct, eta-send, the task that starts it, and this PC's settings. "
+                           L"Your receiver keeps its list of paired computers.%ls\n\nUninstall ETA?", has_driver() ? L"Speakers (ETA), " : L"", has_driver() ? L" Test signing stays on." : L""),
                     L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
     wchar_t p[LONG_PATH], exe[LONG_PATH], args[LONG_PATH + 80];
     const wchar_t *pd = _wgetenv(L"ProgramData");
