@@ -280,7 +280,7 @@ static int disc_number(const char *p)
     return a == 'o' ? 1 : a == 'f' ? 4 : a != 't' ? 0 : b == 'w' ? 2 : 3;
 }
 /* Which disc a song is on, by its album's title or else its folder's name. 0: neither says. */
-static int disc_of(const song *s)
+int disc_of(const song *s)
 {
     int n = disc_number(s->album + eta_without_disc(s->album));
     if (n) return n;

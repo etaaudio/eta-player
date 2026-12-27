@@ -68,6 +68,7 @@ void shelf_free(shelf *s);
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);
+int disc_of(const song *s);   /* 0: not known */
 
 typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY, BY_ARTIST = ETA_BY_ARTIST, BY_DATE = ETA_BY_DATE } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);

@@ -123,6 +123,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_CAPTURECHANGED: if (S.down_id) { S.down_id = 0; small_redraw(); } return 0;
     case WM_KEYDOWN:
+        if ((wp == VK_RETURN || wp == VK_SPACE) && lp & 1 << 30) return 0;
         if (wp == 'M' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0) { small_show(false); return 0; }
         if (tab_key(&S, wp)) { small_redraw(); return 0; }
         if (wp == VK_SPACE) { play_pause(); return 0; }

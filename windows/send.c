@@ -127,6 +127,7 @@ void run_now(char *cmd)
     e[0] = 0;
     if (ask(cmd, r, sizeof r)) wcscpy(e, L"eta-send isn't running. It starts at logon: Task Scheduler, \"ETA sender\".");
     else if (!jbool(r, "ok") && !jstr(r, "error", e, N(e))[0]) wcscpy(e, L"failed");
+    if (!wcscmp(e, L"nothing is playing")) e[0] = 0;   /* it was stopped or ended just now: the window shows it with the next status */
     if (e[0]) {
         cmd[strcspn(cmd, "\t")] = 0;   /* `play files 3` without its paths */
         if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, name, N(name))) wcscpy(name, L"command");

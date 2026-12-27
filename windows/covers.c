@@ -23,6 +23,7 @@ static int song_pick = -1;
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
 static char *plays_path, *plays_title;
+static double plays_long;
 static lean plays_l;                     /* its cover, as it was just drawn */
 static double plays_d;                   /* how many places from the middle; NAN: not on screen */
 static float songs_at, page_at, page_tall, songs_tall;
@@ -52,7 +53,11 @@ static void find_copy(const song *s)
     int m = find(id);
     for (int j = 0; m >= 0 && j < lib->s->a[m].n; j++) {
         const song *o = lib->s->a[m].songs[j];
-        if (o->f.rate == s->f.rate && o->f.bits == s->f.bits && !strcmp(o->f.kind, s->f.kind) && fabs(o->seconds - s->seconds) <= 2 && same_words(o->title, s->title) && same_words(o->artist, s->artist)) { plays_a = m; plays_s = j; return; }
+        if (o->f.rate == s->f.rate && o->f.bits == s->f.bits && !strcmp(o->f.kind, s->f.kind) && fabs(o->seconds - s->seconds) <= 2 && same_words(o->title, s->title) && same_words(o->artist, s->artist)) {
+            bool own = disc_of(o) == disc_of(s) && o->track == s->track;   /* an "Intro" on each disc */
+            if (own || plays_a < 0) { plays_a = m; plays_s = j; }
+            if (own) return;
+        }
     }
 }
 /* The album of the song that plays, found by its file, so that albums made of several folders work too. Looked up again only for another song or library. */
@@ -61,8 +66,8 @@ static const album *playing_album(void)
     const song *t = now_row >= 0 && now_row < ntracks ? tracks[now_row] : NULL;
     if (!lib || !t) return NULL;
     const char *p = t->path;
-    if (!plays_path || strcmp(plays_path, p) || strcmp(plays_title, t->title)) {   /* the title: its tags may be read later */
-        free(plays_path); plays_path = _strdup(p); free(plays_title); plays_title = _strdup(t->title); plays_a = -1;
+    if (!plays_path || strcmp(plays_path, p) || strcmp(plays_title, t->title) || plays_long != t->seconds) {   /* the title and the length: its tags may be read later */
+        free(plays_path); plays_path = _strdup(p); free(plays_title); plays_title = _strdup(t->title); plays_long = t->seconds; plays_a = -1;
         for (int i = 0; i < lib->s->n && plays_a < 0; i++) for (int j = 0; j < lib->s->a[i].n; j++) if (!strcmp(lib->s->a[i].songs[j]->path, p)) { plays_a = i; plays_s = j; break; }
         if (plays_a < 0) find_copy(t);
     }

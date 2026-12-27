@@ -270,7 +270,7 @@ void play_row(int row)
     int n = 0, start = 0;
     for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
     nqueue = n;
-    stopped_row = -1; stopped_at = -9;
+    stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
     play_files(p, n, start);
 }
@@ -307,12 +307,16 @@ static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i])
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
 bool can_stop(void) { return playing || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
+static void on_player(const char *j);
 void stop_music(void)
 {
     if (stopping()) return;
-    stopped_row = now_row; stopped_at = now_s();
+    if (now_row >= 0) stopped_row = now_row;   /* else between two queues: the song that was about to play */
+    stopped_at = now_s();
     stop_stays(0.6);
     run("play stop");
+    on_player(NULL);   /* at once, not with the next status: a click on Pause would play */
+    redraw();
 }
 const wchar_t *stop_name(void)   /* a receiver is free already when a song is paused, and this PC's sound may take it when it stops */
 {
@@ -414,7 +418,8 @@ static void on_player(const char *j)
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
-    playing = pl[0] == '{';
+    playing = pl[0] == '{' && !stopping();
+    if (playing) stopped_row = -1;
     int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
     if (idx >= 0 && idx < nqueue) row = queue[idx];
     else if (playing && !nqueue) {   /* it played on while ETA Player was closed: by the file's name */
@@ -794,7 +799,7 @@ static void pick_row(int i)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (i < 0 || i >= ntracks) return;
-    stopped_row = -1;
+    if (stopped_row >= 0) stopped_row = i;
     if (shift && anchor_row >= 0) { int a = anchor_row < i ? anchor_row : i, z = anchor_row < i ? i : anchor_row; for (int k = 0; k < ntracks; k++) picked[k] = k >= a && k <= z; }
     else if (ctrl) { picked[i] = !picked[i]; anchor_row = i; }
     else { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; }
@@ -803,7 +808,7 @@ static void pick_row(int i)
 static void row_menu(int i)
 {
     if (i < 0 || i >= ntracks) return;
-    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; stopped_row = -1; redraw(); }
+    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; if (stopped_row >= 0) stopped_row = i; redraw(); }
     const wchar_t *const t[] = { L"Play", L"Remove from Playlist\tDel" };
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r == 1) play_row(i); else if (r == 2) remove_rows(gone_picked, NULL);
@@ -885,7 +890,7 @@ static void mouse(UINT msg, LPARAM lp)
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
-        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); }
+        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else if (stopped_row >= 0) stopped_row = arg; }
         else if (id) drag(v, PRESS, x, y);
         redraw();
         break;
@@ -944,7 +949,7 @@ bool tab_key(view *v, WPARAM key)
         return true;
     }
     spot *s = v->ring && v->focus_id ? find(v, v->focus_id, v->focus_arg) : NULL;
-    if (!s) return false;
+    if (!s) return v->ring && v->focus_id == P_STOP && key == VK_RETURN;   /* it went: another Enter plays nothing */
     if (key == VK_ESCAPE) { v->ring = false; v->focus_id = 0; redraw(); return true; }
     if (s->role == ROLE_SLIDER) {
         int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
@@ -1074,7 +1079,10 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_MOUSEWHEEL) { scroll -= d * 90; redraw(); }
         return 0;
     }
-    case WM_KEYDOWN: if (key(wp)) return 0; break;
+    case WM_KEYDOWN:
+        if ((wp == VK_RETURN || wp == VK_SPACE) && lp & 1 << 30) return 0;   /* held down: Stop, and then Play */
+        if (key(wp)) return 0;
+        break;
     case WM_COMMAND: if (HIWORD(wp) == EN_CHANGE && (HWND)lp == edit) search_text(); return 0;
     case WM_CTLCOLOREDIT: {
         static HBRUSH b;
