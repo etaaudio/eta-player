@@ -20,6 +20,7 @@ static double where, from, since = -9, target;   /* 2.5: between the third and t
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
 static char middle_id[2300], open_id[2300], ask_id[2300];
 static int song_pick = -1;
+static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
 static char *plays_path;
 static float songs_at, page_at, page_tall, songs_tall;
@@ -111,7 +112,7 @@ void covers_open(const char *id)
     if (!id) open_id[0] = 0;
     else if (i < 0) snprintf(ask_id, sizeof ask_id, "%s", id);   /* just added: once it is read */
     else { snprintf(open_id, sizeof open_id, "%s", lib->s->a[i].id); strcpy(middle_id, open_id); narrow(); }
-    page_at = 0; song_pick = -1;
+    page_at = 0; song_pick = -1; bring = false;
     redraw();
 }
 bool covers_artist(const char *name)
@@ -388,12 +389,19 @@ static void song_row(view *v, const album *a, int i, box b, const search *s, boo
 }
 static bool some_fit(const search *s, const album *a) { if (s->n) for (int i = 0; i < a->n; i++) if (search_fits(s, a, i)) return true; return false; }
 
+static void reach(const album *a, int i, float see)   /* scrolls to song i, only as far as it takes */
+{
+    float y = 262 + 42 * (float)i + heads(a, i, HEAD);
+    if (y < page_at) page_at = i ? y : 0; else if (y + 42 > page_at + see) page_at = y + 42 - see;
+}
 static void page(view *v, const album *a, box b, float below)
 {
     search s = search_parse(query);
     bool any = some_fit(&s, a);
     page_box = b;
     page_tall = 262 + 42 * (float)a->n + heads(a, a->n, HEAD) + 52 + below;
+    if (bring && a == playing_album()) reach(a, plays_s, b.h - below);
+    bring = false;
     page_at = fminf(fmaxf(page_at, 0), fmaxf(page_tall - b.h, 0));
     clip_push(v, b);
     spot_add(v, b, C_BACK, 0, ROLE_AREA, L"");   /* a click beside the songs goes back to the covers */
@@ -877,6 +885,21 @@ void search_draw(view *v, float right, float top)
 
 /* ---- clicks ---- */
 
+void covers_show_playing(void)
+{
+    const album *a = playing_album();
+    if (!a) return;
+    char id[2300];
+    bool there = a == opened();
+    float at_ = page_at;
+    int pick = song_pick;
+    snprintf(id, sizeof id, "%s", a->id);
+    lo = -1;   /* a stretch or a search could hide it once you go back */
+    if (query[0]) set_query("");
+    covers_open(id);
+    if (there) { page_at = at_; song_pick = pick; }
+    bring = true;
+}
 static void to_library(const char *id_) { char id[2300]; snprintf(id, sizeof id, "%s", id_); search_open(false); if (!browsing) press_id(NULL, ID_PLAYER + 1, 0, false); covers_open(id); }
 void covers_click(view *v, int id, int arg, bool twice)
 {
@@ -1017,8 +1040,7 @@ bool covers_key(WPARAM k)
         else if (k == VK_RETURN) { play_album(o, was < 0 ? 0 : was); return true; }
         else if (k == VK_NEXT || k == VK_PRIOR) { page_at += (k == VK_NEXT ? 1 : -1) * (page_box.h - 140); redraw(); return true; }
         else return false;
-        float y = 262 + 42 * (float)song_pick + heads(o, song_pick, HEAD), see = page_box.h - 98;
-        if (y < page_at) page_at = song_pick ? y : 0; else if (y + 42 > page_at + see) page_at = y + 42 - see;
+        reach(o, song_pick, page_box.h - 98);
         redraw();
         return true;
     }

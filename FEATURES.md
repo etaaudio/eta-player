@@ -34,6 +34,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | Small player | yes | yes |
+| Player's song name opens the album that plays | to do | yes |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |

@@ -10,7 +10,7 @@
 #define CLASS L"ETAPlayer"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define RUN_VALUE L"ETA Player"
-enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_FOLDERS, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR };
+enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_FOLDERS, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR, P_ALBUM };
 enum { BAR = 52, BELOW = 98 };   /* the bar's height, and the player's with the space around it */
 
 HWND win;
@@ -598,6 +598,12 @@ static void capsule(view *v)
     float side = fminf(fmaxf(text_width(t, 12, REGULAR), text_width(now_quality, 12, REGULAR)) + 2, (r - x) * 0.55f);
     text(v, at(r - side, y + 8, side, 17), t, 12, REGULAR, RIGHT, fg(0.6f));
     text(v, at(r - side, y + 25, side, 17), now_quality, 12, REGULAR, RIGHT, fg(0.6f));
+    if (covers_has_playing()) {
+        float tw = fminf(fmaxf(text_width(now_title, 14, SEMIBOLD), text_width(now_more, 13, REGULAR)), r - side - x - 12);
+        spot *q = spot_add(v, at(x - 6, y + 5, tw + 12, 40), P_ALBUM, 0, ROLE_BUTTON, L"Show the album that plays");
+        wcscpy(q->tip, q->name);
+        if (is_hot(v, P_ALBUM, 0)) round_box(v, q->b, 8, fg(is_down(v, P_ALBUM, 0) ? 0.2f : 0.11f));
+    }
     text(v, at(x, y + 7, r - side - x - 12, 19), now_title, 14, SEMIBOLD, LEFT, fg(1));
     text(v, at(x, y + 25, r - side - x - 12, 18), now_more, 13, REGULAR, LEFT, fg(1));
     seek_line(v, at(x, y + 45, r - x, 14), P_SEEK);
@@ -794,6 +800,7 @@ void press_id(view *v, int id, int arg, bool again)
     case P_PLAY: case P_TOP_PLAY: play_pause(); break;
     case P_NEXT: run("play next"); break;
     case P_COVER: small_show(true); break;
+    case P_ALBUM: if (covers_has_playing()) { browse(true); covers_show_playing(); if (V.ring) { V.focus_id = P_ALBUM; V.focus_arg = 0; } } break;   /* the keyboard stays there: another Enter would play the album from its start */
     case P_ROW: if (again) play_row(arg); break;
     case P_ROW_MORE: row_menu(arg); break;
     case P_ARTIST: if (ntracks) {
