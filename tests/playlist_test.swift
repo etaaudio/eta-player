@@ -10,6 +10,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: "playlist") }
         func file(_ name: String) -> String { let p = dir.appendingPathComponent(name).path; FileManager.default.createFile(atPath: p, contents: Data()); return p }
+        func real(_ p: String) -> String { realpath(p, nil).map { r in defer { free(r) }; return String(cString: r) } ?? p }
         func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !ok { exit(1) } }
         func wait(_ what: String, _ done: () -> Bool) async throws {
             for _ in 0..<100 where !done() { try await Task.sleep(nanoseconds: 100_000_000) }
@@ -50,6 +51,25 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(q.tracks.map(\.url.path) == [a, slow3, near, c] && UserDefaults.standard.stringArray(forKey: "playlist") == [a, slow3, near, c], "only its songs are gone, for good")
         await Task.detached { release(hung) }.value; try await Task.sleep(nanoseconds: 300_000_000)
         check(q.tracks.count == 4 && q.loading == 0, "also when it answers after all")
+
+        // Dropped on the playlist: every song joins it, in the order of the drop, and the folders with music go on to the library.
+        let (d1, d2, none) = ("drop/b", "drop/a", "drop/none")
+        for d in [d1 + "/2nd album", d2, none] { try FileManager.default.createDirectory(at: dir.appendingPathComponent(d), withIntermediateDirectories: true) }
+        let songs = [file(d1 + "/1.wav"), file(d1 + "/2nd album/1.wav"), a, file(d2 + "/1.wav")].map(real), link = dir.appendingPathComponent("link")
+        _ = file(none + "/notes.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent(d2))
+        UserDefaults.standard.set([c], forKey: "playlist")
+        let s = Player()
+        try await wait("a playlist with a song") { s.loading == 0 }
+        var got: [[URL]] = [], before = 0
+        s.add(dropped: [dir.appendingPathComponent(d1), URL(fileURLWithPath: a), dir.appendingPathComponent(none), link]) { got.append($0); before = s.tracks.count }
+        try await wait("a drop is read") { s.loading == 0 }
+        check(s.tracks.map { real($0.url.path) } == [real(c)] + songs, "all songs of all albums, in the order of the drop: \(s.tracks.map(\.url.path))")
+        check(got.map { $0.map(\.path) } == [[d1, d2].map { real(dir.appendingPathComponent($0).path) }] && before == 5, "the library gets the folders with music by their real paths, after the songs: \(got)")
+        check(s.message == nil && UserDefaults.standard.stringArray(forKey: "playlist") == s.tracks.map(\.url.path), "and it is saved")
+        s.add(dropped: [dir.appendingPathComponent(none)]) { got.append($0) }
+        try await wait("a folder without music says so") { s.loading == 0 && s.message == Player.noMusic }
+        check(got.count == 1 && s.tracks.count == 5, "and joins nothing")
 
         // Two albums asked for quickly: the first one's file hangs, and must not start after the second.
         UserDefaults.standard.set([String](), forKey: "playlist")

@@ -72,6 +72,19 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     }
 }
 
+/// What was dropped on the playlist: its songs, in the order of the drop, and its folders with and without any. The folders by their real path, as the library names them.
+func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
+    var songs: [URL] = [], folders: [URL] = [], empty: [URL] = []
+    for u in urls {
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), dir.boolValue else { songs += audioFiles([u]); continue }
+        let d = realpath(u.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? u, new = audioFiles([d])
+        songs += new
+        if new.isEmpty { empty.append(d) } else { folders.append(d) }
+    }
+    return (songs, folders, empty)
+}
+
 // MARK: - Model
 
 @MainActor final class Player: ObservableObject {
@@ -209,6 +222,21 @@ func audioFiles(_ urls: [URL]) -> [URL] {
             }
         }
     }
+
+    /// Dropped on the playlist: all songs join it. Then `library` gets the folders they came from: the songs don't wait for it.
+    func add(dropped urls: [URL], library: @escaping @MainActor ([URL]) -> Void) {
+        loading += 1
+        Task.detached {
+            let (songs, folders, empty) = dropped(urls), new = songs.map(Track.init)
+            await MainActor.run {
+                self.tracks += new
+                self.loading -= 1
+                self.save()
+                if !folders.isEmpty { library(folders) } else if !empty.isEmpty { self.message = Self.noMusic }
+            }
+        }
+    }
+    static let noMusic = "There is no music in this folder that ETA Player can play."
 
     func remove(_ ids: Set<Track.ID>) {
         if ids.isEmpty { return }
@@ -541,7 +569,7 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom) { NowPlaying(p: p, track: current, selected: selectedRow, show: toPlaying).padding(.horizontal, 28).padding(.bottom, 16) }
         .contextMenu(forSelectionType: Track.ID.self) { actions($0) } primaryAction: { play($0) }   // double-click
         .onDeleteCommand { p.remove(sel) }
-        .dropDestination(for: URL.self) { u, _ in drop(u); return true } isTargeted: { dropping = $0 }
+        .dropDestination(for: URL.self) { u, _ in dropOnPlaylist(u); return true } isTargeted: { dropping = $0 }
         .overlay {
             if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
                 ContentUnavailableView("Drop music here", systemImage: "music.note.list",
@@ -551,7 +579,13 @@ struct ContentView: View {
         .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }
     }
 
-    /// Files join the playlist. Folders join the library: one album shows there, several are a playlist too.
+    /// Dropped on the playlist, or chosen with Add Music: all of it joins the playlist, which stays in view. Folders join the library too, which reads them in the background.
+    func dropOnPlaylist(_ urls: [URL]) {
+        if urls.contains(where: { $0.isFileURL && $0.pathExtension.lowercased() == "update" }) { return drop(urls) }   // for the receiver
+        p.add(dropped: urls.filter(\.isFileURL)) { library.add($0) }
+    }
+
+    /// Dropped on the library: files join the playlist. Folders join the library: one album shows there, several are a playlist too.
     func drop(_ urls: [URL]) {
         let urls = urls.filter(\.isFileURL)
         if let u = urls.first(where: { $0.pathExtension.lowercased() == "update" }) { updateFile = u; updating = true; return }
@@ -567,7 +601,7 @@ struct ContentView: View {
                 return (t, ids)
             }.value
             p.loading -= 1
-            guard !new.isEmpty else { p.message = "There is no music in this folder that ETA Player can play."; return }
+            guard !new.isEmpty else { p.message = Player.noMusic; return }
             library.add(dirs)
             if albums.count == 1, files.isEmpty { library.show(albums.first!); browsing = true } else { p.tracks += new; p.save(); browsing = false }
         }
@@ -577,7 +611,7 @@ struct ContentView: View {
         let o = NSOpenPanel()
         o.allowsMultipleSelection = true
         o.canChooseDirectories = true
-        if o.runModal() == .OK { p.add(urls: o.urls) }
+        if o.runModal() == .OK { dropOnPlaylist(o.urls) }
     }
 }
 
