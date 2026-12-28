@@ -25,7 +25,7 @@ import SwiftUI
     private var sent = Now(), songs: [Song] = [], pictures: [Source: News] = [:]
     private var musicNow = Playing(), asking = false
     private var was = (files: false, music: false), want: Want?
-    private var left: (id: Track.ID, at: Double)?   // where a file stopped to let Music play
+    private var left: (id: Track.ID, at: Double, asked: Int)?   // where a file stopped to let Music play. It counts until something is played or stopped after that, also on the Mac
 
     private init() {
         let d = UserDefaults.standard
@@ -138,7 +138,7 @@ import SwiftUI
         if pl != nil {
             n.files = Playing(playing: !p.paused, title: t?.title ?? pl?["track"] as? String ?? "", artist: t?.artist ?? "", album: t?.album ?? "", note: p.quality ?? "",
                               at: pl?["position_s"] as? Double ?? 0, of: pl?["duration_s"] as? Double ?? 0, cover: t.map { "f\($0.id)" } ?? "", song: t?.id.uuidString)
-        } else if let l = left, let t = p.tracks.first(where: { $0.id == l.id }) {
+        } else if let l = left, l.asked == p.asked, let t = p.tracks.first(where: { $0.id == l.id }) {
             n.files = Playing(title: t.title, artist: t.artist, album: t.album, note: t.format, at: l.at, of: t.seconds, cover: "f\(t.id)", song: t.id.uuidString)
         }
         // One plays at a time, also when it was started on the Mac: the one that began last.
@@ -195,8 +195,9 @@ import SwiftUI
     /// A paused file keeps the Mac's own sound out of ETA (etad's source_override), so it stops, and its place is kept.
     private func leaveFiles() {
         guard let p, let pl = p.player else { return }
-        if let t = p.track { left = (t.id, pl["position_s"] as? Double ?? 0) }
+        let t = p.track
         p.stop()
+        if let t { left = (t.id, pl["position_s"] as? Double ?? 0, p.asked) }
     }
 
     private func press(_ k: Press, _ w: Wire<Press>) {
@@ -225,7 +226,7 @@ import SwiftUI
         case (.play, .files):
             pauseMusic()
             if p.player != nil { p.run("play resume") }
-            else if let l = left, let r = p.tracks.firstIndex(where: { $0.id == l.id }) { p.play(row: r, at: l.at) }
+            else if let l = left, l.asked == p.asked, let r = p.tracks.firstIndex(where: { $0.id == l.id }) { p.play(row: r, at: l.at) }
             else { p.playPause(selected: nil) }
             left = nil
         case (_, .files) where p.player == nil: break   // nothing to steer
