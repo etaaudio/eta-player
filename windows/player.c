@@ -479,9 +479,10 @@ void seek_line(view *v, box b, int id)
     round_box(v, at(b.x, b.y + (b.h - h) / 2, b.w * k, h), 3, fg(0.75f));
 }
 static void seek(double to) { held = to; held_until = now_s() + 1; run("play seek %.1f", to); redraw(); }   /* held: until the new position arrives */
+void seek_free(void) { holding = false; held = -1; redraw(); }
 void seek_drag(int phase, box b, float x)
 {
-    if (!playing || duration <= 0) return;
+    if (!playing || duration <= 0) { seek_free(); return; }   /* the song ended meanwhile */
     held = fmin(fmax((x - b.x) / b.w, 0), 1) * duration;
     holding = phase != RELEASE;
     if (!holding) seek(held);
@@ -1077,7 +1078,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == 4) redraw();   /* Stop may go */
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_RBUTTONUP: mouse(msg, lp); return 0;
-    case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; holding = false; redraw(); } return 0;
+    case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; seek_free(); } return 0;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
