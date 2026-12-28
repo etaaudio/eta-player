@@ -414,7 +414,6 @@ struct eta_wma {
     float *quiet;               /* silence, for packets that are damaged */
     int nhave, nquiet;          /* frames; silence comes first */
     uint64_t drop;              /* frames still to leave out */
-    bool ended;
 };
 
 /* Frames the packet finishes, by its head: time holds even where it is damaged. */
@@ -423,7 +422,7 @@ static int frames_in(const eta_wma *w, size_t i)
     int n = w->reservoir ? w->data[i * (size_t)w->align] & 15 : 1;
     return w->reservoir && !i && n ? n - 1 : n;
 }
-static uint64_t frames_all(const eta_wma *w) { uint64_t n = 1; for (size_t i = 0; i < w->packets; i++) n += (uint64_t)frames_in(w, i); return n; }   /* and what the last one leaves */
+static uint64_t frames_all(const eta_wma *w) { uint64_t n = 0; for (size_t i = 0; i < w->packets; i++) n += (uint64_t)frames_in(w, i); return n; }
 
 /* All of stream `id` in the packets into w->data. Pieces make objects; an object with a piece missing is left out. */
 static size_t gather(eta_wma *w, reader r, size_t size, uint64_t count, int id, int span, int row, int chunk)
@@ -540,8 +539,8 @@ eta_wma *eta_wma_open(const uint8_t *file, size_t size, eta_wma_info *info, cons
     w->packets = gather(w, f, packet, count, id, span, row, chunk) / (size_t)align;
     if (!w->packets || !(w->quiet = calloc((size_t)w->len * (size_t)ch, sizeof(float)))) { eta_wma_close(w); return NULL; }
     n = frames_all(w);
-    w->drop = 2 * (uint64_t)w->len;   /* the encoder's own start */
-    if (info) *info = (eta_wma_info){ rate, ch, version, bitrate, n > 2 ? (n - 2) * (uint64_t)w->len : 0 };
+    w->drop = (uint64_t)w->len;   /* the first frame has nothing before it to join: Windows leaves it out as well */
+    if (info) *info = (eta_wma_info){ rate, ch, version, bitrate, n ? (n - 1) * (uint64_t)w->len : 0 };
     *err = NULL;
     return w;
 }
@@ -556,12 +555,7 @@ static bool more(eta_wma *w)
         w->nhave = n; w->nquiet = want - n; w->at++;
         return true;
     }
-    if (w->ended) return false;
-    w->ended = true;
-    float *o = w->core->out;   /* what the last frame left for the one after */
-    for (int i = 0; i < w->len; i++) for (int ch = 0; ch < w->ch; ch++) o[i * w->ch + ch] = -w->core->over[ch][i] / 32768;
-    w->have = o; w->nhave = w->len; w->nquiet = 0;
-    return true;
+    return false;
 }
 
 size_t eta_wma_read(eta_wma *w, float *out, size_t frames)
@@ -587,7 +581,7 @@ size_t eta_wma_read(eta_wma *w, float *out, size_t frames)
 
 bool eta_wma_seek(eta_wma *w, uint64_t frame)
 {
-    uint64_t to = frame + 2 * (uint64_t)w->len, at = 0, back[4] = { 0 };   /* where the last packets begin */
+    uint64_t to = frame + (uint64_t)w->len, at = 0, back[4] = { 0 };   /* where the last packets begin */
     size_t i = 0;
     if (frame > UINT64_MAX / 2) return false;
     for (; i < w->packets; i++) {
@@ -597,9 +591,9 @@ bool eta_wma_seek(eta_wma *w, uint64_t frame)
         at += n;
     }
     size_t from = i < 3 ? 0 : i - 3;   /* some before: a frame needs the one before it, and that perhaps the packet before */
-    if (i == w->packets && at + (uint64_t)w->len <= to) return false;
+    if (i == w->packets) return false;
     wma_core_reset(w->core);
-    w->at = from; w->nhave = w->nquiet = 0; w->ended = false;
+    w->at = from; w->nhave = w->nquiet = 0;
     w->drop = to - back[from & 3];
     return true;
 }

@@ -1,7 +1,7 @@
 /* Our WMA decoder on real files. SPDX-License-Identifier: MIT
  *   check file.wma ...   one line each: its length and a number made of every bit of its sound. The same number on two computers: the same sound, to the last bit.
  *   check 0123456789abcdef=file.wma ...   and it has to be that number.
- *   On Windows also how far that is from what Windows itself makes of the file. */
+ *   On Windows also how far that is from what Windows itself makes of the file. *   check -keep folder ...   writes that there too, 24 bits in four bytes. */
 #include "Wma.h"
 #include <math.h>
 #include <stdio.h>
@@ -38,11 +38,12 @@ static int32_t *windows_own(const char *path, int bits, int rate, int ch, size_t
     IMFSourceReader *r = NULL; IMFMediaType *t = NULL;
     int32_t *out = NULL; size_t n = 0, room = 0;
     MultiByteToWideChar(CP_ACP, 0, path, -1, w, 1024);
-    if (FAILED(MFCreateSourceReaderFromURL(w, NULL, &r)) || FAILED(MFCreateMediaType(&t))) return NULL;
+    HRESULT hr = MFCreateSourceReaderFromURL(w, NULL, &r);
+    if (FAILED(hr) || FAILED(MFCreateMediaType(&t))) { printf("    Windows can't open it (%08lx)\n", (unsigned long)hr); return NULL; }
     IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &AUDIO); IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, &PCM);
     IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_BITS_PER_SAMPLE, (UINT32)bits); IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_NUM_CHANNELS, (UINT32)ch); IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_SAMPLES_PER_SECOND, (UINT32)rate);
     IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_BLOCK_ALIGNMENT, (UINT32)(ch * bits / 8)); IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (UINT32)(rate * ch * bits / 8)); IMFMediaType_SetUINT32(t, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1);
-    HRESULT hr = IMFSourceReader_SetCurrentMediaType(r, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, t);
+    hr = IMFSourceReader_SetCurrentMediaType(r, (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, t);
     if (FAILED(hr)) { printf("    Windows at %d bits: no (%08lx)\n", bits, (unsigned long)hr); IMFSourceReader_Release(r); return NULL; }
     for (;;) {
         DWORD flags = 0; IMFSample *s = NULL; IMFMediaBuffer *b = NULL; BYTE *p; DWORD len;
@@ -58,12 +59,20 @@ static int32_t *windows_own(const char *path, int bits, int rate, int ch, size_t
     *frames = n / (size_t)ch;
     return out;
 }
+static const char *keep;
 static void compare(const char *path, const float *x, size_t frames, int rate, int ch)
 {
     for (int bits = 16; bits <= 24; bits += 8) {
         size_t n = 0;
         int32_t *w = windows_own(path, bits, rate, ch, &n);
         if (!w) continue;
+        if (keep && bits == 24) {
+            char to[1200]; const char *name = path;
+            for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
+            snprintf(to, sizeof to, "%.500s/%.600s.raw", keep, name);
+            FILE *f = fopen(to, "wb");
+            if (f) { fwrite(w, 4 * (size_t)ch, n, f); fclose(f); }
+        }
         double full = bits == 16 ? 32768 : 8388608, best = 1e300; long at = 0;
         size_t from = frames / 3, some = 20000;   /* where the two lie on each other: tried on a piece from the middle */
         for (long d = -10000; d <= 10000 && from + some + 10000 < n && from > 10000; d++) {
@@ -94,6 +103,9 @@ int main(int argc, char **argv)
 #endif
     int bad = argc < 2;
     for (int a = 1; a < argc; a++) {
+#ifdef _WIN32
+        if (!strcmp(argv[a], "-keep") && a + 1 < argc) { keep = argv[++a]; continue; }
+#endif
         size_t size = 0, n = 0; eta_wma_info t; const char *err = "can't be read", *path = argv[a];
         bool told = strlen(path) > 17 && path[16] == '=';
         uint64_t want = told ? strtoull(path, NULL, 16) : 0;
