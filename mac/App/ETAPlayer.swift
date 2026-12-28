@@ -91,6 +91,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 // MARK: - Model
 
 @MainActor final class Player: ObservableObject {
+    static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
     @Published var tracks: [Track] = []
     @Published var status: [String: Any] = [:]
     @Published var peers: [String: Any] = [:]
@@ -383,6 +384,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @MainActor static func main() {
         let a = CommandLine.arguments
         if a.count == 3, a[1] == "--play-here" { exit(out_process(a[2])) }
+        NSWindow.allowsAutomaticWindowTabbing = false   // one window: the + of its tabs would make another
         ETAPlayerApp.main()
     }
 }
@@ -397,6 +399,9 @@ struct ETAPlayerApp: App {
         WindowGroup("ETA Player") { ContentView(parts: parts) }.defaultSize(width: 1240, height: 760)
             .windowToolbarStyle(.unified(showsTitle: false))
             .commands {
+                CommandGroup(replacing: .newItem) {   // one window. When it was closed, macOS opens it again, as after a click in the Dock
+                    Button("Show Window") { if SmallPlayer.shared.shown { SmallPlayer.shared.back() } else { NSWorkspace.shared.open(Bundle.main.bundleURL) } }.keyboardShortcut("n")
+                }
                 CommandGroup(before: .toolbar) {
                     Toggle("Show Album Art", isOn: $art)
                     Button("Small Player") { SmallPlayer.shared.shown ? SmallPlayer.shared.back() : SmallPlayer.shared.show() }.keyboardShortcut("m", modifiers: [.command, .shift])
@@ -411,7 +416,7 @@ struct ETAPlayerApp: App {
 
 struct ContentView: View {
     @ObservedObject var parts: SystemParts
-    @StateObject private var p = Player()
+    @ObservedObject private var p = Player.shared
     @State private var sel = Set<Track.ID>()
     @State private var dropping = false
     @State private var updating = false     // the receiver's update window (UpdateReceiver.swift)
