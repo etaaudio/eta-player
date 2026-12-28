@@ -217,7 +217,8 @@ int main(int argc, char **argv)
     if (argc != 2 || !GetFullPathNameA(argv[1], sizeof exe, exe, NULL) || FindWindowW(MAIN, NULL)) { puts("player_test.exe <eta-player.exe>, while no ETA Player runs"); return 2; }
     GetTempPathA(sizeof dir, dir);
     snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "eta%llu", GetTickCount64());
-    CreateDirectoryA(dir, NULL); SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("Music", NULL);
+    if (!CreateDirectoryA(dir, NULL)) { printf("%s isn't new\n", dir); return 2; }   /* settings from before would count */
+    SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("Music", NULL);
     SetEnvironmentVariableA("LOCALAPPDATA", dir);   /* its settings, its library and eta-send's socket */
     if (!CopyFileA(exe, "eta-player.exe", FALSE) || !CopyFileA(self, "eta-meta.exe", FALSE)) { puts("can't copy the player"); return 2; }
     static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
