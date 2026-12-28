@@ -238,6 +238,14 @@ void decode_start(void)
     InitializeCriticalSection(&dec_mu);
     InitializeCriticalSection(&dec_one);
     dec_wake = CreateEventW(NULL, FALSE, TRUE, NULL);   /* set: it clears what an earlier run left */
+    wchar_t d[LONG_PATH], p[2 * LONG_PATH];
+    WIN32_FIND_DATAW fd;
+    swprintf(p, N(p), L"%ls\\*.tmp", decoded_dir(d));   /* and here what it was in the middle of, while no thread writes one */
+    HANDLE h = FindFirstFileW(p, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do { swprintf(p, N(p), L"%ls\\%ls", d, fd.cFileName); DeleteFileW(p); } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     HANDLE t = CreateThread(NULL, 0, decoder, NULL, 0, NULL);
     if (t) CloseHandle(t);

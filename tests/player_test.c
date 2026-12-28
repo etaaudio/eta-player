@@ -143,6 +143,7 @@ static bool library_has(const char *name)
 static void at_start(void)
 {
     check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
+    check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
 static void receiver(void)
 {
@@ -248,12 +249,12 @@ int main(int argc, char **argv)
     GetTempPathA(sizeof dir, dir);
     snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "eta%llu", GetTickCount64());
     if (!CreateDirectoryA(dir, NULL)) { printf("%s isn't new\n", dir); return 2; }   /* settings from before would count */
-    SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("Music", NULL);
+    SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("ETA\\decoded", NULL); CreateDirectoryA("Music", NULL);
     SetEnvironmentVariableA("LOCALAPPDATA", dir);   /* its settings, its library and eta-send's socket */
     if (!CopyFileA(exe, "eta-player.exe", FALSE) || !CopyFileA(self, "eta-meta.exe", FALSE)) { puts("can't copy the player"); return 2; }
     static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
     for (int i = 1; i <= 9; i++) { snprintf(n, sizeof n, "Music\\Song %d.wav", i); put(n, wav, sizeof wav); snprintf(t + strlen(t), sizeof t - strlen(t), "%s\\%s\r\n", dir, n); }
-    put("Music\\away.txt", wav, sizeof wav);
+    put("Music\\away.txt", wav, sizeof wav); put("ETA\\decoded\\0.wav.1.tmp", wav, sizeof wav);
     put("ETA\\playlist.txt", t, strlen(t));
     snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
     put("ETA\\library.txt", t, strlen(t));
