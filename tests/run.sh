@@ -21,9 +21,12 @@ printf 'a\0/usr/lib/x\0' > "$A/program"; sh packaging/no-paths.sh "$A"
 for p in "$PWD/mac/build/output.a(Output.o)" "$HOME/x"; do printf 'a\0%s\0' "$p" > "$A/a program"; refused sh packaging/no-paths.sh "$A"; grep -q "a program" "$OUT/refused"; done
 refused sh packaging/no-paths.sh "$A/none"
 rm -rf "$A"
-sh tests/quiet.sh echo "no warnings" > /dev/null
-refused sh tests/quiet.sh sh -c 'echo "a.swift:1:1: warning: x" >&2'; refused sh tests/quiet.sh echo "etad: replacing existing signature"
-refused sh tests/quiet.sh sh -c 'exit 3'
+sh tests/no-warnings.sh echo "no warnings" > /dev/null
+refused sh tests/no-warnings.sh sh -c 'echo "a.swift:1:1: warning: x" >&2'; refused sh tests/no-warnings.sh echo "etad: replacing existing signature"
+refused sh tests/no-warnings.sh sh -c 'exit 3'
+# what a build says is seen while it still runs
+rm -f "$OUT/built"
+sh tests/no-warnings.sh sh -c 'echo compiling; sleep 2; : > "$0"' "$OUT/built" | { read -r l && [ "$l" = compiling ] && [ ! -e "$OUT/built" ]; } || { echo "FAIL: a build's lines are only seen at its end"; exit 1; }
 echo "ok   refused"
 # The tests that do need Windows, as GitHub's compiler there reads them: with _UCRT it also refuses text that may be cut off. First one it has to refuse.
 echo "== the tests for Windows compile"
