@@ -10,6 +10,6 @@ echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
 echo "== device"; "$OUT/test_device"
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
-$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c -o "$OUT/test_convert" -lm
+$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
 echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"

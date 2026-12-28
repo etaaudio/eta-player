@@ -134,7 +134,7 @@ int main(int argc, char **argv)
     puts("ok   output: at full volume the converter keeps every sample");
 
     /* DSD, with crossfeed: DoP from the first frame to the last, whose markers never miss a turn */
-    convert = true; only = 64; fed = true; cross = (conv_feed){ 6, 700, 280 };
+    convert = true; only = 64; fed = true; cross = (eta_feed){ 6, 700, 280 };
     start(a);
     assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 176400, true) && ring_open());
     shows();

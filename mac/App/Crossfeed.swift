@@ -11,6 +11,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     @Published var feed = Feed()
     @Published var open = false
     private var id: String?
+    fileprivate var last: Task<Void, Never>?
     var from = CGPoint.zero   // the middle of its button, in the receiver
 
     /// As it was last with this output.
@@ -22,6 +23,17 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
             guard let id = self.id else { return }
             self.feed = f; f.keep(id)
             Task.detached { if f.on, !convert { Here.shared.convert(true) }; Here.shared.crossfeed() }
+        })
+    }
+}
+
+extension Crossfeed {
+    /// The receiver's: ETA's service keeps whether it is on, and this window what it was set to last.
+    func sent(_ p: Player) -> Binding<Feed> {
+        Binding(get: { var f = self.feed; f.on = p.status["crossfeed"] as? String ?? "off" != "off"; return f }, set: { f in
+            self.feed = f; f.keep("receiver")
+            self.last?.cancel()   // a slider moves often: one command after the other
+            self.last = Task { try? await Task.sleep(for: .milliseconds(50)); if !Task.isCancelled { p.run(f.command) } }
         })
     }
 }
@@ -46,6 +58,7 @@ struct CrossfeedRow: View {
 
 /// The window, in the middle of the main player. It grows out of its button; a click beside it, ✕ or Esc sends it back.
 struct CrossfeedOver: View {
+    @ObservedObject var p: Player
     let receiver: CGPoint   // where the receiver begins, from the right end and the top
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true
@@ -59,7 +72,7 @@ struct CrossfeedOver: View {
             ZStack {
                 if c.open {
                     Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
-                    CrossfeedWindow(feed: c.shown(convert), close: { c.open = false }).modifier(Glass())
+                    CrossfeedWindow(feed: p.here == nil ? c.sent(p) : c.shown(convert), close: { c.open = false }).modifier(Glass())
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                         .contentShape(Rectangle()).onTapGesture {}
                         .transition(still ? .opacity : .scale(scale: 0.05, anchor: UnitPoint(x: (button.x - corner.x) / size.width, y: (button.y - corner.y) / size.height)).combined(with: .opacity))
