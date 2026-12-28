@@ -66,7 +66,7 @@ struct WidgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) { cover(80); Spacer(); path(up: true).frame(width: 18, height: 80) }
             Spacer(minLength: 0)
-            HStack(spacing: 4) { names(13, album: false); Spacer(minLength: 0); if m.song != nil { key("toggle", 17).frame(width: 26, height: 32) } }
+            HStack(spacing: 4) { names(13, album: false); Spacer(minLength: 0); if m.song != nil, !m.own { key("toggle", 17).frame(width: 26, height: 32) } }
             Spacer(minLength: 0)
             line.opacity(m.song == nil ? 0 : 1)
         }
@@ -83,7 +83,7 @@ struct WidgetView: View {
                 if m.song != nil {
                     line
                     HStack { time; Spacer(); Text(mmss(m.song?.seconds ?? 0)) }.font(.system(size: 11)).monospacedDigit().opacity(0.78).padding(.top, 4)
-                    HStack(spacing: 8) { key("prev", 17); key("toggle", 24); key("next", 17) }.frame(maxWidth: .infinity).frame(height: 38).padding(.bottom, -6)
+                    if !m.own { HStack(spacing: 8) { key("prev", 17); key("toggle", 24); key("next", 17) }.frame(maxWidth: .infinity).frame(height: 38).padding(.bottom, -6) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -124,16 +124,15 @@ struct WidgetView: View {
         return Button(intent: Press(k)) { Label(name, systemImage: icon).labelStyle(.iconOnly).font(.system(size: size)).frame(width: size + 20, height: 38).contentShape(Rectangle()) }.buttonStyle(.plain)
     }
 
-    /// Mac, receiver, DAC; the lines in the colour of what is going on.
+    /// Mac, receiver, DAC, or no receiver between them; the lines in the colour of what is going on.
     func path(up: Bool) -> some View {
         let lost = m.tell.lost, dash = { (c: Color) in Capsule().fill(c).frame(width: up ? 2.5 : 12, height: up ? 9 : 2.5) }
         let all = (up ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4)))
         return all {
             Image(systemName: "laptopcomputer")
-            dash(m.tell.tone)
-            Image(systemName: "cpu").opacity(lost ? 0.45 : 1)
+            if !m.own { dash(m.tell.tone); Image(systemName: "cpu").opacity(lost ? 0.45 : 1) }
             dash(lost ? .white.opacity(0.25) : m.tell.tone)
             Image(systemName: "speaker.wave.2.fill").opacity(lost ? 0.45 : 1)
-        }.font(.system(size: 12)).accessibilityElement(children: .ignore).accessibilityLabel("Receiver").accessibilityValue(m.tell.title)
+        }.font(.system(size: 12)).accessibilityElement(children: .ignore).accessibilityLabel(m.own ? "Output" : "Receiver").accessibilityValue(m.tell.title)
     }
 }

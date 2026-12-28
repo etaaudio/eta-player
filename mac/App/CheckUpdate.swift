@@ -150,25 +150,65 @@ enum Releases {
     }
 }
 
+/// How far the update from the row below is. Not the row's own: the panel can be closed meanwhile.
+@MainActor final class ReceiverUpdate: ObservableObject {
+    static let shared = ReceiverUpdate()
+    @Published private(set) var found: Releases.Found?
+    @Published private(set) var foundFor = ""      // the system and version it was found for: another receiver starts afresh
+    @Published private(set) var checking = false
+    @Published private(set) var getting: String?   // the version being downloaded
+    @Published private(set) var error: String?
+    @Published private(set) var started = false    // from the row: an older update's failure isn't shown
+    var look: (String?, String) async -> Releases.Found = { await Releases.check(repo: $0, running: $1) }, get = Releases.get, give: @Sendable (URL) -> String? = { Etad.update($0, ask: false).error }   // the test has its own
+
+    static func receiver(_ p: Player) -> String { (p.status["rx_system"] as? String ?? "") + (p.status["rx_version"] as? String ?? "") }
+
+    func check(_ p: Player) {
+        guard !checking, getting == nil else { return }
+        let s = p.status["rx_system"] as? String ?? "", r = p.status["rx_version"] as? String ?? ""
+        checking = true; error = nil; found = nil; started = false
+        Task { found = await look(Releases.repos[s], r); foundFor = s + r; checking = false }
+    }
+
+    /// Gets the file and starts: the row has said that the music stops. etad checks the file before it stops anything.
+    func install(_ p: Player) {
+        guard getting == nil, case .new(let v, _, let file) = found else { return }
+        getting = v; error = nil
+        Task {
+            let r = await get(file)
+            var why = r.error
+            if let f = r.file {
+                let same = Self.receiver(p) == foundFor
+                let t = await Task.detached { [give] () -> (error: String?, status: [String: Any]) in
+                    let e = same ? give(f) : "This receiver isn't connected any more. Nothing was changed."
+                    try? FileManager.default.removeItem(at: f.deletingLastPathComponent())   // etad has read it whole
+                    return (e, Etad.ask("status"))
+                }.value
+                why = t.error
+                if why == nil { p.status["update"] = t.status["update"]; started = true; found = nil }
+            }
+            error = why; getting = nil
+        }
+    }
+
+    /// The panel is closed: next time the row starts afresh, unless something is still under way.
+    func closed(_ p: Player) {
+        let goes = (p.status["update"] as? [String: Any]).map { !UpdateReceiver.ended.contains($0["state"] as? String ?? "") } ?? false
+        if !checking, getting == nil, !(started && goes) { found = nil; error = nil; started = false }
+    }
+}
+
 /// The paired receiver's row in the panel: its name and DAC, the update button, and its switch.
 struct CheckUpdate: View {
     @ObservedObject var p: Player
     let name: String, caption: String, toggle: AnyView
-    @State private var found: Releases.Found?
-    @State private var foundFor = ""      // the system and version it was found for: another receiver starts afresh
-    @State private var checking = false
-    @State private var getting: String?   // the version being downloaded
-    @State private var error: String?
-    @State private var started = false    // from this row: an older update's failure isn't shown
+    @ObservedObject private var u = ReceiverUpdate.shared
 
     struct Row: Equatable { var title: String, note: String, red = false, button: String? = nil, spin = false }
 
-    var system: String { p.status["rx_system"] as? String ?? "" }
-    var running: String { p.status["rx_version"] as? String ?? "" }
-
     var body: some View {
-        let f = foundFor == system + running ? found : nil
-        let r: Row? = Releases.repos[system] == nil ? nil : Self.row(p.status, found: f, checking: checking, getting: getting, error: error, started: started)
+        let f = u.foundFor == ReceiverUpdate.receiver(p) ? u.found : nil
+        let r: Row? = Releases.repos[p.status["rx_system"] as? String ?? ""] == nil ? nil : Self.row(p.status, found: f, checking: u.checking, getting: u.getting, error: u.error, started: u.started)
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
@@ -181,10 +221,10 @@ struct CheckUpdate: View {
             Spacer(minLength: 0)
             if let r {
                 if r.spin { ProgressView().controlSize(.small) }
-                if let b = r.button { Button(r.note == "Up to date" ? r.note : b) { if b == "Install" { install() } else { check() } }.controlSize(.small).fixedSize().help(b) }
+                if let b = r.button { Button(r.note == "Up to date" ? r.note : b) { if b == "Install" { u.install(p) } else { u.check(p) } }.controlSize(.small).fixedSize().help(b) }
             }
             toggle
-        }
+        }.onDisappear { u.closed(p) }
     }
 
     func small(_ text: String, red: Bool = false) -> some View {
@@ -215,32 +255,6 @@ struct CheckUpdate: View {
         if started, state == "failed" { return Row(title: now, note: u?["error"] as? String ?? "The update failed.", red: true, button: check) }
         return Row(title: now, note: started && state == "done" ? "Up to date" : "Installed", button: check)
     }
-
-    func check() {
-        let s = system, r = running
-        checking = true; error = nil; found = nil; started = false
-        Task { found = await Releases.check(repo: Releases.repos[s], running: r); foundFor = s + r; checking = false }
-    }
-
-    /// Gets the file and starts: the row has said that the music stops. etad checks the file before it stops anything.
-    func install() {
-        guard case .new(let v, _, let file) = found else { return }
-        getting = v; error = nil
-        Task {
-            let r = await Releases.get(file)
-            var why = r.error
-            if let f = r.file {
-                let t = await Task.detached { () -> (error: String?, status: [String: Any]) in
-                    let e = Etad.update(f, ask: false).error
-                    try? FileManager.default.removeItem(at: f.deletingLastPathComponent())   // etad has read it whole
-                    return (e, Etad.ask("status"))
-                }.value
-                why = t.error
-                if why == nil { p.status = t.status; started = true; found = nil }
-            }
-            error = why; getting = nil
-        }
-    }
 }
 
 /// "Check for Updates…" in the ETA Player menu: ETA itself (this app, its driver and service). macOS's Installer installs it.
@@ -259,14 +273,20 @@ struct CheckUpdate: View {
             case .new(let v, let test, let file):
                 guard say("ETA \(v) is available", "\(test ? "This is a test version. " : "")You have version \(Self.version).\n\nETA Player closes and the Installer opens. Enter your Mac's password there. The music stops for a moment. Your pairing and settings stay.",
                           ["Install", "Not Now"]) else { return }
-                if let u = (Etad.ask("status")["update"] as? [String: Any])?["state"] as? String, !UpdateReceiver.ended.contains(u) {
-                    say("The receiver is being updated", "Wait until it finishes. Then update ETA."); return
-                }
+                if receiverFirst() { return }
                 let r = await Releases.get(file)
                 guard let pkg = r.file else { say("Couldn't download the update", r.error ?? ""); return }
+                if receiverFirst() { return }   // it may have begun during the download
                 if NSWorkspace.shared.open(pkg) { NSApp.terminate(nil) } else { say("Couldn't open the installer", "Nothing was changed.") }
             }
         }
+    }
+
+    /// True while the receiver is being updated: the Installer would end etad, which sends the update.
+    private func receiverFirst() -> Bool {
+        guard let u = (Etad.ask("status")["update"] as? [String: Any])?["state"] as? String, !UpdateReceiver.ended.contains(u) else { return false }
+        say("The receiver is being updated", "Wait until it finishes. Then update ETA.")
+        return true
     }
 
     /// True for the first button

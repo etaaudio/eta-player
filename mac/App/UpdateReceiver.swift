@@ -119,7 +119,7 @@ struct UpdateReceiver: View {
         Task {
             let r = await Task.detached { () -> (error: String?, status: [String: Any]) in (Etad.update(f, ask: false).error, Etad.ask("status")) }.value
             asked = false
-            if let e = r.error { version = nil; error = e } else { p.status = r.status; started = true }
+            if let e = r.error { version = nil; error = e } else { p.status["update"] = r.status["update"]; started = true }
         }
     }
 }
