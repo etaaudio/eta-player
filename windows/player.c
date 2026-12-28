@@ -469,6 +469,7 @@ static void on_player(const char *j)
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
+    else if (dsd > 0 && !jbool(pl, "bit_perfect")) swprintf(now_quality, N(now_quality), L"DSD%g \u00b7 Converted to PCM, %d-bit / %g kHz", dsd / 44100, atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);   /* for a DAC that takes no such DSD */
     else if (dsd > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 DSD%g \u00b7 %ls", dsd / 44100, jbool(pl, "dop") ? L"DoP" : L"native DSD");
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);
     /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
