@@ -816,6 +816,23 @@ void shape(view *v, const D2D1_POINT_2F *p, int n, float y0, float y1, ink top, 
     }
     ID2D1PathGeometry_Release(g);
 }
+void stroke(view *v, const D2D1_POINT_2F *p, int n, float w, ink c)
+{
+    static ID2D1StrokeStyle *round_;
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    D2D1_STROKE_STYLE_PROPERTIES q = { D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_SOLID, 0 };
+    if (!round_ && FAILED(d2d->lpVtbl->CreateStrokeStyle(d2d, &q, NULL, 0, &round_))) return;
+    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return;
+    if (SUCCEEDED(ID2D1PathGeometry_Open(g, &k))) {
+        ID2D1GeometrySink_BeginFigure(k, p[0], D2D1_FIGURE_BEGIN_HOLLOW);
+        ID2D1GeometrySink_AddLines(k, p + 1, (UINT32)(n - 1));
+        ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_OPEN);
+        if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_DrawGeometry(v->t, (ID2D1Geometry *)g, with(v, c), w, round_);
+        ID2D1GeometrySink_Release(k);
+    }
+    ID2D1PathGeometry_Release(g);
+}
 void lean_fill(view *v, lean l, ink c)
 {
     four(v, (D2D1_POINT_2F){ l.left, l.y - l.hl / 2 }, (D2D1_POINT_2F){ l.right, l.y - l.hr / 2 }, (D2D1_POINT_2F){ l.right, l.y + l.hr / 2 }, (D2D1_POINT_2F){ l.left, l.y + l.hl / 2 }, with(v, c));

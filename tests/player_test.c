@@ -172,6 +172,19 @@ static void quick_clicks(void)
     press(MAIN, L"More"); press(MENU, L"Sound Modes"); UNTIL(asked(from, "dither on") && !there(MENU, L"Sound Modes"));
     press(MAIN, L"More"); press(MENU, L"Sound Modes");
     check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "Sound Modes switched on, and off again at once, are off");
+
+    static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Off", "play feed off" } };
+    press(MAIN, L"More"); press(MENU, L"Crossfeed"); UNTIL(there(MENU, L"Resistor"));
+    for (int i = 0; i < 5; i++) {
+        char what[80];
+        from = nheard;
+        press(MENU, MODES[i].mode);
+        snprintf(what, sizeof what, "crossfeed's mode %ls: %s", MODES[i].mode, MODES[i].says);
+        check(UNTIL(asked(from, MODES[i].says)), what);
+    }
+    check(UNTIL(!there(MENU, L"Amount")), "off, crossfeed has nothing to set");
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
+    UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)
 {
