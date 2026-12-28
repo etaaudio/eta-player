@@ -280,7 +280,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let chosen = ["modes dither", "modes dsd", "modes dsd x", "rates"]
         for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
         var asks = Set<String>()
-        away.ask = { if $0 != "status", $0 != "peers", $0 != "interfaces" { asks.insert($0) }; return ["ok": true] }
+        let one = NSLock()   // each command comes on a thread of its own
+        away.ask = { c in if c != "status", c != "peers", c != "interfaces" { one.withLock { _ = asks.insert(c) } }; return ["ok": true] }
         away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]
         let cross = Crossfeed.shared
         check(!cross.modes(away), "the modes are off at first")
