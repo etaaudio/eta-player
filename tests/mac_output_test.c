@@ -2,6 +2,10 @@
  * Run by mac/App/build.mk (test-app). SPDX-License-Identifier: MIT */
 #include "../mac/App/Output.c"
 #include <assert.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 static void le(FILE *f, uint32_t v, int n) { for (int i = 0; i < n; i++) fputc((int)(v >> 8 * i & 255), f); }
 static uint8_t *song(const char *path, uint32_t rate, uint32_t bytes, uint32_t frames)
@@ -85,6 +89,36 @@ int main(int argc, char **argv)
     for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
     assert(!out_exact);
     puts("ok   output: AAC plays, and isn't called bit-perfect");
+
+    /* a radio station: a file that names a pipe (RadioPlay.swift) */
+    char pipe_[80], tick[80];
+    snprintf(pipe_, sizeof pipe_, "%s/pipe", dir); snprintf(tick, sizeof tick, "%s/Jazz 88", dir);
+    FILE *tf = fopen(tick, "wb"); fprintf(tf, "ETA-LIVE\n%s", pipe_); fclose(tf);
+    assert(!mkfifo(pipe_, 0600));
+    pid_t air = fork();
+    if (!air) { int w = open(pipe_, O_WRONLY); if (write(w, "ETALIVE1\x44\xac\0\0\x10\1\0\0", 16) != 16 || write(w, cd, 200000) != 200000) _exit(1); pause(); _exit(0); }
+    start(tick);
+    assert(S.p == ETA_PHYS_S16 && S.rate == 44100);
+    static uint8_t heard[200000], quiet[2048];
+    uint32_t n = 0, zero = 0, from = 0;
+    while (from < 49999 && !memcmp(cd + 4 * from, quiet, 4)) from++;
+    for (int k = 0; k < 2000 && n < 50000 - from; k++) {
+        uint8_t x[2048];
+        while (feed()) {}
+        uint32_t m = take(A_16, x, 4, 2, 512), i = 0;
+        if (!n) while (i < m && !memcmp(x + 4 * i, quiet, 4)) i++, zero++;
+        if (m - i > 50000 - from - n) m = i + 50000 - from - n;
+        memcpy(heard + 4 * n, x + 4 * i, 4 * (m - i)); n += m - i;
+        usleep(1000);
+    }
+    assert(n == 50000 - from && !memcmp(heard, cd + 4 * from, 4 * n));
+    for (int k = 0; k < 40; k++) { while (feed()) {} uint8_t x[2048]; take(A_16, x, 4, 2, 512); if (k > 20) assert(!memcmp(x, quiet, 2048)); }
+    assert(!over() && out_exact);
+    char pj[4096];
+    player_json(pj, sizeof pj);
+    assert(strstr(pj, "\"track\":\"Jazz 88\"") && strstr(pj, "\"duration_s\":0.0"));
+    command("play stop", pj, sizeof pj); kill(air, SIGKILL); waitpid(air, NULL, 0); free(R.b);
+    puts("ok   output: a radio station through a pipe, and silence while nothing comes");
 
     /* what a device can't take: all of the song in another rate and with fewer bits, then silence */
     start(b);

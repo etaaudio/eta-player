@@ -10,7 +10,7 @@ all: app
 
 # The plug-in, etad and eta come from eta-sender, built into this folder's $(OUT).
 driver daemon cli test-driver test-etad test-panel test-host:
-	@[ -e $(SENDER)/Makefile ] && [ -e ../eta-library/Makefile ] || { echo "parts are missing. Run: git submodule update --init --recursive" >&2; exit 1; }
+	@[ -e $(SENDER)/Makefile ] && [ -e ../eta-library/Makefile ] && [ -e ../eta-radio/Makefile ] || { echo "parts are missing. Run: git submodule update --init --recursive" >&2; exit 1; }
 	$(MAKE) -C $(SENDER) ARCH=$(ARCH) OUT=../../mac/$(OUT) RELEASE=$(RELEASE) $@
 
 include App/build.mk

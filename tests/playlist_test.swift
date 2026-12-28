@@ -296,6 +296,25 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         away.status = ["crossfeed": "off", "dither": "on", "dsd": "auto"]
         check(cross.modes(away), "dither alone counts as on")
 
+        // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
+        let air = Player(); air.ask = { _ in ["ok": true] }
+        let jazz = Station.jazz88, other = Station(id: "2", name: "AC/DC", url: URL(string: "http://127.0.0.1:9/x")!, place: "Berlin", codec: "MP3")
+        UserDefaults.standard.removeObject(forKey: "stations"); Stations.shared.mine = [other]
+        air.status = ["ok": true]; air.play(other)
+        check(air.message?.contains("too old") == true && air.starting == nil, "an older service for the receiver can't play it, and says so")
+        air.message = nil
+        check(!air.radio("play toggle"), "without a station a command is the player's")
+        air.queue = [Track(other, format: "MP3 44.1", song: "Thunderstruck")]
+        air.status = ["ok": true, "live": true, "player": ["index": 1, "track": "AC/DC", "state": "playing", "position_s": 5.0, "duration_s": 0.0, "bit_perfect": false, "format": "24-bit packed", "rate": 44100]]
+        check(air.playing?.title == "Thunderstruck" && air.playing?.artist == "AC/DC" && air.song == "Thunderstruck" && air.quality == "Not bit-perfect · MP3 44.1", "the song, then the station, and what it is")
+        check(Track(jazz).title == "Jazz 88.3 KSDS" && Track(other).url.lastPathComponent == "AC-DC", "without a song: the station and its place")
+        check(air.radio("play seek 9") && air.radio("play resume") && air.busy && !air.radio("play volume 40"), "it can't be wound, and the volume is the player's")
+        check(air.radio("play pause") && air.player == nil && air.stopped?.station == other, "pause stops it")
+        air.status = ["ok": true, "live": true]; air.playPause(selected: nil)
+        check(air.starting?.station == other && air.busy, "and Play connects again")
+        air.stop(); check(!air.busy, "Stop while it connects")
+        UserDefaults.standard.removeObject(forKey: "stations")
+
         UserDefaults.standard.set(false, forKey: "convert"); Here.shared.choose(.init(id: "x", name: "My DAC"))
         let ours = Player(); ours.ask = { _ in ["ok": true] }
         let own = Crossfeed.shared.of(ours)
