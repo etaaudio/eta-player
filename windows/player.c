@@ -895,10 +895,11 @@ static void mouse(UINT msg, LPARAM lp)
         twice = msg == WM_LBUTTONDBLCLK;
         if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
         v->ring = false;
-        if (GetFocus() != win && !(finding && s && s->id >= ID_COVERS && s->id < ID_PANEL)) SetFocus(win);
+        bool in_search = finding && s && search_holds(s->id);
+        if (GetFocus() != win && !in_search) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL;   /* a click elsewhere closes it, and still does what it is for */
         if (had) panel_show(false);
-        if (finding && !(s && s->id >= ID_COVERS && s->id < ID_PANEL) && id != P_SEARCH) search_open(false);
+        if (finding && !in_search && id != P_SEARCH) search_open(false);   /* so does the search, also on the covers and beside them */
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);

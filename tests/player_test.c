@@ -143,6 +143,7 @@ static bool library_has(const char *name)
 static void at_start(void)
 {
     check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
+    check(UNTIL(library_has("Invader\tNingen\tSekai\t") && library_has("\tWMA\t44100\t0\t2\t")), "a WMA has the format and the tags Windows knows");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
 static void receiver(void)
@@ -234,6 +235,17 @@ static void folders(void)
     UNTIL(!rename("Away", "Music")); look();
     check(away && UNTIL(!some_away()), "a folder that is back can be read");
 }
+static bool searching(void) { HWND e = FindWindowExW(FindWindowW(MAIN, NULL), NULL, L"Edit", NULL); return e && IsWindowVisible(e); }
+static void search_closes(void)
+{
+    press(MAIN, L"Search your music");
+    bool open = UNTIL(searching());
+    RECT r;
+    HWND h = FindWindowW(MAIN, NULL);
+    GetClientRect(h, &r);
+    PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(12, r.bottom / 2)); PostMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(12, r.bottom / 2));
+    check(open && UNTIL(!searching()), "a click beside the open search closes it, also in the library");
+}
 static void tidy_up(void)
 {
     press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
@@ -262,6 +274,12 @@ int main(int argc, char **argv)
     GetModuleFileNameA(NULL, self, sizeof self);
     if (strstr(self, "eta-meta")) return eta_meta();
     if (argc != 2 || !GetFullPathNameA(argv[1], sizeof exe, exe, NULL) || FindWindowW(MAIN, NULL)) { puts("player_test.exe <eta-player.exe>, while no ETA Player runs"); return 2; }
+    char wma[MAX_PATH] = "", *in;   /* beside this test's source */
+    snprintf(wma, sizeof wma, "%s", __FILE__);
+    if ((in = strrchr(wma, '/'))) in[1] = 0; else wma[0] = 0;
+    strncat(wma, "tagged.wma", sizeof wma - strlen(wma) - 1);
+    if (!GetFullPathNameA(wma, sizeof self, self, NULL)) return 2;
+    snprintf(wma, sizeof wma, "%s", self); GetModuleFileNameA(NULL, self, sizeof self);
     GetTempPathA(sizeof dir, dir);
     snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "eta%llu", GetTickCount64());
     if (!CreateDirectoryA(dir, NULL)) { printf("%s isn't new\n", dir); return 2; }   /* settings from before would count */
@@ -272,6 +290,7 @@ int main(int argc, char **argv)
     for (int i = 1; i <= 9; i++) { snprintf(n, sizeof n, "Music\\Song %d.wav", i); put(n, wav, sizeof wav); snprintf(t + strlen(t), sizeof t - strlen(t), "%s\\%s\r\n", dir, n); }
     static const char red[] = "\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\xda\x63\xb8\xa0\xa0\x00\x00\x02\xd4\x01\x11\xf2\xa2\x0c\xfa\x00\x00\x00\x00IEND\xae\x42`\x82";   /* a PNG of one dot */
     put("Music\\cover.png", red, sizeof red - 1);
+    if (!CopyFileA(wma, "Music\\tagged.wma", FALSE)) { printf("no %s\n", wma); return 2; }
     put("Music\\away.txt", wav, sizeof wav); put("ETA\\decoded\\0.wav.1.tmp", wav, sizeof wav);
     put("ETA\\playlist.txt", t, strlen(t));
     snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
@@ -287,7 +306,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
