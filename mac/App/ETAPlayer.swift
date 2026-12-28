@@ -513,7 +513,7 @@ struct ContentView: View {
     private var floor: Color { Wash.colour(hue, dark: scheme == .dark) }
 
     /// How wide crossfeed's window is: its drawing grows with it, and all of it stays above the player.
-    private var crossWide: CGFloat { max(260, min(480, (height - 320) / 0.573 + 40)) }
+    private var crossWide: CGFloat { max(300, min(480, (height - 454) / 0.573 + 52)) }   // 454: all but the drawing, 362, and the player with what lies between them
 
     private var search: some View {
         SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 702 : 342) - (panel ? 430 : 210))
