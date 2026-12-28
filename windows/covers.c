@@ -389,7 +389,7 @@ static void facts_line(view *v, const album *a, box b, float size, int weight, i
     if ((sort_by == BY_TEMPO || sort_by == BY_KEY) && a->key >= 0) { p[n].drop = true; p[n].c = tinted(eta_key_tint(a->key)); swprintf(p[n++].t, 300, L"\u2248 %ls \u00b7", W(eta_key_name(a->key, k))); }
     if (rate || rated) {   /* by format all of it */
         p[n].drop = rate; if (rate) p[n].c = tinted(rate);
-        bool kind = rated && a->kind[0] && strcmp(a->section, "Other");
+        bool kind = rated && a->kind[0] && strcmp(a->section, a->kind);
         swprintf(p[n++].t, 300, L"%ls%ls%ls \u00b7", W(!rated ? a->section : a->format[0] ? a->format : "No format"), kind ? L" \u00b7 " : L"", kind ? W(a->kind) : L"");
     }
     p[n].drop = a->l.known && a->l.hue >= 0; p[n].c = glass(a->l); facts(a, p[n++].t, 300);

@@ -263,7 +263,7 @@ static void test_bar(void)
     unsigned all = 0;
     for (int i = 0; i < 24; i++) { all |= 1u << eta_key_place(i); assert(eta_key_tint(i)[0] >= 0.5f); }
     assert(all == 0xFFFFFF);
-    assert(eta_sound_tint("44.1 kHz") && eta_sound_tint("DSD64") == eta_sound_tint("DSD512") && eta_sound_tint("96 kHz") != eta_sound_tint("192 kHz") && !eta_sound_tint("Other") && !eta_sound_tint(""));
+    assert(eta_sound_tint("44.1 kHz") && eta_sound_tint("DSD64") == eta_sound_tint("DSD512") && eta_sound_tint("96 kHz") != eta_sound_tint("192 kHz") && !eta_sound_tint("MP3") && !eta_sound_tint(""));
 
     keep k = { 0 };
     const look no = { 0 };
