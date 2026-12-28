@@ -1,5 +1,5 @@
 // Album Art, on the screen of Tidy Up Library: shows the cover of every album, and lets the user pick another one. It has an ETA Meta of its own, which runs while
-// this shows. Only the button Search Online asks the internet, and only Use This Cover writes. SPDX-License-Identifier: MIT
+// this shows. Only Search Online and the magnifying glass on an album ask the internet, and only Use This Cover writes. SPDX-License-Identifier: MIT
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -76,17 +76,20 @@ import UniformTypeIdentifiers
         visit += 1
         orders = []; saved = []; cut = false; checked = false; albums = []; coming = []; choices = []; open = nil; inside = nil; note = ""; state = .off
     }
-    func show(_ id: Int) {
+    /// online: asks MusicBrainz at once, with the names from the files and folder if the tags don't have them.
+    func show(_ id: Int, online: Bool = false) {
         guard state == .ready, !saving, let at = albums.firstIndex(where: { $0.id == id }) else { return }
         away()
         open = at
         order("options", String(id))
-        let b = albums[at]
+        let b = albums[at], known = !b.artist.isEmpty && !b.title.isEmpty
+        if online, known { search(b.artist, b.title) }
         Task { [visit] in
             var i = await onThread { AlbumInside.read(b.folder, artist: b.artist, title: b.title, shared: b.shared, kinds: LibrarySong.kinds) }
             guard visit == self.visit else { return }
             if b.title.isEmpty { i.others = others(i) }
             inside = i
+            if online, !known { search(i.artist, i.title) }
         }
     }
     /// Other titles for an album without one: its folder's name, and the albums by the same artist.
@@ -226,6 +229,7 @@ import UniformTypeIdentifiers
             if open == nil { albums = albums.filter { !$0.doubt.isEmpty } + albums.filter { $0.doubt.isEmpty } }
         case "options", "options-online":
             guard here, !saving else { break }
+            if o.what == "options" { had = choices.count }   // a search may be waiting already
             if o.what == "options-online", failed.isEmpty, choices.count == had {
                 say(choices.reduce(0) { $0 + ($1.id < 0 ? 0 : 1) } < 24 ? "Nothing new was found online. Try another artist or title." : "You have 24 pictures, which is the limit. To start again, go back and click the album.")
             }
@@ -333,11 +337,20 @@ struct ArtView<Folders: View>: View {
             if some.isEmpty { TidyMiddle { Text(a.albums.isEmpty ? "No music in this folder" : bare && words.isEmpty ? "Every album has a cover" : "No album fits").foregroundStyle(.secondary) } } else {
                 ScrollView {
                     Text("Album Art").font(.system(size: 28, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 128, maximum: 190), spacing: 16, alignment: .top)], spacing: 16) { ForEach(some) { b in ArtCell(album: b) { a.show(b.id) } } }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 190), spacing: 16, alignment: .top)], spacing: 16) { ForEach(some) { b in
+                        ArtCell(album: b) { a.show(b.id) }.overlay(alignment: .topTrailing) { if a.online { glass(b) } }
+                    } }
                 }
                 .sides()
             }
         }
+    }
+    /// Where Tidy Up has its tick.
+    private func glass(_ b: ArtPicker.Entry) -> some View {
+        Button { a.show(b.id, online: true) } label: {
+            Image(systemName: "magnifyingglass.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .blue).font(.title2).padding(6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(a.saving).help("Search MusicBrainz for this cover. Sends the artist and album title, never a file.").accessibilityLabel("Search MusicBrainz for the cover of \(b.name)")
     }
     private var foot: some View {
         let u = a.open == nil ? a.undoes : nil
