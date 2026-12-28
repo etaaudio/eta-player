@@ -262,6 +262,7 @@ static void listen_for_keys(const shelf *s)
     if (!todo) return;
     for (int i = 0; i < s->n; i++) if (unheard(&s->a[i], 0) || unheard(&s->a[i], 1) || unheard(&s->a[i], 2)) todo[i] = 1, left++;
     for (many = left; left && !stop;) {
+        if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }   /* not in every turn: the disk may be full */
         int i = -1, which = quiet() ? ON_SCREEN : IN_QUEUE;
         EnterCriticalSection(&mu);
         for (int k = 0; k < nnear[which] && i < 0; k++) { int f = shelf_find(s, near_ids[which][k]); if (f >= 0 && todo[f]) i = f; }
@@ -269,7 +270,6 @@ static void listen_for_keys(const shelf *s)
         if (i < 0 && which == ON_SCREEN) { while (!todo[at_]) at_++; i = at_; }
         if (i < 0 && !nears) {   /* music plays, and its keys are known */
             if (some) { publish(); some = false; }
-            if (unsaved) save();
             if (said) { doing(L""); said = false; }
             Sleep(500);
             continue;
@@ -284,7 +284,6 @@ static void listen_for_keys(const shelf *s)
         }
         if (nears) { hear_batch(L"Finding musical keys", many); said = some = true; }
         if (some && GetTickCount64() - shown > 5000) { publish(); shown = GetTickCount64(); some = false; }
-        if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }
     }
     nears = 0;
     if (some) publish();
