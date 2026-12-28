@@ -934,6 +934,7 @@ static void mouse(UINT msg, LPARAM lp)
         static int first;
         twice = msg == WM_LBUTTONDBLCLK;
         if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
+        if (twice && id == P_SOUND) KillTimer(win, 5);   /* also when the second click is held longer than the wait */
         v->ring = false;
         bool in_search = finding && s && search_holds(s->id);
         if (GetFocus() != win && !in_search) SetFocus(win);
