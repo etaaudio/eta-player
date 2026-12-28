@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER, R_GLASSOFF, R_AMOUNT, R_CUTOFF, R_DELAY };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER, R_GLASSOFF, R_AMOUNT, R_CUTOFF, R_DELAY, R_QUEUE };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -555,6 +555,17 @@ void sound_show(void)
     feed_send(true);
 }
 
+/* Album Queue: long DSD songs that don't fit in memory load while they play. eta-send keeps its own setting. */
+static bool queued(void) { return out_here ? setting(L"album queue", 1) : jbool(status_j, "album_queue"); }
+static float queue_row(view *v, float x, float y, float w)
+{
+    spot_add(v, at(x, y, w, 40), R_QUEUE, 0, ROLE_CHECK, L"Album Queue. Long DSD songs that don't fit in this computer's memory load while they play")->on = queued();
+    tile(v, x, y + 7, 0xE8FD);
+    text(v, at(x + 36, y + 2, w - 80, 20), L"Album Queue", 14, REGULAR, LEFT, fg(1));
+    text(v, at(x + 36, y + 21, w - 80, 17), L"Loads long DSD songs while they play", 12, REGULAR, LEFT, fg(0.6f));
+    switch_box(v, x + w - 34, y + 10, queued());
+    return y + 44;
+}
 static float expert(view *v, float x, float y, float w)
 {
     wchar_t t[200], u[100];
@@ -586,6 +597,7 @@ static float expert(view *v, float x, float y, float w)
         y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
     }
     y = setting_row(v, x, y, w, 0xE724, L"Sender", SENDER_NAMES[word_of("sender_mode", SENDER_WORDS, 3, 1)], up ? R_SENDER : 0);
+    if (up && jfind(status_j, "album_queue")) y = queue_row(v, x, y, w);
     if (up && jfind(status_j, "auto_switch")) {
         spot_add(v, at(x, y, w, 40), R_MOVE, 0, ROLE_CHECK, L"Switch receivers automatically if this one stops responding. The other amplifier may be louder")->on = auto_switch;
         tile(v, x, y + 7, 0xE8AB);
@@ -718,6 +730,7 @@ static float inside(view *v, float x, float y, float w)
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
+        y = queue_row(v, x, y, w);
         y += 12;
         if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
@@ -1000,6 +1013,7 @@ void panel_click(view *v, int id, int arg)
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
+    case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
     case R_CROSSKIND: cross_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
