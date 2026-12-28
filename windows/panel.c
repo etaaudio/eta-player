@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -392,8 +392,8 @@ static float reading(view *v, box b, wchar_t code, const wchar_t *name, const wc
     para(v, b.x + 8, b.y + 50, b.w - 14, note, 11.5f, REGULAR, LEFT, 2, fg(0.6f));
     return b.y + b.h;
 }
-static const wchar_t *const DSD_NAMES[] = { L"Automatic", L"Native", L"DoP" }, *const SENDER_NAMES[] = { L"Priority", L"Normal", L"Standby" };
-static const char *const DSD_WORDS[] = { "auto", "native", "dop" }, *const SENDER_WORDS[] = { "priority", "normal", "standby" };
+static const wchar_t *const DSD_NAMES[] = { L"Automatic", L"Native", L"DoP", L"PCM" }, *const DITHER_NAMES[] = { L"Automatic", L"On", L"Off" }, *const SENDER_NAMES[] = { L"Priority", L"Normal", L"Standby" };
+static const char *const DSD_WORDS[] = { "auto", "native", "dop", "pcm" }, *const DITHER_WORDS[] = { "auto", "on", "off" }, *const SENDER_WORDS[] = { "priority", "normal", "standby" };
 static int word_of(const char *key, const char *const *words, int n, int otherwise) { char s[16]; jraw(status_j, key, s, sizeof s); for (int i = 0; i < n; i++) if (!strcmp(s, words[i])) return i; return otherwise; }
 static float setting_row(view *v, float x, float y, float w, wchar_t code, const wchar_t *name, const wchar_t *value, int id)
 {
@@ -403,6 +403,23 @@ static float setting_row(view *v, float x, float y, float w, wchar_t code, const
     text(v, at(x + 120, y, w - 120 - (id ? 18 : 0), 32), value, 14, REGULAR, RIGHT, fg(id ? 1 : 0.6f));
     if (id) icon(v, x + w - 6, y + 17, 0xE70D, 9, fg(0.6f));
     return y + 36;
+}
+
+/* Crossfeed: eta-send keeps whether a receiver's is on. */
+static bool crossed(void)
+{
+    char s[40];
+    if (out_here) return setting(L"convert", 1) && out_feed() > 0;
+    return jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off");
+}
+static float cross_rows(view *v, float x, float y, float w)
+{
+    bool cross = crossed();
+    spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
+    tile(v, x, y + 3, 0xE7F6);
+    text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
+    switch_box(v, x + w - 34, y + 6, cross);
+    return cross ? setting_row(v, x, y + 36, w, 0xE7F6, L"Kind", FEEDS[abs(out_feed()) - 1], R_CROSSKIND) : y + 36;
 }
 
 static float expert(view *v, float x, float y, float w)
@@ -430,7 +447,8 @@ static float expert(view *v, float x, float y, float w)
     swprintf(u, N(u), L"of %g ms%ls%ls", buffer / 1000.0, samples(buffer)[0] ? L", " : L"", samples(buffer));
     reading(v, at(x + 2 * tw + 16, y, tw, 88), 0xE950, L"Buffer", level > 0 ? F(L"%.1f ms", level) : L"\u2014", level > 0 ? u : L"Nothing is playing", READY);
     y += 98;
-    y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of("dsd", DSD_WORDS, 3, 0)], up && jfind(status_j, "dsd") ? R_DSD : 0);
+    y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of("dsd", DSD_WORDS, 4, 0)], up && jfind(status_j, "dsd") ? R_DSD : 0);
+    if (jfind(status_j, "dither")) y = setting_row(v, x, y, w, 0xE9E9, L"Dither", DITHER_NAMES[word_of("dither", DITHER_WORDS, 3, 0)], up ? R_DITHER : 0);
     if (jstr(status_j, "interface", u, N(u))[0]) {
         bool any = jfind(status_j, "ahead");   /* an eta-send that can change it */
         y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
@@ -568,14 +586,7 @@ static float inside(view *v, float x, float y, float w)
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
-        bool cross = conv && out_feed() > 0;
-        spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
-        tile(v, x, y + 3, 0xE7F6);
-        text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
-        switch_box(v, x + w - 34, y + 6, cross);
-        y += 36;
-        if (cross) y = setting_row(v, x, y, w, 0xE7F6, L"Kind", FEEDS[out_feed() - 1], R_CROSSKIND);
-        y += 12;
+        y = cross_rows(v, x, y, w) + 12;
         if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -600,6 +611,7 @@ static float inside(view *v, float x, float y, float w)
     if (switched[0]) y = warn(v, x, y, w, switched, orange(), false);
     if (notice[0]) y = warn(v, x, y, w, notice, orange(), false);
     y += 8;
+    if (can && jfind(status_j, "crossfeed")) y = cross_rows(v, x, y, w) + 8;
     if (details) y = expert(v, x, y, w);
     if (details || now.lost || updating) y = receiver_rows(v, x, y, w);
     return y;
@@ -754,11 +766,11 @@ static void switch_dac(int i, bool on)
     if (on) { snprintf(l + strlen(l), sizeof l - strlen(l), " %.79s", dacs[i].id); n++; }
     if (n && n <= 4) run("rx output%s", l);
 }
-static void choose(const char *command, const char *key, const wchar_t *const *names, const char *const *words, int otherwise)
+static void choose(const char *command, const char *key, const wchar_t *const *names, const char *const *words, int n, int otherwise)
 {
-    int now_ = word_of(key, words, 3, otherwise), ids[3];
-    for (int i = 0; i < 3; i++) ids[i] = i == now_ ? -i - 1 : i + 1;
-    int r = menu(win, names, ids, 3);
+    int now_ = word_of(key, words, n, otherwise), ids[4];
+    for (int i = 0; i < n; i++) ids[i] = i == now_ ? -i - 1 : i + 1;
+    int r = menu(win, names, ids, n);
     if (r) run("%s %s", command, words[r - 1]);
 }
 static DWORD WINAPI nets(void *arg)   /* a busy eta-send never stalls the window */
@@ -859,16 +871,15 @@ void panel_click(view *v, int id, int arg)
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_CROSS: {
-        int f = out_feed();
-        bool on = f < 0 || !setting(L"convert", 1);
-        out_set_feed(on == (f > 0) ? f : -f);
-        if (on) converts();
+        bool on = !crossed();
+        out_set_feed(on ? abs(out_feed()) : -abs(out_feed()));
+        if (on && out_here) converts();
         run("%s", out_feed_words());
         break;
     }
     case R_CROSSKIND: {
         int ids[4], r;
-        for (int i = 0; i < 4; i++) ids[i] = out_feed() == i + 1 ? -i - 1 : i + 1;
+        for (int i = 0; i < 4; i++) ids[i] = abs(out_feed()) == i + 1 ? -i - 1 : i + 1;
         if ((r = menu(win, FEEDS, ids, 4))) { out_set_feed(r); run("%s", out_feed_words()); }
         break;
     }
@@ -876,8 +887,9 @@ void panel_click(view *v, int id, int arg)
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
     case R_MODE: wish = want_mode((mode)arg, min_us, wifi == 1, ahead, now_s()); { char c[60]; if (want_next(&wish, buffer, cycle, ahead, now_s(), c, sizeof c)) run("%s", c); } break;
-    case R_DSD: choose("dsd", "dsd", DSD_NAMES, DSD_WORDS, 0); break;
-    case R_SENDER: choose("sender", "sender_mode", SENDER_NAMES, SENDER_WORDS, 1); break;
+    case R_DSD: choose("dsd", "dsd", DSD_NAMES, DSD_WORDS, 4, 0); break;
+    case R_DITHER: choose("dither", "dither", DITHER_NAMES, DITHER_WORDS, 3, 0); break;
+    case R_SENDER: choose("sender", "sender_mode", SENDER_NAMES, SENDER_WORDS, 3, 1); break;
     case R_NET: { char *j = calloc(1, 16384); HANDLE t = j ? CreateThread(NULL, 0, nets, j, 0, NULL) : NULL; if (t) CloseHandle(t); else free(j); break; }
     case R_UPDATE: {
         char s[60], n[40];

@@ -148,10 +148,11 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
             let made = (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
             if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
-            return made + "\(to == r && (loud < 100 || cross) ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+            return made + "\(to == r && (loud < 100 || cross) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return playing?.format ?? bits }
+        if let dsd = pl["dsd_rate"] as? Int, dsd > 0, pl["bit_perfect"] as? Bool == false { return "\(dsdName(dsd)) · Converted to PCM, \(bits)" }   // for a DAC that takes no such DSD
         if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (playing?.format ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"
@@ -451,7 +452,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) { if finding { finds } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: browsing) { finding = false }
-        .overlay { if !folded { CrossfeedOver(receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
+        .overlay { if !folded { CrossfeedOver(p: p, receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -483,6 +484,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
+                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.sent(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10).onAppear { Crossfeed.shared.load("receiver") } }
                 } else { HereCard(p: p).onAppear { scrollBar = 0 } }
                 PlayTo(p: p)
             }

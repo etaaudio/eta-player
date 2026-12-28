@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "device.h"
 #include "dsd.h"
+#include "eta_feed.h"
 
 enum { CONV_PIECE = 512 };   /* frames made at a time */
 
@@ -51,10 +52,7 @@ static inline bool conv_try_as(uint32_t only, uint32_t song, int i, eta_phys *q,
     return conv_try(song, i, q, rate);
 }
 
-/* Crossfeed, BAE's: some of each side reaches the other ear, later and without its highs, as from loudspeakers. db: how far below the direct sound; hz: where the highs
- * end, us: how late; hz 0: neither, as a resistor between the two sides does it. Both parts together are never louder than the song. */
-typedef struct { double db, hz, us; } conv_feed;
-enum { CONV_RING = 1024, CONV_STEP = 12 };   /* 700 us at 768 kHz; and the taps on the way up to DSD */
+enum { CONV_STEP = 12 };   /* the taps on the way up to DSD */
 
 /* A low-pass (windowed sinc, 120 dB) at out/in = l/m: flat to 20 kHz between 44.1 and 48 kHz, and nothing left that would come back as another tone. */
 typedef struct {
@@ -66,10 +64,7 @@ typedef struct {
     uint32_t still;  /* frames of silence in a row */
     double gain;     /* the volume now; below 0: none yet */
     bool whole;      /* the same rate, and room for all of the song's bits: at full volume every sample stays as it is */
-    bool fed;        /* crossfeed is on, */
-    conv_feed feed;  /* like this */
-    double fade, way[4], low[2], ring[2][CONV_RING];   /* 0 to 1: how much of it is heard. direct, across, the low-pass, the delay in frames: they glide */
-    uint32_t place;
+    eta_cross cross; /* crossfeed (eta_feed.h) */
     bool dsd;
     uint8_t mark;    /* DoP's last */
     bae_sdm sdm[2];
@@ -127,7 +122,6 @@ static inline uint32_t conv_need(const conv *c, uint32_t n)
     uint32_t end = (uint32_t)((c->phase + (uint64_t)(n - 1) * c->m) / c->l) + c->taps;
     return end > c->have ? end - c->have : 0;
 }
-static inline double conv_dice(conv *c) { c->dice ^= c->dice << 13; c->dice ^= c->dice >> 7; c->dice ^= c->dice << 17; return (double)(c->dice >> 32) / 4294967296.0; }
 /* What comes out is DSD, as DoP: after conv_open, with 24 bits. kind: BAE_SDM_STANDARD or BAE_SDM_PRECISION. */
 static inline void conv_to_dsd(conv *c, int kind)
 {
@@ -159,40 +153,14 @@ static inline uint8_t *conv_dop(conv *c, const double s[2], uint8_t *out)
     }
     return out;
 }
-/* Where crossfeed's four numbers are heading, for this piece. */
-static inline void conv_ways(const conv *c, double to[4])
-{
-    double much = pow(10, -c->feed.db / 20);
-    to[0] = 1 / (1 + much); to[1] = much / (1 + much);
-    to[2] = c->feed.hz > 0 ? exp(-2 * BAE_PI * c->feed.hz / c->out) : 0;
-    to[3] = c->feed.hz > 0 ? fmin(c->feed.us * 1e-6 * c->out, CONV_RING - 2) : 0;
-}
-static inline void conv_cross(conv *c, const double to[4], double s[2])
-{
-    double glide = 200.0 / c->out, step = 50.0 / c->out;   /* 5 ms, and 20 ms to fade in or out */
-    if (c->fade == 0) { memcpy(c->way, to, sizeof c->way); memset(c->low, 0, sizeof c->low); memset(c->ring, 0, sizeof c->ring); }
-    c->fade = c->fed ? fmin(c->fade + step, 1) : fmax(c->fade - step, 0);
-    if (c->fed) for (int k = 0; k < 4; k++) c->way[k] += (to[k] - c->way[k]) * glide;
-    c->place = (c->place + 1) % CONV_RING;
-    for (int e = 0; e < 2; e++) {
-        c->low[e] = (1 - c->way[2]) * s[e] + c->way[2] * c->low[e];
-        if (fabs(c->low[e]) < 1e-15) c->low[e] = 0;   /* so that silence is silence again */
-        c->ring[e][c->place] = c->low[e];
-    }
-    double at = c->place + CONV_RING - c->way[3], part = at - floor(at), other[2];
-    uint32_t i = (uint32_t)at;
-    for (int e = 0; e < 2; e++) other[e] = c->ring[e][i % CONV_RING] * (1 - part) + (part > 0 ? c->ring[e][(i + 1) % CONV_RING] * part : 0);
-    double l = c->way[0] * s[0] + c->way[1] * other[1], r = c->way[0] * s[1] + c->way[1] * other[0];
-    s[0] += c->fade * (l - s[0]); s[1] += c->fade * (r - s[1]);
-}
 /* conv_need(n) frames in, n out. gain: the volume, which gets there in 20 ms, so that it doesn't click. */
 static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t *out, uint32_t n, double gain)
 {
     uint32_t b = frame_bytes(c->p) / 2, w = frame_bytes(c->q) / 2, at = 0;
     int left = c->p == ETA_PHYS_S24_4 ? 8 : 32 - 8 * (int)b;
     double top = w == 2 ? 32768 : 8388608, step = 50.0 / c->out, ways[4];
-    if (c->gain < 0) { c->gain = gain; if (c->fed) { c->fade = 1; conv_ways(c, c->way); } }   /* a song starts with what is set */
-    conv_ways(c, ways);
+    if (c->gain < 0) { c->gain = gain; if (c->cross.on) { c->cross.fade = 1; eta_cross_ways(&c->cross, c->out, c->cross.way); } }   /* a song starts with what is set */
+    eta_cross_ways(&c->cross, c->out, ways);
     for (uint32_t i = 0; i < 2 * fresh; i++, in += b) {
         uint32_t u = 0;
         for (uint32_t k = 0; k < b; k++) u |= (uint32_t)in[k] << 8 * k;
@@ -205,15 +173,12 @@ static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t 
         for (uint32_t k = 0; k < c->taps; k++) { s[0] += h[k] * x[2 * k]; s[1] += h[k] * x[2 * k + 1]; }
         if (c->gain != gain) c->gain = fabs(gain - c->gain) <= step ? gain : c->gain + (gain > c->gain ? step : -step);
         s[0] *= c->gain; s[1] *= c->gain;
-        if (c->fed || c->fade > 0) conv_cross(c, ways, s);
-        bool as_is = c->whole && c->gain == 1 && c->fade == 0;
+        if (c->cross.on || c->cross.fade > 0) eta_cross_frame(&c->cross, c->out, ways, s);
+        bool as_is = c->whole && c->gain == 1 && c->cross.fade == 0;
         c->still = s[0] == 0 && s[1] == 0 ? c->still + (c->still < 1u << 30) : 0;
         if (c->dsd) out = conv_dop(c, s, out);
         else for (int e = 0; e < 2; e++) {
-            double v = s[e] * top;
-            if (!as_is && c->still < 1000) v += conv_dice(c) - conv_dice(c);   /* the dither, two dice: what rounding does is then noise that doesn't follow the music. None in long silence */
-            v = floor(v + 0.5);
-            int32_t y = (int32_t)(v > top - 1 ? top - 1 : v < -top ? -top : v);
+            int32_t y = (int32_t)eta_round(!as_is && c->still < 1000 ? &c->dice : NULL, s[e] * top, top);   /* the dither (eta_format.h). None in long silence */
             for (uint32_t k = 0; k < w; k++) *out++ = (uint8_t)((uint32_t)y >> 8 * k);
         }
         uint64_t next = (uint64_t)c->phase + c->m;

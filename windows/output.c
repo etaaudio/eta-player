@@ -149,7 +149,7 @@ static volatile uint32_t only;   /* the user's sample rate: nothing else is aske
 static bool barred(uint32_t rate) { return only && !conv_is_dsd(only) && rate != only; }
 static volatile int modulator;   /* how DSD is made: BAE_SDM_STANDARD or BAE_SDM_PRECISION */
 static volatile bool fed;        /* crossfeed, */
-static conv_feed cross;        /* like this; `turn` guards it */
+static eta_feed cross;        /* like this; `turn` guards it */
 static volatile uint32_t to_rate, to_dsd; static volatile int to_bits;   /* for the window; 0: nothing is converted */
 static volatile bool whole;     /* C.whole: at full volume it is as it was */
 
@@ -200,7 +200,7 @@ static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
     eta_phys p;
     uint32_t r, k = 0;
     EnterCriticalSection(&turn);
-    C.fed = fed; C.feed = cross;
+    C.cross.on = fed; C.cross.feed = cross;
     if (player_want(&p, &r) && p == S.p && r == S.rate && !dop_due()) { k = player_read(b, n); if (dop_due()) k = conv_before_dop(b, k); }
     S.other = player_want(&p, &r) && (p != S.p || r != S.rate || dop_due());
     LeaveCriticalSection(&turn);
@@ -528,13 +528,13 @@ static DWORD WINAPI answers(void *arg)
         else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
-            conv_feed f;
-            bool on = sscanf(line + 10, "%lf %lf %lf", &f.db, &f.hz, &f.us) == 3 && f.db >= 0 && f.db <= 200 && f.hz >= 0 && f.hz <= 20000 && f.us >= 0 && f.us <= 700;
+            eta_feed f;
+            bool on, known = eta_feed_parse(line + 10, &on, &f);
             EnterCriticalSection(&turn);
             if (on) cross = f;
             fed = on;
             LeaveCriticalSection(&turn);
-            strcpy(r, on || !strcmp(line + 10, "off") ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"crossfeed: off, or dB, Hz and microseconds\"}");
+            strcpy(r, known ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"crossfeed: off, or dB, Hz and microseconds\"}");
         }
         else command(line, r, sizeof r - 1);
         strcat(r, "\n");
@@ -601,7 +601,7 @@ static uint32_t asio_has;   /* bits of CONV_RATE that an ASIO driver said it has
 static const wchar_t *rate_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"rate %ls", out_id); return k; }   /* each output has its own */
 int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
 void out_set_rate(int r) { set_setting(rate_key(), r); }
-static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_id); return k; }
+static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_here ? out_id : L"receiver"); return k; }
 int out_feed(void) { int f = setting(feed_key(), -2); return f >= -4 && f <= 4 && f ? f : -2; }
 void out_set_feed(int f) { set_setting(feed_key(), f); }
 const char *out_feed_words(void)

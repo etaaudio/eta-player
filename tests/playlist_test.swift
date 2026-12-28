@@ -253,5 +253,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(r.quality?.lowercased().contains("perfect") == false, "a Mac's own speakers: only the format: \(r.quality ?? "-")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": true]]
         check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
+        r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "s.wav", "bit_perfect": false, "crossfeed": true, "to_rate": 44_100, "to_bits": 24]]
+        check(r.quality == "Crossfeed · Dithered to 24-bit / 44.1 kHz", "crossfeed on its way to a receiver: \(r.quality ?? "-")")
+        r.status = ["player": ["format": "24-bit packed", "rate": 88_200, "track": "d.dsf", "dsd_rate": 11_289_600, "dop": false, "bit_perfect": false]]
+        check(r.quality == "DSD256 · Converted to PCM, 24-bit / 88.2 kHz", "DSD for a DAC that takes none: \(r.quality ?? "-")")
     }
 }
