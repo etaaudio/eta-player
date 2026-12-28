@@ -11,7 +11,7 @@
 #define CLASS L"ETAPlayer"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define RUN_VALUE L"ETA Player"
-enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_FOLDERS, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR, P_ALBUM, P_STOP };
+enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_SOUND, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR, P_ALBUM, P_STOP };
 enum { BAR = 52, BELOW = 98 };   /* the bar's height, and the player's with the space around it */
 
 HWND win;
@@ -649,25 +649,36 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
 static float search_right;   /* where the search's glass ends, and the results below it */
-static float pill_right(void) { return V.w - 12 - (350 - 132) * panel_room(); }
+enum { PILL = 132 };
+static float pill_right(void) { return V.w - 12 - (350 - PILL) * panel_room(); }
 static void bar(view *v)
 {
     spot_add(v, at(0, 0, v->w, BAR), P_BAR, 0, ROLE_AREA, L"");
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
     segment(v, at(101, 12, 82, 28), P_LIBRARY, browsing && covers_album() ? L"Album" : L"Library", browsing);
-    float x = pill_right() - 132 - 12;
-    static const wchar_t *const NAMES[] = { L"More", L"Add files or folders" };
-    int ids[] = { P_MORE, browsing ? P_FOLDERS : P_ADD };
-    wchar_t codes[] = { 0xE712, browsing ? 0xE8B7 : 0xE710 };
-    for (int i = 0; i < 2; i++) {
-        x -= 38;
-        click_button(v, at(x, 8, 36, 36), ids[i], 0, i == 1 && browsing ? L"Music folders" : NAMES[i]);
-        icon(v, x + 18, 26, codes[i], 17, fg(1));
-    }
+    float x = pill_right() - PILL - 12;
+    float ends = x;
+    int ids[] = { P_MORE, P_ADD, P_SOUND };
+    float places[3] = { 0 };
+    for (int i = 0; i < 3; i++) if (ids[i] != P_ADD || !browsing) places[i] = x -= 38;
     search_right = x - 2;
     bool orders = browsing && !covers_album();
     float edge = orders ? fminf(198 + 366, x - 46) : 186, l = search_place(search_right, edge);
+    round_box(v, at(l, 8, ends - l, 36), 18, fg(0.09f));   /* one glass for all of them; the open field grows in it */
+    for (int i = 0; i < 3; i++) {
+        if (ids[i] == P_ADD && browsing) continue;
+        box b = at(places[i], 8, 36, 36);
+        if (ids[i] == P_SOUND) {
+            bool on = sound_on();
+            click_button(v, b, P_SOUND, 0, on ? L"Crossfeed. The sound modes are on" : L"Crossfeed");
+            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for crossfeed. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
+            icon(v, b.x + 18, 26, 0xE7F6, 17, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
+        } else {
+            click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
+            icon(v, b.x + 18, 26, ids[i] == P_ADD ? 0xE710 : 0xE712, 17, fg(1));
+        }
+    }
     if (orders && l >= edge) covers_order(v, 198, 9, x - 46);   /* the open field needs its place in a narrow window */
     if (loading && (l > search_right - 40 || l - 130 >= edge)) text(v, at(l - 130, 8, 122, 36), L"Reading music\u2026", 13, REGULAR, RIGHT, fg(0.6f));
     search_draw(v, search_right, 8, P_SEARCH);
@@ -761,40 +772,60 @@ static void uninstall(void)
 
 /* ---- what clicks do ---- */
 
+static void crossfeed(void) { sound_show(V.w - 12 - PILL - 12, BAR); }   /* below the buttons, where they are once the receiver is closed */
+/* The three dots, as on the Mac: over the library they start with its folders. What the Mac has in its menu bar comes last. */
 static void more(void)
 {
+    enum { ADD = 1, CHANGED, AGAIN, ART, SMALL, FEED, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 20, MOST = 30, AWAY = 10 };
+    static wchar_t doing[200], away[AWAY][300], names[MOST][300];   /* copies: the library goes on while the menu is open */
+    const wchar_t *t[80];
+    int ids[80], k = 0, n = lib ? lib->nfolders : 0, gone = lib ? lib->nmissing : 0;
     bool kept = tray_wanted();
-    const wchar_t *const t[] = { L"Sound Modes", L"Crossfeed\u2026", NULL, L"Show Album Art", L"Small Player\tCtrl+Shift+M", NULL, L"Keep in Notification Area (Start with Windows)", L"Check for Updates\u2026", L"Uninstall ETA\u2026", NULL, L"Exit" };
-    const int ids[] = { !sound_can() ? 0 : sound_on() ? -8 : 8, 9, 0, art ? -2 : 2, 3, 0, kept ? -4 : 4, 5, 6, 0, 7 };
-    switch (menu(win, t, ids, N(ids))) {
-    case 2: art = !art; set_setting(L"art", art); redraw(); break;
-    case 3: small_show(true); break;
-    case 4: set_tray(!kept); break;
-    case 5: update_check(); break;
-    case 6: uninstall(); break;
-    case 7: leave(); break;
-    case 8: sound_switch(); break;
-    case 9: sound_show(); break;
+    #define PUT(name, id) (t[k] = (name), ids[k++] = (id))
+    if (browsing) {
+        if (lib_doing) { lstrcpynW(doing, lib_doing, N(doing)); PUT(doing, 0); PUT(NULL, 0); }
+        if (gone) {
+            PUT(L"Can't Be Read Now", HEADING);
+            for (int i = 0; i < gone && i < AWAY; i++) {   /* the first ones are enough */
+                if (i == AWAY - 1 && gone > AWAY) swprintf(away[i], N(away[i]), L"%d more", gone - i); else wide(lib->missing[i], away[i], N(away[i]));
+                PUT(away[i], 0);
+            }
+            PUT(NULL, 0);
+        }
+        PUT(L"Add Folder\u2026", ADD); PUT(L"Look for Changed Files", n ? CHANGED : 0); PUT(L"Read Everything Again", n ? AGAIN : 0); PUT(NULL, 0);
+        if (n) {
+            PUT(L"Remove from Library", HEADING);
+            for (int i = 0; i < n && i < MOST; i++) PUT(wide(lib->folders[i], names[i], N(names[i])), FOLDER + i);
+            PUT(NULL, 0);
+        }
+        if (tidy_there()) { PUT(L"Tidy Up Library (Beta)\u2026", ID_TIDY); PUT(NULL, 0); }
     }
-}
-static void folders(void)
-{
-    const wchar_t *t[40] = { L"Add Folder\u2026", L"Look for Changed Files", L"Read Everything Again" };
-    int n = lib ? lib->nfolders : 0, ids[40] = { 1, n ? 2 : 0, n ? 3 : 0 }, k = 3;
-    if (n) { t[k] = NULL; ids[k++] = 0; t[k] = lib->nmissing ? L"Remove from Library (some can't be read now)" : L"Remove from Library"; ids[k++] = 0; }
-    static wchar_t names[30][300];
-    for (int i = 0; i < n && k < 40 && i < 30; i++) { t[k] = wide(lib->folders[i], names[i], 300); ids[k++] = 10 + i; }
-    if (tidy_there()) { t[k] = NULL; ids[k++] = 0; t[k] = L"Tidy Up Library (Beta)\u2026"; ids[k++] = ID_TIDY; }
-    int r = menu(win, t, ids, k);
-    if (r == 1) {
+    PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"Crossfeed\u2026", FEED); PUT(NULL, 0);
+    PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
+    #undef PUT
+    POINT to = { (LONG)((pill_right() - PILL - 12 - 38) * V.dpi / 96), (LONG)(BAR * V.dpi / 96) };   /* below its button */
+    ClientToScreen(win, &to);
+    int r = menu_at(win, to, t, ids, k);
+    switch (r) {
+    case ADD: {
         char **p = NULL;
         int m = pick_paths(true, &p);
         for (int i = 0; i < m; i++) { library_add(p[i]); free(p[i]); }
         free(p);
-    } else if (r == 2) library_look(LOOK_CHANGED);
-    else if (r == 3) library_look(LOOK_EVERYTHING);
-    else if (r == ID_TIDY) tidy_show();
-    else if (r >= 10 && lib && r - 10 < lib->nfolders) { char *f = _strdup(lib->folders[r - 10]); if (f) { library_remove(f); remove_rows(gone_folder, f); free(f); } }
+        break;
+    }
+    case CHANGED: library_look(LOOK_CHANGED); break;
+    case AGAIN: library_look(LOOK_EVERYTHING); break;
+    case ID_TIDY: tidy_show(); break;
+    case ART: art = !art; set_setting(L"art", art); redraw(); break;
+    case SMALL: small_show(true); break;
+    case FEED: crossfeed(); break;
+    case KEEP: set_tray(!kept); break;
+    case UPDATES: update_check(); break;
+    case UNINSTALL: uninstall(); break;
+    case EXIT: leave(); break;
+    default: if (r >= FOLDER && lib && r - FOLDER < lib->nfolders) { char *f = _strdup(lib->folders[r - FOLDER]); if (f) { library_remove(f); remove_rows(gone_folder, f); free(f); } }
+    }
 }
 static void add_menu(void)
 {
@@ -834,7 +865,9 @@ void press_id(view *v, int id, int arg, bool again)
     case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from the playlist closes nothing */
     case P_SEARCH: search_open(!finding); break;
     case P_ADD: add_menu(); break;
-    case P_FOLDERS: folders(); break;
+    case P_SOUND:   /* the window waits a moment for the second click, so that a double-click doesn't make it flash */
+        if (again) { KillTimer(win, 5); sound_switch(); } else if (V.ring) crossfeed(); else SetTimer(win, 5, 250, NULL);
+        break;
     case P_MORE: more(); break;
     case P_PILL: panel_show(true); break;
     case P_PREV: run("play prev"); break;
@@ -896,7 +929,7 @@ static void mouse(UINT msg, LPARAM lp)
         if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
         v->ring = false;
         if (GetFocus() != win && !(finding && s && s->id >= ID_COVERS && s->id < ID_PANEL)) SetFocus(win);
-        bool had = panel_open && !panel_holds(x, y) && id != P_PILL;   /* a click elsewhere closes it, and still does what it is for */
+        bool had = panel_open && !panel_holds(x, y) && id != P_PILL && id != P_SOUND;   /* a click elsewhere closes it, and still does what it is for. The headphones would move away from a double-click */
         if (had) panel_show(false);
         if (finding && !(s && s->id >= ID_COVERS && s->id < ID_PANEL) && id != P_SEARCH) search_open(false);
         down_x = x; down_y = y; moved = false;
@@ -1076,6 +1109,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(h, wp);
         if (wp == 1) { ticking = false; redraw(); }
         if (wp == 2) { tag_on = over_pill; redraw(); }
+        if (wp == 5 && !pane_open()) crossfeed();
         if (wp == 3) covers_wheel(-1, -1, 0);   /* the wheel came to rest */
         if (wp == 4) redraw();   /* Stop may go */
         return 0;

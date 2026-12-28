@@ -483,7 +483,7 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (to != is) word_to(M[i].w, to);
     }
 }
-/* The sound modes and crossfeed are in the menu of the three dots: the switch, and a glass window over the player. */
+/* The headphones in the bar: a click opens crossfeed's window below them, a double-click switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
@@ -569,9 +569,13 @@ static float sound_draw(pane *p)
 }
 static void sound_press(pane *p, int id, int arg) { if (id == R_GLASSOFF) pane_close(p, 0); else panel_click(&p->v, id, arg); }
 static void sound_key(pane *p, WPARAM k) { if (p->v.focus_id == R_GLASSOFF && p->v.ring && (k == VK_RETURN || k == VK_SPACE)) pane_close(p, 0); else tab_key(&p->v, k); }
-void sound_show(void)
+void sound_show(float right, float top)
 {
-    pane p = { .owner = win, .middle = true, .lives = true, .name = L"Crossfeed", .w = 460, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
+    enum { WIDE = 460 };
+    float k = (float)GetDpiForWindow(win) / 96;
+    POINT to = { (LONG)((right - WIDE) * k), (LONG)(top * k) };
+    ClientToScreen(win, &to);
+    pane p = { .owner = win, .at = to, .lives = true, .name = L"Crossfeed", .w = WIDE, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
     panel_show(false);
     pane_run(&p);
     feed_send(true);

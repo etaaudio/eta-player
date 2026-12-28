@@ -75,7 +75,8 @@ double shown_at(void);                               /* the position, or where t
 
 bool tab_key(view *v, WPARAM key);                   /* Tab and what it leads to */
 void press_id(view *v, int id, int arg, bool twice); /* what a click there does: for the keyboard and screen readers */
-int  menu(HWND h, const wchar_t *const *items, const int *ids, int n);   /* at the mouse; 0: none. An item NULL: a line; ids negative: ticked, 0: can't be chosen */
+int  menu(HWND h, const wchar_t *const *items, const int *ids, int n);   /* at the mouse; 0: none. An item NULL: a line; ids negative: ticked, 0: can't be chosen, HEADING: names what follows */
+enum { HEADING = 9999 };
 
 /* ---- send.c: eta-send's status socket ---- */
 int ask(const char *cmd, char *out, size_t cap);
@@ -135,7 +136,7 @@ void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 
 /* ---- scan.c ---- */
 song *read_song(const char *path, double changed);
 double changed_at(const char *path);
-typedef struct { shelf *s; char **folders; int nfolders, nmissing; } news;   /* WM_APP_SHELF: from the library's thread to the window */
+typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; } news;   /* missing: what can't be read now */   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
 typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
 void added_free(added *a);
@@ -193,7 +194,7 @@ void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
 bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
 void sound_switch(void);
-void sound_show(void);                               /* the glass window with crossfeed */
+void sound_show(float right, float top);             /* the glass window with crossfeed: its upper right corner in the window */
 void panel_show(bool on);
 extern bool panel_open;
 float panel_room(void);                              /* 0 closed, 1 open, and between while it moves */

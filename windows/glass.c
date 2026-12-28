@@ -153,6 +153,7 @@ int pane_run(pane *p)   /* until something in it is chosen */
 
 typedef struct { const wchar_t *const *items; const int *ids; int n; bool marks; } list;
 enum { ROW = 32, LINE = 9, EDGE = 5 };
+static bool can_choose(int id) { return id && id != HEADING; }
 static float menu_draw(pane *p)
 {
     const list *l = p->data;
@@ -168,14 +169,14 @@ static float menu_draw(pane *p)
         wchar_t name[300];
         lstrcpynW(name, l->items[i], tab ? (int)(tab - l->items[i]) + 1 : (int)N(name));
         box b = at(EDGE, y, in, ROW);
-        bool can = l->ids[i] != 0;
+        bool can = can_choose(l->ids[i]), heads = l->ids[i] == HEADING;
         spot *s = spot_add(v, b, i + 1, 0, l->ids[i] < 0 ? ROLE_CHECK : ROLE_BUTTON, name);
         s->on = l->ids[i] < 0; s->off = !can;
         if (can && is_hot(v, i + 1, 0)) round_box(v, b, 6, fg(is_down(v, i + 1, 0) ? 0.2f : 0.13f));
         ink c = fg(can ? 1 : 0.42f);
         if (l->ids[i] < 0) icon(v, b.x + 17, y + ROW / 2, 0xE73E, 12, c);
         if (abs(l->ids[i]) == ID_TIDY) { ring(v, b.x + 17, y + ROW / 2, 7.5f, 1.2f, c); ring(v, b.x + 17, y + ROW / 2, 2.5f, 1.2f, c); }   /* its CD */
-        text(v, at(b.x + left, y, in - left - 12, ROW), name, 14, REGULAR, LEFT, c);
+        text(v, at(b.x + left, y, in - left - 12, ROW), name, heads ? 13 : 14, heads ? SEMIBOLD : REGULAR, LEFT, c);
         if (tab) text(v, at(b.x + left, y, in - left - 12, ROW), tab + 1, 12, REGULAR, RIGHT, fg(0.55f));
         y += ROW;
     }
@@ -186,7 +187,7 @@ static void menu_press(pane *p, int id, int arg)
 {
     const list *l = p->data;
     (void)arg;
-    if (id > 0 && id <= l->n && l->ids[id - 1]) pane_close(p, abs(l->ids[id - 1]));
+    if (id > 0 && id <= l->n && can_choose(l->ids[id - 1])) pane_close(p, abs(l->ids[id - 1]));
 }
 static void menu_key(pane *p, WPARAM k)
 {
@@ -200,7 +201,7 @@ static void menu_key(pane *p, WPARAM k)
     if (k == VK_END || (i < 0 && step < 0)) i = l->n;
     for (int c = 0; c < l->n; c++) {
         i = (i + step + l->n) % l->n;
-        if (!l->items[i] || !l->ids[i] || (letter && towupper(l->items[i][0]) != (wint_t)k)) continue;
+        if (!l->items[i] || !can_choose(l->ids[i]) || (letter && towupper(l->items[i][0]) != (wint_t)k)) continue;
         p->v.hot_id = p->v.focus_id = i + 1; p->v.hot_arg = p->v.focus_arg = 0;
         float y = EDGE;
         for (int j = 0; j < i; j++) y += l->items[j] ? ROW : LINE;
