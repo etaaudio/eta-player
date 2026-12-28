@@ -153,7 +153,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int, r > 0 else { return nil }   // 0: it loads
         if let to = pl["to_rate"] as? Int, to > 0 {
             let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
-            let made = (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
+            let from = pl["format"] as? String == "24-bit" ? (playing?.format ?? "").split(separator: " ").first.map { $0 + " · " } ?? "" : ""   // a lossy song (windows/lossy.h)
+            let made = from + (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
             if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
             return made + "\(to == r && (loud < 100 || cross) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
@@ -496,7 +497,7 @@ struct ContentView: View {
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
         LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
-            .modifier(Edges(player: NowPlaying(p: p, track: current, selected: nil, show: toPlaying)))
+            .modifier(Edges(player: NowPlaying(p: p, track: current, selected: nil, show: toPlaying).modifier(OddLine(library: library, ground: AnyView(Ground(p: p))))))
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.

@@ -42,7 +42,7 @@ struct HereCard: View {
             Toggle(isOn: Binding(get: { convert }, set: { on in convert = on; Task.detached { Here.shared.convert(on) } })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Convert When Needed")
-                    Text("Changes a song only if this device can't play it, or if you use the settings below.").font(.caption).foregroundStyle(.secondary)
+                    Text("Changes a song only if this device can't play it, or if you use the settings below. Lossy songs such as MP3 play at up to 4× their sample rate.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.toggleStyle(.switch).controlSize(.small)
             if convert {
@@ -61,7 +61,7 @@ struct HereCard: View {
                     ForEach(rates, id: \.self) { Text("\(String(format: "%g", Double($0) / 1000)) kHz").tag($0) }
                     if !Here.dsd(rates).isEmpty { Divider(); ForEach(Here.dsd(rates), id: \.self) { Text("DSD\($0) (DoP)").tag($0) } }
                 }.labelsHidden().fixedSize()
-            }.help("Automatic uses each song's own sample rate if this device supports it. If a song has no sound, choose 48 kHz. Choose DSD only if your DAC supports DSD over PCM (DoP). DSD is often quieter.")
+            }.help("Automatic uses each song's own sample rate if this device supports it, and up to 4 times that for lossy songs. If a song has no sound, choose 48 kHz. Choose DSD only if your DAC supports DSD over PCM (DoP). DSD is often quieter.")
             if !Here.dsd(rates).isEmpty {
                 HStack {
                     Text("DSD Songs")

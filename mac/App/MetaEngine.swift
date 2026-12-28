@@ -47,6 +47,8 @@ import Security
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), rule) == errSecSuccess else { return nil }
         return exe
     }
+    /// Whether an ETA Meta knows both lists of To Be Sorted.
+    nonisolated static func sorts(_ exe: URL) -> Bool { knows("renumber", exe) && knows("strays", exe) }
     /// Whether an ETA Meta knows an order, without starting it: an older one is a file without that word.
     nonisolated static func knows(_ order: String, _ exe: URL) -> Bool { (try? Data(contentsOf: exe, options: .mappedIfSafe))?.range(of: Data("\0\(order)\0".utf8)) != nil }
 

@@ -86,6 +86,7 @@ int main(int argc, char **argv)
     snprintf(cmd, sizeof cmd, "afconvert -f m4af -d aac %s %s", a, c);
     assert(!system(cmd));
     start(c);
+    assert(S.p == ETA_PHYS_S24_4 && S.rate == 44100);   /* lossy.h */
     for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
     assert(!out_exact);
     puts("ok   output: AAC plays, and isn't called bit-perfect");

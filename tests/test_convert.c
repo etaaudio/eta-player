@@ -1,6 +1,7 @@
 /* The converter for outputs that can't take a song, windows/convert.h: what it asks for, that tones stay as they are and no others come, and the dither.
  * SPDX-License-Identifier: MIT */
 #include "../windows/convert.h"
+#include "../windows/lossy.h"
 #include <assert.h>
 #include <stdio.h>
 #define PI 3.14159265358979323846
@@ -40,10 +41,10 @@ static double loud(const double *y, uint32_t n, double f, uint32_t rate, double 
 }
 static double db(double x) { return 20 * log10(x + 1e-30); }
 
-static uint32_t best(uint32_t song, const uint32_t *has, bool deep, eta_phys *q)   /* what an output with these rates gets */
+static uint32_t best(uint32_t song, const uint32_t *has, bool deep, bool from_lossy, eta_phys *q)   /* what an output with these rates gets */
 {
     uint32_t r;
-    for (int i = 0; conv_try(song, i, q, &r); i++) for (const uint32_t *h = has; *h; h++) if (*h == r && (deep || *q == ETA_PHYS_S16)) return r;
+    for (int i = 0; conv_try(song, from_lossy, i, q, &r); i++) for (const uint32_t *h = has; *h; h++) if (*h == r && (deep || *q == ETA_PHYS_S16)) return r;
     return 0;
 }
 
@@ -51,15 +52,68 @@ int main(void)
 {
     eta_phys q;
     const uint32_t both[] = { 44100, 48000, 0 }, usb[] = { 44100, 48000, 88200, 96000, 0 }, tv[] = { 48000, 96000, 192000, 0 }, old[] = { 8000, 0 };
-    assert(best(96000, both, true, &q) == 48000 && q == ETA_PHYS_S24_3 && best(96000, both, false, &q) == 48000 && q == ETA_PHYS_S16);
-    assert(best(88200, both, true, &q) == 44100 && best(192000, usb, true, &q) == 96000 && best(176400, usb, true, &q) == 88200 && best(352800, both, true, &q) == 44100);
-    assert(best(44100, tv, true, &q) == 48000 && best(88200, tv, true, &q) == 96000 && best(176400, tv, true, &q) == 192000 && best(22050, both, true, &q) == 44100);
-    assert(best(44100, both, false, &q) == 44100 && q == ETA_PHYS_S16 && !best(44100, old, true, &q));
+    assert(best(96000, both, true, false, &q) == 48000 && q == ETA_PHYS_S24_3 && best(96000, both, false, false, &q) == 48000 && q == ETA_PHYS_S16);
+    assert(best(88200, both, true, false, &q) == 44100 && best(192000, usb, true, false, &q) == 96000 && best(176400, usb, true, false, &q) == 88200 && best(352800, both, true, false, &q) == 44100);
+    assert(best(44100, tv, true, false, &q) == 48000 && best(88200, tv, true, false, &q) == 96000 && best(176400, tv, true, false, &q) == 192000 && best(22050, both, true, false, &q) == 44100);
+    assert(best(44100, both, false, false, &q) == 44100 && q == ETA_PHYS_S16 && !best(44100, old, true, false, &q));
     const uint32_t gaps[] = { 44100, 48000, 96000, 0 }, wide[] = { 44100, 88200, 192000, 0 }, only48[] = { 48000, 96000, 0 };   /* above the output's highest: down, in its own kind */
-    assert(best(176400, gaps, true, &q) == 44100 && best(352800, wide, true, &q) == 88200 && best(384000, wide, true, &q) == 192000 && best(192000, gaps, true, &q) == 96000);
-    assert(best(705600, gaps, false, &q) == 44100 && q == ETA_PHYS_S16 && best(176400, only48, true, &q) == 96000);   /* the other kind if it has nothing else */
+    assert(best(176400, gaps, true, false, &q) == 44100 && best(352800, wide, true, false, &q) == 88200 && best(384000, wide, true, false, &q) == 192000 && best(192000, gaps, true, false, &q) == 96000);
+    assert(best(705600, gaps, false, false, &q) == 44100 && q == ETA_PHYS_S16 && best(176400, only48, true, false, &q) == 96000);   /* the other kind if it has nothing else */
 
-    const uint32_t R[][2] = { { 44100, 48000 }, { 48000, 44100 }, { 96000, 48000 }, { 192000, 44100 }, { 44100, 192000 }, { 384000, 44100 }, { 22050, 48000 } };
+    /* a lossy song: four times its rate, or the highest multiple below; else like any other. A lossless one never */
+    const uint32_t all[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000, 0 };
+    assert(best(44100, all, true, true, &q) == 176400 && q == ETA_PHYS_S24_3 && best(48000, all, true, true, &q) == 192000 && best(32000, all, true, true, &q) == 96000 && best(22050, all, true, true, &q) == 88200);
+    assert(best(44100, usb, true, true, &q) == 88200 && best(48000, usb, true, true, &q) == 96000 && best(44100, both, true, true, &q) == 44100 && best(44100, tv, true, true, &q) == 48000 && best(96000, all, true, true, &q) == 384000);
+    assert(best(44100, all, true, false, &q) == 44100 && best(48000, all, true, false, &q) == 48000);
+    {
+        eta_phys lq; uint32_t lr; bool ld;
+        assert(conv_try_as(64, 44100, true, 0, &lq, &lr, &ld) && ld && conv_try_as(0, 44100, true, 0, &lq, &lr, &ld) && !ld && lr == 176400);   /* DSD if the user chose that */
+    }
+    puts("ok   convert: lossy songs at four times their rate, lossless ones at their own");
+
+    /* one click in the middle of silence, in the format lossy songs come in: what comes out is the same forwards and backwards (linear phase), and as much on each of the four places */
+    for (int k = 0; k < 2; k++) {
+        enum { N = 4096, AT = 500 };
+        uint32_t in = k ? 48000 : 44100, from = 0, mid = 0;
+        static double y[N];
+        double top = 0, odd = 0, before = 0, sum[4] = { 0 };
+        conv c;
+        assert(conv_open(&c, ETA_PHYS_S24_4, in, ETA_PHYS_S24_3, 4 * in) && c.l == 4 && c.m == 1 && !c.whole);
+        for (uint32_t at = 0; at < N; at += CONV_PIECE) {
+            uint8_t o[CONV_PIECE * 6];
+            uint32_t need = conv_need(&c, CONV_PIECE);
+            memset(c.raw, 0, 8 * (size_t)need);
+            for (uint32_t i = 0; i < need; i++, from++) if (from == AT) c.raw[8 * i + 2] = 0x40;   /* half of full scale */
+            conv_run(&c, c.raw, need, o, CONV_PIECE, 1);
+            for (uint32_t i = 0; i < CONV_PIECE; i++) y[at + i] = value(o + 6 * i, ETA_PHYS_S24_3);
+        }
+        for (uint32_t i = 0; i < N; i++) { if (fabs(y[i]) > top) { top = fabs(y[i]); mid = i; } sum[i % 4] += y[i]; }
+        for (uint32_t i = 1; i < 400; i++) { odd = fmax(odd, fabs(y[mid + i] - y[mid - i])); before = fmax(before, i > 20 ? fabs(y[mid - i]) : 0); }
+        assert(mid == 4 * AT && odd <= 4.0 / 8388608 && before > 0.001);   /* the dither differs by up to two steps on each side */
+        for (int e = 0; e < 4; e++) assert(fabs(sum[e] - 0.5) < 0.0002);
+        conv_close(&c);
+    }
+    puts("ok   convert: four times the rate with linear phase");
+
+    /* lossy.h: the mark, the decoders, and 24 bits from 3 bytes into 4 */
+    {
+        uint8_t w[60] = "RIFF", b[16] = { 1, 2, 0x83, 4, 5, 6, 7, 8, 9, 10, 11, 0xFC };
+        const uint8_t to[16] = { 1, 2, 0x83, 0xFF, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 0xFC, 0xFF };
+        int some[40];
+        assert(!lossy_marked(w, sizeof w));
+        memcpy(w + 52, LOSSY_MARK, 8);
+        assert(lossy_marked(w, sizeof w) && !lossy_marked(w, 50) && !lossy_marked(w + 1, 59));
+        lossy_widen(b, 2);
+        assert(!memcmp(b, to, 16));
+        assert(!lossy_is(&some[0]) && !lossy_is(NULL) && lossy_add(&some[0]) && lossy_add(&some[1]) && lossy_is(&some[0]));
+        lossy_gone(&some[0]); lossy_gone(NULL);
+        assert(!lossy_is(&some[0]) && lossy_is(&some[1]));
+        for (int i = 2; i < 33; i++) assert(lossy_add(&some[i]));
+        assert(!lossy_add(&some[33]) && !lossy_is(&some[33]));   /* no room: it plays like any other */
+    }
+    puts("ok   lossy: marked, kept apart, and every bit kept");
+
+    const uint32_t R[][2] = { { 44100, 48000 }, { 48000, 44100 }, { 96000, 48000 }, { 192000, 44100 }, { 44100, 192000 }, { 384000, 44100 }, { 22050, 48000 }, { 44100, 176400 }, { 48000, 192000 } };
     for (size_t i = 0; i < sizeof R / sizeof *R; i++) {
         uint32_t in = R[i][0], out = R[i][1], n = out / 4, low = in < out ? in : out;
         double worst = 0, hum = 0, rest, top = 0.45 * low;
@@ -137,8 +191,8 @@ int main(void)
     /* DSD as asked for, in the song's kind first; the next lower; then PCM */
     bool dsd;
     uint32_t r;
-    assert(conv_try_as(128, 96000, 0, &q, &r, &dsd) && dsd && r == 384000 && conv_try_as(128, 96000, 1, &q, &r, &dsd) && r == 352800 && conv_try_as(128, 44100, 2, &q, &r, &dsd) && dsd && r == 176400);
-    assert(conv_try_as(64, 44100, 2, &q, &r, &dsd) && !dsd && r == 44100 && conv_try_as(0, 44100, 0, &q, &r, &dsd) && !dsd && conv_try_as(96000, 44100, 0, &q, &r, &dsd) && !dsd);
+    assert(conv_try_as(128, 96000, false, 0, &q, &r, &dsd) && dsd && r == 384000 && conv_try_as(128, 96000, false, 1, &q, &r, &dsd) && r == 352800 && conv_try_as(128, 44100, false, 2, &q, &r, &dsd) && dsd && r == 176400);
+    assert(conv_try_as(64, 44100, false, 2, &q, &r, &dsd) && !dsd && r == 44100 && conv_try_as(0, 44100, false, 0, &q, &r, &dsd) && !dsd && conv_try_as(96000, 44100, false, 0, &q, &r, &dsd) && !dsd);
     assert(conv_dsd_name(176400) == 64 && conv_dsd_name(192000) == 64 && conv_dsd_name(705600) == 256);
 
     /* the bits hold the tone at half of DSD's range, as on an SACD, and little else up to 20 kHz */

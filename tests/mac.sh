@@ -5,5 +5,6 @@ set -eux
 cd "$(dirname "$0")/.."
 sh packaging/passed.sh eta-sender || sh eta-sender/tests/mac.sh
 sh tests/install_parts_test.sh
+sh tests/wma.sh
 make -C mac test-app
 make -C mac check
