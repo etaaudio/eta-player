@@ -49,10 +49,13 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
+| Large covers are kept, too | yes | no |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
