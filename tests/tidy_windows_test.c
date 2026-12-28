@@ -45,6 +45,11 @@ static int eta_meta(void)
         if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tMiles\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
+        bool busy = !access("busy", 0);   /* MusicBrainz; and no song has lost its album */
+        if (busy && !strcmp(l, "renumber")) { printf("failed\trenumber\tbusy\n"); continue; }
+        if (!strcmp(l, "renumber")) printf("fix\t1\t2\t2\trenumbered\tMiles\tBlue\t/B\nfix\t2\t5\t9\trenumbered look\tMiles\tRed\t/R\ntag\t1\t/B/a.wav\t\t\t\t3\t0\t1405\n");
+        if (!busy && !strcmp(l, "strays")) printf("place\t0\tstray\t1\t/U/F01/X.mp3\t/Miles/Blue/03 So.mp3\tjoins\tMiles\tBlue\nplace\t1\tstray-mix\t1\t/U/Mix/Y.mp3\t/Miles/Red/04 No.mp3\tnew\tMiles\tRed\n");
+        if (!strcmp(l, "write")) printf("wrote\t2\n");
         printf("done\t%s\n", strcmp(l, "options-online") ? l : "options-online");   /* the player looks for this word in the file */
     }
     if (!strcmp(was, "move")) { for (int i = 0; access("go", 0) && i < 400; i++) Sleep(50); rename("Music\\away.txt", "Music\\back.wav"); }
@@ -226,6 +231,26 @@ static void moves(void)
     check(UNTIL(there(TIDY, L"Move")), "and then it does");
     press(TIDY, L"Stop"); UNTIL(there(TIDY, L"Start"));
 }
+static void rest(void)   /* To Be Sorted alone: only what is sure is ticked, and Skip goes on to its second list */
+{
+    static const wchar_t *const OTHERS[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort", L"Covers" };
+    check(UNTIL(there(TIDY, L"To Be Sorted")), "an ETA Meta that knows it has To Be Sorted");
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Write 2 Songs")) && there(TIDY, L"Red, Miles"), "of the wrong track numbers only the sure ones are ticked");
+    press(TIDY, L"Write 2 Songs");
+    check(UNTIL(there(TIDY, L"Move 1")) && there(TIDY, L"03 So, to Blue, Miles") && there(TIDY, L"04 No, to Red, Miles"), "then the songs that lost their album, and one of a mix isn't ticked");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    press(TIDY, L"Start"); UNTIL(there(TIDY, L"Write 2 Songs")); press(TIDY, L"Skip");
+    check(UNTIL(there(TIDY, L"Move 1")), "Skip goes on to the second list");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    check(there(TIDY, L"To Be Sorted, Skipped"), "both skipped");
+    put("busy", "", 0);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"To Be Sorted, Not everything was checked")), "a list that couldn't be checked stays said, though the next has nothing to do");
+    remove("busy"); UNTIL(can(L"Start"));
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
+}
 static void release_dates(void)
 {
     press(TIDY, L"Open Release Dates"); press(TIDY, L"Search Online"); press(TIDY, L"Save 2 Dates");
@@ -288,7 +313,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); rest(); release_dates(); key(); album_art(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

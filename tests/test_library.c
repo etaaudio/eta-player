@@ -50,6 +50,32 @@ static const char *names(const char *q, const shelf *s, order o)
 }
 static bool not_gone(const song *s, void *arg) { (void)arg; return strcmp(s->title, "Hidden") != 0; }
 
+static void test_odd(void)   /* the album's folder without "CD 1"; another sum with other tags; loose songs say nothing */
+{
+    static const char *const DIR[] = { "good", "high\\CD 1", "same", "loose" }, *const ALBUM[] = { "Good", "High", "Same", "" }, *const TITLE[] = { "One", "Two", "Three" };
+    keep k = { 0 };
+    char p[60], dir[300] = "";
+    uint64_t mark = 0, was;
+    keep_add(&k, "M:\\a");
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) {
+        snprintf(p, sizeof p, "M:\\a\\%s\\%d.flac", DIR[i], j);
+        tags t = { .title = (char *)TITLE[j], .artist = "Ann", .album = (char *)ALBUM[i], .track = i == 0 ? j + 1 : i == 2 ? 1 : 1405 + j, .seconds = 200, .f = CD };
+        keep_put(&k, song_new(p, 5, &t, false));
+    }
+    shelf *s = shelf_make(&k, NULL, NULL);
+    assert(s->n == 4);
+    for (int i = 0; i < s->n; i++) {
+        eta_odd o = album_odd(&s->a[i], dir, sizeof dir, &mark);
+        const char *t = s->a[i].title;
+        assert(o.kind == (!strcmp(t, "High") ? ETA_ODD_HIGH : !strcmp(t, "Same") ? ETA_ODD_SAME : ETA_ODD_NOT));
+        if (o.kind == ETA_ODD_SAME) assert(o.songs == 3 && o.number == 1);
+        if (o.kind != ETA_ODD_HIGH) continue;
+        assert(o.number == 1407 && !strcmp(dir, "M:\\a\\high"));
+        was = mark; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark == was);
+        s->a[i].songs[0]->track++; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark != was);
+    }
+    shelf_free(s); end(&k);
+}
 static void test_library(void)
 {
     keep k = some();
@@ -496,4 +522,4 @@ static void test_dates(void)   /* the folder is read again while the old rows st
     printf("ok   release dates: what a row shows is there\n");
 }
 
-int main(void) { test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+int main(void) { test_odd(); test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
