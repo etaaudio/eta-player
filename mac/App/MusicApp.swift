@@ -5,6 +5,15 @@ import AppKit
 import CoreAudio
 import ScriptingBridge
 
+/// Music's own commands, as its scripting dictionary has them (`sdef /System/Applications/Music.app`).
+@objc private protocol MusicCommands {
+    func playpause()
+    func pause()
+    func nextTrack()
+    func backTrack()
+    func playOnce(_ once: Bool)
+}
+
 /// Call it from one queue only, not the main one: an answer can take a while.
 final class MusicApp: @unchecked Sendable {
     static let id = "com.apple.Music"
@@ -50,12 +59,11 @@ final class MusicApp: @unchecked Sendable {
     func press(_ k: Press.Key, at: Double?) {
         guard let app, running || k == .play else { return }
         let playing = read()?.playing ?? false
-        func tell(_ s: String) { app.perform(NSSelectorFromString(s)) }   // Music's own words, which Swift can't know
         switch k {
-        case .play: if !playing { tell("playpause") }   // Music has no plain "resume"; it opens by itself
-        case .pause: if playing { tell("pause") }
-        case .next: tell("nextTrack")
-        case .previous: tell("backTrack")   // the start of the song first, as everywhere
+        case .play: if !playing { app.perform(#selector(MusicCommands.playpause)) }   // Music has no plain "resume"; it opens by itself
+        case .pause: if playing { app.perform(#selector(MusicCommands.pause)) }
+        case .next: app.perform(#selector(MusicCommands.nextTrack))
+        case .previous: app.perform(#selector(MusicCommands.backTrack))   // the start of the song first, as everywhere
         case .seek: if let at, at.isFinite, at >= 0 { app.setValue(at, forKey: "playerPosition") }
         default: break
         }
@@ -95,7 +103,7 @@ final class MusicApp: @unchecked Sendable {
         guard let t = tracks(list) else { return }
         let ids: [String?] = each(t, "persistentID")
         guard let i = ids.indices.contains(at) && ids[at] == song ? at : ids.firstIndex(of: song) else { return }
-        _ = (t.object(at: i) as? SBObject)?.perform(Selector(("playOnce:")), with: nil)   // nil: no, not once
+        _ = (t.object(at: i) as? SBObject)?.perform(#selector(MusicCommands.playOnce(_:)), with: nil)   // nil: no, not once
     }
 
     /// A song of Apple Music's shop by its number: Music shows its page. It has no command to play what isn't in the library.
