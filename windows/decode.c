@@ -278,6 +278,9 @@ static bool property(IPropertyStore *p, const PROPERTYKEY *k, char *out, size_t 
     else if (v.vt == (VT_VECTOR | VT_LPWSTR)) for (ULONG i = 0; i < v.calpwstr.cElems; i++) {
         size_t n = wcslen(w), l = wcslen(v.calpwstr.pElems[i]);
         if (n + l + 3 > N(w)) break;
+        bool twice = false;   /* a file may have the artist in two places */
+        for (ULONG k = 0; k < i; k++) twice |= !wcscmp(v.calpwstr.pElems[k], v.calpwstr.pElems[i]);
+        if (twice) continue;
         swprintf(w + n, N(w) - n, L"%ls%ls", n ? L"; " : L"", v.calpwstr.pElems[i]);
     }
     PropVariantClear(&v);
