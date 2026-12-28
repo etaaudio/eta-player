@@ -120,11 +120,25 @@ static item *item_of(int number, bool make)
     items[nitems] = (item){ .number = number, .on = true };
     return &items[nitems++];
 }
+static volatile LONG leaving;   /* ETA Metas that ended in the middle of a change: they may still be putting files back */
+static DWORD WINAPI left(void *process)
+{
+    WaitForSingleObject(process, INFINITE);
+    CloseHandle(process);
+    InterlockedDecrement(&leaving);
+    library_look(LOOK_CHANGED);   /* only now the songs are where they stay */
+    return 0;
+}
 static void engine_stop(void)
 {
     engine *e = eng;
     eng = NULL;
-    engine_end(e);
+    HANDLE p = engine_end(e), t = NULL;
+    if (p && wait_for && (is == DOING || is == UNDOING)) {
+        InterlockedIncrement(&leaving);
+        if ((t = CreateThread(NULL, 0, left, p, 0, NULL))) { CloseHandle(t); p = NULL; } else InterlockedDecrement(&leaving);
+    }
+    if (p) CloseHandle(p);
     MSG m;
     while (PeekMessageW(&m, tidy_win, WM_ANSWER, WM_ANSWER, PM_REMOVE)) answer_free((answer *)m.lParam);
     wait_for = 0;
@@ -149,7 +163,7 @@ static void finish(const wchar_t *title, const wchar_t *more)
     items_free();
     wcscpy(head, title); lstrcpynW(count, more, N(count));
     enter(IDLE);
-    if (moved_any) library_look(LOOK_CHANGED);   /* the library has to know where its songs are now */
+    if (moved_any && !leaving) library_look(LOOK_CHANGED);   /* the library has to know where its songs are now */
     moved_any = false;
 }
 static bool step_online(int i) { return i == FIX || i == COVERS; }
@@ -174,11 +188,14 @@ static void next_step(bool skip)
     enter(LOOKING);
 }
 static HANDLE looking;   /* look_in_engine, while it may still read */
+static void looked(void) { if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; } }
 static void addon_off(const wchar_t *why);
 static engine *start_engine(bool own)   /* own: the player's, if it has one */
 {
     wchar_t p[LONG_PATH];
-    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; }
+    for (int i = 0; leaving && i < 20; i++) Sleep(50);
+    if (leaving) { wcscpy(note, L"ETA Meta is still finishing the last change. Try again in a moment."); return NULL; }   /* two would move the same files */
+    looked();
     addon_runs = use_addon && addon_there() && !(own && is_file(own_exe()));
     greeted = false;
     engine *e = engine_start(addon_runs ? addon_exe(p) : own_exe(), hears, NULL);
@@ -247,6 +264,7 @@ static void start(void)
 {
     if (eng) return;
     bool any = false;
+    looked();
     for (int i = 0; i < STEPS; i++) { any |= on[i] && step_there(i); result[i][0] = 0; }
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); again(); return; }
@@ -2251,7 +2269,7 @@ void tidy_show(void)   /* starts nothing but the window */
     BOOL black = dark;
     DwmSetWindowAttribute(tidy_win, 20, &black, sizeof black);
     T.h = tidy_win;
-    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); }
+    looked();
     looking = CreateThread(NULL, 0, look_in_engine, tidy_win, 0, NULL);
     ShowWindow(tidy_win, SW_SHOW);
 }
