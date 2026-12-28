@@ -68,6 +68,12 @@ int main(void)
     w = want_mode(SMOOTH, 1500, false, -1, 0);
     assert(want_next(&w, 50000, 1000, -1, 1, t, sizeof t) && !want_next(&w, 50000, 1000, -1, 2, t, sizeof t) && want_on(&w, 8) && !want_on(&w, 8.1));   /* its buffer got lost, and no other status comes */
     switches();
+    assert(queue_over(true, 11, 200, 202) && queue_over(true, 10, 200, 202) && !queue_over(true, 11, 90, 202) && !queue_over(false, 11, 202, 202) && !queue_over(true, -1, 0, 0));   /* 10: the last song can't be opened */
+    skip sk = { 0 };
+    assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped a", 2) && skip_shows(&sk, "skipped a", 2) && !skip_shows(&sk, "skipped a", 3) && skip_shows(&sk, "skipped b", 5));
+    assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped b", 1));   /* another queue */
+    char longest[600]; memset(longest, 'x', 599); longest[599] = 0;
+    assert(skip_shows(&sk, longest, 1) && !skip_shows(&sk, longest, 2));   /* as long as the window takes */
 
     dropouts d = { 0 };
     drops_update(&d, "a", true, 5, 0); drops_update(&d, "a", true, 7, 4); assert(drops_recent(&d, 4) == -1);   /* the start doesn't count */

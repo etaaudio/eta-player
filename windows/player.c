@@ -4,6 +4,7 @@
  * the receiver at the right. It drives eta-send's own file player over the local status socket (eta-protocol/docs/status-socket.md): every track plays from
  * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window, the playlist and the player. */
 #include "app.h"
+#include "modes.h"
 #include <commctrl.h>
 #include <dwmapi.h>
 
@@ -402,6 +403,7 @@ static void on_player(const char *j)
     static double was_at, was_long;
     static int was_index = -1;
     static bool was_playing;
+    static skip skipped;
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
@@ -441,7 +443,7 @@ static void on_player(const char *j)
     if (s) swprintf(now_more, N(now_more), L"%ls%ls%ls", W(s->artist), s->artist[0] && s->album[0] ? L" \u2014 " : L"", W(s->album));
     double dsd = jnum_or(pl, "dsd_rate", 0), rate = jnum_or(pl, "rate", 0);
     now_quality[0] = 0;
-    if (jstr(pl, "error", w, N(w))[0]) swprintf(now_quality, N(now_quality), L"%ls", w);
+    if (skip_shows(&skipped, utf8(jstr(pl, "error", w, N(w)), t, sizeof t), idx)) swprintf(now_quality, N(now_quality), L"%ls", w);
     else if (pausing) wcscpy(now_quality, L"Pausing\u2026");
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
@@ -458,7 +460,7 @@ static void on_player(const char *j)
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);
     /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
     int last = nqueue ? queue[nqueue - 1] : -1;
-    if (j && !playing && was_playing && was_index == nqueue - 1 && last >= 0 && was_long > 0 && was_at > was_long - 3)   /* not when it was stopped */
+    if (j && !playing && last >= 0 && queue_over(was_playing, was_index, was_at, was_long))
         for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
     was_at = position; was_long = duration; was_index = idx; was_playing = runs;
     keys_tell();

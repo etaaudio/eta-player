@@ -100,6 +100,16 @@ static inline void drops_update(dropouts *d, const char *key, bool playing, doub
 }
 static inline int drops_recent(const dropouts *d, double now) { return !d->any ? -1 : now - d->last < 30; }   /* -1: none since this stream or setting began */
 
+/* eta-send's queue came to its end, and wasn't stopped: the last status was near the end of a song. Of any song, for eta-send passes over those it can't open and says nothing of the last ones. */
+static inline bool queue_over(bool was_playing, int index, double at, double lasts) { return was_playing && index >= 0 && lasts > 0 && at > lasts - 3; }
+/* "skipped <song>: <why>" stays in the status until the next queue. It shows while the song after it plays. */
+typedef struct { char error[600]; int index; } skip;
+static inline bool skip_shows(skip *s, const char *error, int index)
+{
+    if (strcmp(s->error, error)) { snprintf(s->error, sizeof s->error, "%s", error); s->index = index; }
+    return error[0] && index == s->index;
+}
+
 /* Pairs that had thousands of gaps a minute from a Mac to a Pi 4, on one direct cable: the choices leave them out. */
 static inline bool fit_plays(int buffer, int cycle) { return buffer > 1000 && (buffer > 2000 || 4 * cycle <= buffer); }
 
