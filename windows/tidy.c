@@ -2084,7 +2084,7 @@ static void choose(void)
     if (r >= 10) lstrcpynW(folder, names[r - 10], N(folder));
     if (r == 1) {
         char **p = NULL;
-        int m = pick_paths(true, &p);
+        int m = pick_paths(PICK_TIDY, &p);
         if (m) wide(p[0], folder, N(folder));
         for (int i = 0; i < m; i++) free(p[i]);
         free(p);

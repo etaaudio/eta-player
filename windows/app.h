@@ -61,7 +61,7 @@ void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
 void show_artist(const char *name);
-enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE };
+enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */

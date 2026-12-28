@@ -353,18 +353,18 @@ static void read_here(added *a, bool last)
 
 int pick_paths(int what, char ***out)
 {
-    bool folders = what == PICK_FOLDERS;
+    bool folders = what == PICK_FOLDERS || what == PICK_TIDY;
     IFileOpenDialog *d;
     IShellItemArray *all = NULL;
     DWORD n = 0, o = 0;
     int got = 0;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return 0;
     IFileOpenDialog_GetOptions(d, &o);
-    IFileOpenDialog_SetOptions(d, o | (what == PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    IFileOpenDialog_SetOptions(d, o | (what >= PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (what == PICK_PICTURE) IFileOpenDialog_SetFileTypes(d, 1, (&(COMDLG_FILTERSPEC){ L"Pictures", L"*.jpg;*.jpeg;*.png" }));
     else if (!folders) IFileOpenDialog_SetFileTypes(d, 2, ((COMDLG_FILTERSPEC[]){ { L"Music", L"*.flac;*.wav;*.wave;*.aif;*.aiff;*.aifc;*.dsf;*.dff;*.m4a;*.mp3;*.aac;*.wma" }, { L"All files", L"*.*" } }));
     IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : what == PICK_PICTURE ? L"Choose a cover" : L"Add music");
-    if (SUCCEEDED(IFileOpenDialog_Show(d, what == PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
+    if (SUCCEEDED(IFileOpenDialog_Show(d, what >= PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
         for (DWORD i = 0; i < n; i++) {
             IShellItem *it;
             wchar_t *p;
