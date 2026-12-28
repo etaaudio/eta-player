@@ -148,7 +148,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. Only the format for a Mac's own speakers (`plain`) and what is converted or turned down. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
     var quality: String? {
-        guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int else { return nil }
+        guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int, r > 0 else { return nil }   // 0: it loads
         if let to = pl["to_rate"] as? Int, to > 0 {
             let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
             let made = (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
@@ -177,7 +177,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             if let h { s["player"] = h.player }   // nil takes away etad's own
             let p = slow ? ask("peers") : nil, i = slow ? ask("interfaces") : nil
             await MainActor.run { [s] in
-                guard self.here == out, self.asked == mine else { return }   // another output or song was chosen meanwhile, or none
+                guard self.here == out, self.asked == mine, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
                     if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble } }
@@ -283,6 +283,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// Play from this row. etad takes up to 200 tracks: a window around it.
     func play(row: Int, at: Double = 0) {
         guard tracks.indices.contains(row) else { return }
+        if starting?.id == tracks[row].id, at == 0 { return }   // a third click: it is on its way
         let lo = max(0, row - 50)
         let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
@@ -322,16 +323,17 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
     func play(album: [URL], from: Int) {
-        if let at = tracks.indices.first(where: { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) }) { return play(row: at + from) }
+        func there() -> Int? { tracks.indices.first { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) } }
+        if let at = there() { return play(row: at + from) }
         loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
             let new = sideBySide(album, Track.init)
             await MainActor.run {
                 self.loading -= 1
-                self.tracks += new
-                self.save()
-                if self.asked == mine { self.opening = -1; self.play(row: self.tracks.count - new.count + from) }
+                let at = there() ?? self.tracks.count   // clicked twice: it may have come meanwhile
+                if at == self.tracks.count { self.tracks += new; self.save() }
+                if self.asked == mine { self.opening = -1; self.play(row: at + from) }
             }
         }
     }
