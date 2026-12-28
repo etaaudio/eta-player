@@ -238,7 +238,7 @@ static bool block(wma_core *c, bits *b, int at)
     for (int ch = 0; ch < c->ch; ch++) coded[ch] = get(b, 1);
     if (coded[0] || coded[1]) {
         do { if (b->at > b->end) return false; total += more = (int)get(b, 7); } while (more == 127);
-        for (int ch = 0; ch < c->ch; ch++) left[ch] = s->end - c->start;
+        for (int ch = 0; ch < c->ch; ch++) left[ch] = s->end - 2 * c->start;   /* version 1: FFmpeg's encoder sends up to three more, which Windows doesn't play */
         if (c->noisy) {
             for (int ch = 0; ch < c->ch; ch++) if (coded[ch]) for (int i = 0; i < s->nhigh; i++) if ((high_coded[ch][i] = get(b, 1))) left[ch] -= s->highs[i];
             for (int ch = 0; ch < c->ch; ch++) if (coded[ch]) {
@@ -258,7 +258,8 @@ static bool block(wma_core *c, bits *b, int at)
                     if (v == END) break;
                     if (v == ESCAPE) { v = (int)get(b, wide); i += (int)get(b, c->long_bits); } else i += x->run;
                     bool up = get(b, 1);
-                    if (b->at > b->end + 64 || i >= left[ch]) return false;
+                    if (b->at > b->end + 64) return false;
+                    if (i >= left[ch]) { if (c->version == 1) break; return false; }
                     o[i++] = up ? v : -v;
                 }
             }
