@@ -325,7 +325,7 @@ static void look_through(int what)
         void **once = map_at(&again, all.f[i].path, false);
         bool more = once && *once;
         bool ask = had && !had->f.rate && is_mf(had->path);
-        if (had && had->day != UNDATED && !more && !ask) continue;
+        if (had && !song_lacks(had) && !more && !ask) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
         if (more && s->changed >= 0) {
             *once = NULL;
@@ -338,7 +338,7 @@ static void look_through(int what)
             if (s->f.rate <= 0 && (had->heard || s->bpm)) { song *t = song_heard(s, had->bpm, had->key); song_drop(s); s = t; }
             had = NULL;
         }
-        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates */
+        if (had) { song *t = song_filled(had, s->year, s->day, s->kbps); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates, or bitrates */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
         read++;

@@ -6,25 +6,30 @@ import Foundation
 /// Crossfeed, as in BAE. Each output has its own.
 struct Feed: Codable, Equatable {
     var on = false, mode = "medium", db = 6.0, hz = 700.0, us = 280.0, res = 1.0, src = 1.0   // res, src: powers of ten, in ohms; at first 10 and 10, −6 dB as Medium
-    static let modes = ["light", "medium", "strong", "mono", "resistor"], presets = ["light": 9.5, "medium": 6, "strong": 4.5]
+    var own: [Double]?   // Custom's dB, Hz and µs while another mode is chosen; optional, as earlier versions kept none
+    static let modes = ["low", "medium", "strong", "custom", "resistor"], presets = ["low": 9.5, "medium": 6, "strong": 4.5]
 
     static func of(_ id: String) -> Feed {
         var f = UserDefaults.standard.data(forKey: "crossfeed \(id)").flatMap { try? JSONDecoder().decode(Feed.self, from: $0) } ?? Feed()
-        if !modes.contains(f.mode) { f.mode = presets.min { abs($0.value - f.db) < abs($1.value - f.db) }!.key }   // Custom, of an earlier version: the nearest preset, with its own values
+        if f.mode == "light" { f.mode = "low" }   // its name in earlier versions
+        if !modes.contains(f.mode) { f.mode = presets.first { $0.value == f.db }?.key ?? "custom" }   // Mono, of an earlier version: what the sliders were at
+        if let d = presets[f.mode], (f.db, f.hz, f.us) != (d, 700, 280) { f.mode = "custom" }   // earlier versions kept a preset's name with values of one's own
         return f
     }
     func keep(_ id: String) { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "crossfeed \(id)") }
 
     mutating func pick(_ m: String) {
+        if mode == "custom" { own = [db, hz, us] }
         mode = m
+        if m == "custom", let o = own, o.count == 3 { (db, hz, us) = (o[0], o[1], o[2]) }
         if let d = Self.presets[m] { (db, hz, us) = (d, 700, 280) }
     }
-    /// A preset with values of one's own.
-    var adjusted: Bool { Self.presets[mode].map { (db, hz, us) != ($0, 700, 280) } ?? false }
+    /// What is chosen, with Off as one of them.
+    var shown: String { on ? mode : "off" }
     /// How far below the direct sound the other side is.
-    var below: Double { mode == "mono" ? 0 : mode == "resistor" ? 20 * log10(1 + pow(10, res - src)) : db }
+    var below: Double { mode == "resistor" ? 20 * log10(1 + pow(10, res - src)) : db }
     var command: String {
-        let plain = mode == "mono" || mode == "resistor"
+        let plain = mode == "resistor"
         return on ? String(format: "play feed %.3f %.0f %.0f", locale: Locale(identifier: "en_US_POSIX"), below, plain ? 0 : hz, plain ? 0 : us) : "play feed off"
     }
 }
