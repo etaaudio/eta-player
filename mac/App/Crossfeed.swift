@@ -1,20 +1,19 @@
-// Crossfeed for headphones: its switch, and the window that grows out of it with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); that copy leads.
+// Crossfeed for headphones: the bar's lens, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); that copy leads.
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-private extension Color { static let calm = Color.accentColor, ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
+private extension Color { static let ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
 private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 Ω", 3: "1 kΩ", 4: "10 kΩ", 5: "100 kΩ", 6: "1 MΩ"]
 
-/// The crossfeed of what plays the music, a receiver or an output of this Mac: for its button, its row in the receiver's place and the window over the player.
+/// The crossfeed of what plays the music, a receiver or an output of this Mac: for the lens in the bar and the window over the player.
 @MainActor final class Crossfeed: ObservableObject {
     static let shared = Crossfeed()
     @Published private var feed = Feed()
     @Published private var asked: Bool?   // of a receiver, until ETA's service says the same
-    @Published private var askedModes: Bool?   // the switch in the bar, as long
+    @Published private var askedModes: Bool?   // the lens in the bar, as long
     @Published var open = false
     private var id = ""
     private var last: Task<Void, Never>?
-    var from = CGPoint.zero   // the middle of its button, in the receiver
 
     /// ETA's service keeps whether a receiver's is on. An output's needs Convert When Needed: it is off without it, and turns it on.
     func of(_ p: Player) -> Binding<Feed> {
@@ -44,7 +43,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
 
     private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
 
-    /// The switch in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
+    /// The lens in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
     func modes(_ p: Player) -> Bool {
         if let askedModes { return askedModes }
         if of(p).wrappedValue.on { return true }
@@ -74,117 +73,111 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     }
 }
 
-/// One switch in the bar, as in Lyte: macOS's own glass while it is off, Lyte's green while it is on.
-struct ModesSwitch: View {
+/// The sound modes in the bar, off or on: a lens of glass on a track, which glows in the colour of BAE's effects while they are on. Click it or drag it. Crossfeed's window opens from the More menu.
+struct ModesLens: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true   // drawn again when it changes
+    @GestureState private var pull: CGFloat?   // how far it is dragged; nil again by itself
+    @Environment(\.accessibilityReduceMotion) private var still
+    private let way: CGFloat = 30, lens: CGFloat = 36
 
     var body: some View {
-        let on = c.modes(p)
-        Toggle("Sound Modes", isOn: Binding(get: { on }, set: { c.setModes(p, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Color(red: 0.125, green: 0.702, blue: 0.49)).padding(.horizontal, 6)
-            .disabled(p.here == nil && !(p.status["crossfeed"] is String))
-            .help(on ? "Sound modes are on: crossfeed, dither and your DSD mode" : "Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode")
+        let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String, from = on ? way : 0
+        let glow = Color(red: 1.000, green: 0.420, blue: 0.341)   // BAE's --tube-glow, #ff6b57
+        let x = min(max(from + (pull ?? 0), 0), way), lit = x / way, set = { (to: Bool) in if to != on { c.setModes(p, to) } }
+        ZStack(alignment: .leading) {
+            Capsule().fill(.primary.opacity(0.16)).frame(height: 22)
+            Capsule().fill(glow).frame(height: 22).opacity(lit).shadow(color: glow.opacity(0.75 * lit), radius: 7)
+            glass.frame(width: lens, height: 28).scaleEffect(pull == nil ? 1 : 1.1).offset(x: x)
+        }
+        .frame(width: way + lens, height: 36).contentShape(Rectangle()).background { Held() }
+        .gesture(DragGesture(minimumDistance: 0).updating($pull) { v, m, _ in if m != nil || abs(v.translation.width) > 2 { m = v.translation.width } }
+            .onEnded { v in set(abs(v.translation.width) > 2 ? from + v.translation.width > way / 2 : !on) })
+        .animation(still ? nil : pull == nil ? .spring(duration: 0.3, bounce: 0.2) : .interactiveSpring, value: x)
+        .padding(.horizontal, 6).disabled(!can).opacity(can ? 1 : 0.4)
+        .help(on ? "Sound modes are on: crossfeed, dither and your DSD mode" : "Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode")
+        .accessibilityRepresentation { Toggle("Sound Modes", isOn: Binding(get: { on }, set: set)).disabled(!can) }
+    }
+
+    @ViewBuilder private var glass: some View {
+        let edge = Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1.2)
+        if #available(macOS 26, *) { Color.clear.glassEffect(.clear.interactive(), in: .capsule).overlay { edge } } else { Capsule().fill(.white.opacity(0.2)).overlay { edge } }
     }
 }
 
-/// In the bar, whatever plays the music: a click turns it on or off, the arrow has the rest.
-struct CrossfeedButton: View {
-    @ObservedObject var p: Player
-    @ObservedObject private var c = Crossfeed.shared
-    @AppStorage("convert") private var convert = true   // drawn again when it changes
-
-    var body: some View {
-        let feed = c.of(p), on = feed.wrappedValue.on
-        Menu {
-            ForEach(["light", "medium", "strong", "mono"], id: \.self) { m in
-                Toggle(m.capitalized, isOn: Binding(get: { on && feed.wrappedValue.mode == m }, set: { _ in var f = feed.wrappedValue; f.pick(m); f.on = true; feed.wrappedValue = f }))
-            }
-            Divider()
-            Button("Crossfeed Settings…") { c.open = true }
-        } label: {
-            Label("Crossfeed", systemImage: on ? "headphones.circle.fill" : "headphones")   // the bar draws a menu without its colour
-        } primaryAction: { feed.wrappedValue.on.toggle() }
-            .disabled(p.here == nil && !(p.status["crossfeed"] is String))
-            .help("Crossfeed is \(on ? "on" : "off"). For headphones. DSD songs play without it").accessibilityValue(on ? "On" : "Off")
-    }
+/// Dragging what is before it doesn't move the window.
+private struct Held: NSViewRepresentable {
+    final class V: NSView { override var mouseDownCanMoveWindow: Bool { false } }
+    func makeNSView(context: Context) -> V { V() }
+    func updateNSView(_ v: V, context: Context) {}
 }
 
-struct CrossfeedRow: View {
-    @Binding var feed: Feed
-    @ObservedObject private var c = Crossfeed.shared
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("Crossfeed")
-            Spacer(minLength: 8)
-            Button { c.open.toggle() } label: {
-                HStack(spacing: 5) { Text(feed.mode.capitalized); Image(systemName: "slider.horizontal.3") }.foregroundStyle(.secondary).padding(.vertical, 3).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Set crossfeed").accessibilityLabel("Set crossfeed: \(feed.mode)")
-                .onGeometryChange(for: CGPoint.self) { let f = $0.frame(in: .global); return CGPoint(x: f.midX, y: f.midY) } action: { c.from = $0 }
-            Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch).controlSize(.small)
-        }.help("For headphones. Each ear also hears some of the other side, as it does with loudspeakers. DSD songs play without crossfeed")
-    }
-}
-
-/// The window, in the middle of the main player. It grows out of its button; a click beside it, ✕ or Esc sends it back.
+/// The window, below the bar as what the search finds. A click beside it or Esc closes it.
 struct CrossfeedOver: View {
     @ObservedObject var p: Player
-    let receiver: CGPoint?   // where the receiver begins, from the right end and the top; nil: it is closed, and the button is in the bar
+    let wide: CGFloat, end: CGFloat   // from its right end to the window's
+    let tint: Color, floor: Color   // the album's
     @ObservedObject private var c = Crossfeed.shared
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var size = CGSize(width: 440, height: 490)
 
     var body: some View {
-        GeometryReader { g in
-            let room = CGSize(width: g.size.width, height: max(g.size.height - 92, min(size.height + 16, g.size.height)))   // above the player, where that fits
-            let button = receiver.map { CGPoint(x: g.size.width - $0.x + c.from.x, y: $0.y + c.from.y) } ?? CGPoint(x: g.size.width - 200, y: -20), corner = CGPoint(x: (room.width - size.width) / 2, y: (room.height - size.height) / 2)
-            ZStack {
-                if c.open {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
-                    CrossfeedWindow(feed: c.of(p), close: { c.open = false }).modifier(Glass())
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                        .contentShape(Rectangle()).onTapGesture {}
-                        .transition(still ? .opacity : .scale(scale: 0.05, anchor: UnitPoint(x: (button.x - corner.x) / size.width, y: (button.y - corner.y) / size.height)).combined(with: .opacity))
-                }
-            }.frame(width: room.width, height: room.height).animation(.timingCurve(0.4, 0, 0.2, 1, duration: still ? 0.15 : 0.35), value: c.open)
-        }
+        ZStack(alignment: .topTrailing) {
+            Color.clear
+            if c.open {
+                Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
+                CrossfeedWindow(feed: c.of(p), calm: tint, wide: wide, close: { c.open = false }).modifier(OnFloor(floor: floor, round: 22))
+                    .contentShape(Rectangle()).onTapGesture {}
+                    .padding(.trailing, end).padding(.top, 6).transition(.opacity)
+            }
+        }.animation(.easeOut(duration: 0.15), value: c.open)
     }
+}
 
-    private struct Glass: ViewModifier {
-        func body(content: Content) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content.background(.regularMaterial, in: shape).overlay { shape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }.shadow(color: .black.opacity(0.3), radius: 14, y: 4) }
+/// Glass like that of the bar around its buttons, for icons that aren't there yet.
+struct Pill: ViewModifier {
+    func body(content: Content) -> some View { if #available(macOS 26, *) { content.frame(height: 36).glassEffect(.regular, in: .capsule) } else { content } }
+}
+
+/// What opens out of the bar looks like the player at the bottom: the same glass on the window's colour, so that no cover shines through it.
+struct OnFloor: ViewModifier {
+    let floor: Color
+    var round: CGFloat = 20
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: round, style: .continuous)
+        if #available(macOS 26, *) { content.clipShape(shape).glassEffect(.regular, in: shape).background(floor, in: shape) } else {
+            content.background(.primary.opacity(0.12)).background(floor).clipShape(shape).overlay { shape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }.shadow(color: .black.opacity(0.3), radius: 14, y: 4)
         }
     }
 }
 
 struct CrossfeedWindow: View {
     @Binding var feed: Feed
+    var calm = Color.accentColor, wide: CGFloat = 440
     var close: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Text("Crossfeed").font(.headline)
-                Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help("Close").accessibilityLabel("Close")
-            }
-            Picker("Crossfeed", selection: Binding(get: { feed.mode }, set: { feed.pick($0) })) { ForEach(Feed.modes, id: \.self) { Text($0.capitalized).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+            Text("Crossfeed").font(.headline).accessibilityAddTraits(.isHeader)
+                .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+            ViewThatFits(in: .horizontal) { kinds(Feed.modes[...]); VStack(spacing: 6) { kinds(Feed.modes.prefix(3)); kinds(Feed.modes.suffix(3)) } }.modifier(Filling())
             if feed.mode == "resistor" {
-                ResistorDrawing(res: feed.res, src: feed.src, on: feed.on)
+                ResistorDrawing(res: feed.res, src: feed.src, on: feed.on, calm: calm)
                 knob("Resistor", $feed.res, 0...6, 1) { ohms[Int($0)] ?? "" }
                 knob("Source", $feed.src, -1...3, 1) { ohms[Int($0)] ?? "" }
             } else {
-                Stage(mode: feed.mode, db: feed.db, us: feed.us, hz: feed.hz, on: feed.on)
+                Stage(mode: feed.mode, db: feed.db, us: feed.us, hz: feed.hz, on: feed.on, calm: calm)
                 if feed.mode != "mono" {
                     knob("Amount", own($feed.db), 1...15, 0.5) { "\u{2212}\($0.formatted()) dB" }
                     knob("Cutoff", own($feed.hz), 300...2000, 10) { "\(Int($0)) Hz" }
                     knob("Delay", own($feed.us), 100...700, 10) { "\(Int($0)) µs" }
                 }
             }
-        }.padding(20).frame(width: 440)
+        }.padding(20).frame(width: wide).tint(calm).accessibilityAction(.escape, close)
+    }
+
+    /// Choosing one turns crossfeed on.
+    private func kinds(_ some: ArraySlice<String>) -> some View {
+        Picker("Crossfeed", selection: Binding<String?>(get: { some.contains(feed.mode) ? feed.mode : nil }, set: { m in if let m { var f = feed; f.pick(m); f.on = true; feed = f } })) { ForEach(some, id: \.self) { Text($0.capitalized).tag(Optional($0)) } }.pickerStyle(.segmented).labelsHidden()
     }
 
     /// Moving a preset's slider makes it Custom.
@@ -193,15 +186,20 @@ struct CrossfeedWindow: View {
         VStack(spacing: 4) {
             HStack { Text(name); Spacer(); Text(text(v.wrappedValue)).foregroundStyle(.secondary).monospacedDigit() }
             Slider(value: Binding(get: { v.wrappedValue }, set: { let n = ($0 / step).rounded() * step; if n != v.wrappedValue { v.wrappedValue = n } }), in: range)
-                .tint(name == "Delay" && v.wrappedValue > 630 ? .orange : nil).accessibilityLabel(name).accessibilityValue(text(v.wrappedValue))
+                .tint(name == "Delay" && v.wrappedValue > 630 ? .orange : calm).accessibilityLabel(name).accessibilityValue(text(v.wrappedValue))
         }
     }
+}
+
+/// A row of choices as wide as its place, where macOS can.
+private struct Filling: ViewModifier {
+    func body(content: Content) -> some View { if #available(macOS 26, *) { content.buttonSizing(.flexible) } else { content } }
 }
 
 /// Where the sound sits. Delay sets the width (through a 630 µs head), amount
 /// how far sound leaves the head, cutoff how deep the stage goes.
 private struct Stage: View {
-    let mode: String, db: Double, us: Double, hz: Double, on: Bool
+    let mode: String, db: Double, us: Double, hz: Double, on: Bool, calm: Color
     static let dots: [(Double, Double)] = [(-0.95, 0.15), (-0.6, 0.55), (-0.3, 0.95), (0, 0.3), (0.05, 0.75), (0.35, 1), (0.65, 0.45), (0.9, 0.1),
         (-0.15, 0.05), (0.5, 0.8), (-0.8, 0.85), (0.2, 0.5), (-0.45, 0.25), (0.8, 0.7), (-0.05, 0.55)]
 
@@ -220,7 +218,7 @@ private struct Stage: View {
                 let hw = { (t: Double) in min(146, half * 1.12 * (1 + 0.25 * t)) }, back = front - depth
                 let bow = mono ? 0 : e * 40 * pow(sinA, 1.3)
                 let yAt = { (base: Double, pan: Double, t: Double) in base - bow * (1 + 0.4 * t) * (1 - pan * pan) }
-                let blue: Color = on ? .calm : .soft, line: Color = far && on ? .asked : blue
+                let blue: Color = on ? calm : .soft, line: Color = far && on ? .asked : blue
                 if e > 0.02 {
                     var p = Path()
                     for i in 0...24 { let pan = -1 + Double(i) / 12; let pt = CGPoint(x: cx + pan * hw(0), y: yAt(front + 7, pan, 0)); i == 0 ? p.move(to: pt) : p.addLine(to: pt) }
@@ -261,14 +259,14 @@ private struct Stage: View {
 
 /// What reaches the other side through a resistor between left and right, and the level against the resistor for this source.
 private struct ResistorDrawing: View {
-    let res: Double, src: Double, on: Bool
+    let res: Double, src: Double, on: Bool, calm: Color
     var body: some View {
         GeometryReader { geo in
             let k = geo.size.width / 300, r = res, o = src, db = -20 * log10(1 + pow(10, r - o))
             ZStack(alignment: .topLeading) {
             Canvas { ctx, _ in
                 ctx.scaleBy(x: k, y: k)
-                let blue: Color = on ? .calm : .soft
+                let blue: Color = on ? calm : .soft
                 func text(_ t: String, _ x: Double, _ y: Double, size: CGFloat = 10, color: Color = .soft, weight: Font.Weight = .regular, anchor: UnitPoint = .leading) {
                     ctx.draw(Text(t).font(.system(size: size, weight: weight)).foregroundColor(color), at: CGPoint(x: x, y: y), anchor: anchor)
                 }
@@ -315,7 +313,7 @@ private struct ResistorDrawing: View {
                 ctx.stroke(c, with: .color(blue), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 line(X(r), gy0, X(r), gy1, blue, opacity: 0.35)
             }
-            Circle().fill(on ? Color.calm : .soft).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.frame(width: 9 * k, height: 9 * k).position(x: (26 + r / 6 * 270) * k, y: (104 + min(1, -db / 140) * 72) * k)   // X(r), Y(db)
+            Circle().fill(on ? calm : .soft).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.frame(width: 9 * k, height: 9 * k).position(x: (26 + r / 6 * 270) * k, y: (104 + min(1, -db / 140) * 72) * k)   // X(r), Y(db)
             }
         }
         .aspectRatio(300.0 / 190.0, contentMode: .fit)

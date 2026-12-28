@@ -288,7 +288,13 @@ struct DatesView<Folders: View>: View {
             }
         }
         .bars {
-            TidyTop(title: "Release Dates", folders: folders, back: back).disabled(d.job == .save || d.job == .undo)
+            TidyTop(title: "Release Dates", folders: folders, back: back) {
+                if d.state == .ready { Picker("Show", selection: $some) { Text("All (\(d.rows.count))").tag(false); Text("To Check (\(check.count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled()) }
+            } go: {
+                if d.state == .ready {
+                    if d.job == .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.buttonStyle(Filled()).disabled(d.stopping).fixedSize() } else { Button("Search Online") { d.search() }.buttonStyle(Filled()).disabled(d.job != nil || d.open.isEmpty).fixedSize() }
+                }
+            }.disabled(d.job == .save || d.job == .undo)
             if d.state == .ready { head }
         } foot: { if d.state == .ready { foot } }
     }
@@ -305,16 +311,11 @@ struct DatesView<Folders: View>: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 4) {
-                if d.job == .search { Button(d.stopping ? "Stopping…" : "Stop") { d.stop() }.buttonStyle(Filled()).disabled(d.stopping) } else { Button("Search Online") { d.search() }.buttonStyle(Filled()).disabled(d.job != nil || left == 0) }
-                if d.job == nil, left > 0 { Text("\(ReleaseDates.albums(left)), \(ReleaseDates.time(Double(left) * ReleaseDates.pace))").font(.caption).foregroundStyle(.secondary) }
+            VStack(alignment: .trailing, spacing: 3) {
+                Text([d.have > 0 ? "\(ReleaseDates.albums(d.have)) already \(d.have == 1 ? "has" : "have") the date" : "", d.cannot > 0 ? "\(d.cannot) can't keep one" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+                if d.job == nil, left > 0 { Text("To search: \(ReleaseDates.albums(left)), \(ReleaseDates.time(Double(left) * ReleaseDates.pace))") }
             }
-            .fixedSize()
-        }
-        HStack(spacing: 12) {
-            Picker("Show", selection: $some) { Text("All (\(d.rows.count))").tag(false); Text("To Check (\(check.count))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled())
-            Spacer(minLength: 0)
-            Text([d.have > 0 ? "\(ReleaseDates.albums(d.have)) already \(d.have == 1 ? "has" : "have") the date" : "", d.cannot > 0 ? "\(d.cannot) can't keep one" : ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
         }
         if !shown.isEmpty {
             HStack(spacing: 12) { Text("Album"); Spacer(); Text("Year now").frame(width: 62, alignment: .leading); Text("First release").frame(width: 122, alignment: .leading) }

@@ -297,7 +297,7 @@ struct ArtView<Folders: View>: View {
             }
         }
         .bars {
-            TidyTop(folders: folders, back: back)
+            TidyTop(folders: folders, back: back) {} go: {}
             if a.state == .ready {
                 HStack(spacing: 12) {
                     Picker("Show", selection: $bare) { Text("All (\(a.albums.count))").tag(false); Text("No Cover (\(a.albums.reduce(0) { $0 + ($1.has ? 0 : 1) }))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled())
@@ -487,15 +487,20 @@ struct Done: View {
     }
 }
 
-/// The top of Album Art and of Release Dates.
-struct TidyTop<Folders: View>: View {
+/// The top of Album Art and of Release Dates, which has its own buttons there. In a narrow window they need the title's place.
+struct TidyTop<Folders: View, Show: View, Go: View>: View {
     var title = ""
     let folders: Folders, back: () -> Void
-    var body: some View {
+    @ViewBuilder var show: Show
+    @ViewBuilder var go: Go
+    var body: some View { ViewThatFits(in: .horizontal) { row(title); row("") } }
+    private func row(_ title: String) -> some View {
         HStack(spacing: 12) {
             Button(action: back) { Label("Back", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain)
-            if !title.isEmpty { Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader) }
+            if !title.isEmpty { Text(title).font(.title2.weight(.bold)).fixedSize().accessibilityAddTraits(.isHeader) }
+            show
             Spacer(minLength: 0)
+            go
             folders.menuStyle(.borderlessButton).padding(.horizontal, 12).frame(maxWidth: 200, alignment: .trailing).fixedSize().modifier(Pilled())
         }
     }

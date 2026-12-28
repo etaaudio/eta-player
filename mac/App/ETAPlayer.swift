@@ -406,7 +406,9 @@ struct ContentView: View {
     @State private var updateFile: URL?
     @State private var finding = false      // what the search finds, below its field in the bar (eta-library)
     @State private var fieldEnd: CGFloat = 0   // from there to the window's right edge
+    @State private var hue: Double? = Wash.eta   // of the selected album, or in the playlist of the playing one: for what opens out of the bar
     @State private var width: CGFloat = 0   // the window's
+    @State private var height: CGFloat = 0   // without the bar
     @State private var phone = false        // the iPhone remote (Remote.swift)
     @Environment(\.colorScheme) private var scheme
     @State private var panel = false
@@ -425,7 +427,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1188, minHeight: 560)
+        .frame(minWidth: 1170, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -450,9 +452,11 @@ struct ContentView: View {
             if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
         .overlay(alignment: .topTrailing) { if finding { finds } }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height }
         .onChange(of: browsing) { finding = false }
-        .overlay { CrossfeedOver(p: p, receiver: folded ? nil : CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) }
+        .overlay { CrossfeedOver(p: p, wide: crossWide, end: fieldEnd, tint: Color(hue: hue ?? 0, saturation: hue == nil ? 0 : scheme == .dark ? 0.65 : 0.75, brightness: scheme == .dark ? 0.88 : 0.55), floor: floor) }
+        .task(id: browsing ? library.front : art ? current?.url : nil) { let found = await Wash.hue(of: browsing ? library.front : art ? current?.url : nil); if !Task.isCancelled { withAnimation(still ? nil : .easeInOut(duration: 0.8)) { hue = found } } }
+        .onReceive(Crossfeed.shared.$open) { if $0 { finding = false; if panel { show(false) } } }   // one at a time
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -463,11 +467,11 @@ struct ContentView: View {
 
     /// What the search finds. A click beside it closes it; the filter stays in the bar.
     var finds: some View {
-        let there = Set(p.tracks.map(\.url.path)), shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let there = Set(p.tracks.map(\.url.path))
         return ZStack(alignment: .topTrailing) {
             Color.clear.contentShape(Rectangle()).onTapGesture { finding = false }.accessibilityHidden(true)
             SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
-                .background(Color(nsColor: .windowBackgroundColor).opacity(0.35)).clipShape(shape).modifier(Floating(shape: shape)).padding(.trailing, fieldEnd).padding(.top, 6)
+                .modifier(OnFloor(floor: floor, round: 22)).padding(.trailing, fieldEnd).padding(.top, 6)
         }.transition(.opacity)
     }
 
@@ -479,30 +483,48 @@ struct ContentView: View {
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
     var receiver: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return Grow(open: panel, still: still, away: { if !Crossfeed.shared.open { show(false) } }, done: { folded = !panel }) {
+        Grow(open: panel, still: still, away: { show(false) }, done: { folded = !panel }) {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
-                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.of(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10) }
                 } else { HereCard(p: p).onAppear { scrollBar = 0 } }
                 PlayTo(p: p)
             }
-                .background { if !browsing { Wash(url: art ? current?.url : nil).opacity(0.7) } }   // the album's colour, and the text on it stays readable; the library has its own, which shows through
-                .background(.regularMaterial).clipShape(shape)
-                .overlay { shape.strokeBorder(.white.opacity(0.18)).allowsHitTesting(false) }
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
+                .modifier(OnFloor(floor: floor))
         }
         .frame(width: 350 + 40).padding(.top, parts.state == .ok ? -44 : 8).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
     }
 
     /// The bar goes along: its other buttons glide as the receiver grows and shrinks.
     func show(_ on: Bool) {
-        panel = on; if on { folded = false; finding = false }
+        panel = on; if on { folded = false; finding = false; Crossfeed.shared.open = false }
         withAnimation(still ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: growTime)) { room = on ? 1 : 0 }
     }
 
     var current: Track? { p.playing }
+
+    /// The window's colour, for what lies on it.
+    private var floor: Color { Wash.colour(hue, dark: scheme == .dark) }
+
+    /// How wide crossfeed's window is: its drawing grows with it, and all of it stays above the player.
+    private var crossWide: CGFloat { max(260, min(480, (height - 320) / 0.573 + 40)) }
+
+    private var search: some View {
+        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 702 : 342) - (panel ? 470 : 250))
+    }
+
+    /// The search and the More menu in one glass: open, the field grows between the two.
+    private var buttons: some View {
+        HStack(spacing: 4) {
+            search
+            if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
+            if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
+            Group {   // one More menu; over the library it starts with the folders
+                if browsing { LibraryFolders(library: library, more: AnyView(Group { TidyItem(library: library, ground: AnyView(Ground(p: p))); Section { more } })) { p.remove(folder: $0) } }
+                else { Menu { more } label: { Label("More", systemImage: "ellipsis") } }
+            }.menuIndicator(.hidden).popover(isPresented: $phone) { RemoteView(r: .shared) }
+        }.background { End { fieldEnd = $0 - 4 } }.padding(.horizontal, 4).modifier(Pill())   // 4: to the glass's end
+    }
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
@@ -514,20 +536,12 @@ struct ContentView: View {
             if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
-        ToolbarItem(placement: .primaryAction) {   // by itself: its glass grows into the field
-            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 788 : 428) - (panel ? 440 : 220))
-                .background { End(open: finding) { fieldEnd = $0 } }
-        }
-        if #available(macOS 26, *), !panel || width > 1248 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
-        ToolbarItem(placement: .primaryAction) { ModesSwitch(p: p) }
-        ToolbarItem(placement: .primaryAction) { CrossfeedButton(p: p) }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
-            if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
-            Group {   // one More menu; over the library it starts with the folders
-                if browsing { LibraryFolders(library: library, more: AnyView(Group { TidyItem(library: library, ground: AnyView(Ground(p: p))); Section { more } })) { p.remove(folder: $0) } }
-                else { Menu { more } label: { Label("More", systemImage: "ellipsis") } }
-            }.menuIndicator(.hidden).popover(isPresented: $phone) { RemoteView(r: .shared) }
+        if #available(macOS 26, *) {
+            ToolbarItem(placement: .primaryAction) { buttons }.sharedBackgroundVisibility(.hidden)   // its own glass grows with the field
+            ToolbarItem(placement: .primaryAction) { ModesLens(p: p) }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .primaryAction) { buttons }
+            ToolbarItem(placement: .primaryAction) { ModesLens(p: p) }
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -540,6 +554,7 @@ struct ContentView: View {
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
         Button("Small Player") { SmallPlayer.shared.show() }
+        Button("Crossfeed…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
     }
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.
@@ -549,7 +564,7 @@ struct ContentView: View {
             else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver's settings") }
         }
         else {
-            Button { Crossfeed.shared.open = false; show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
+            Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
                 .buttonStyle(.plain).modifier(Round()).help("Close the settings").accessibilityLabel("Close Settings").padding(.trailing, 20 + scrollBar)
                 .modifier(Room(room: room, icons: Group { if let d = p.here { HerePill(name: d.name) } else { EtaPanel(p: p, pill: {}) } }))
         }
@@ -794,18 +809,12 @@ struct Room<Icons: View>: ViewModifier, Animatable {
     }
 }
 
-/// Glass like that of the bar around its buttons, for icons that aren't there yet.
-struct Pill: ViewModifier {
-    func body(content: Content) -> some View { if #available(macOS 26, *) { content.frame(height: 36).glassEffect(.regular, in: .capsule) } else { content } }
-}
-
-/// Says how far its right end is from the window's when `open` changes. In full screen the bar is a window of its own, as wide.
+/// Says how far its right end is from the window's. In full screen the bar is a window of its own, as wide.
 struct End: NSViewRepresentable {
-    let open: Bool, says: (CGFloat) -> Void
+    let says: (CGFloat) -> Void
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
-        guard open else { return }
-        DispatchQueue.main.async { if let w = v.window { let d = w.frame.width - v.convert(v.bounds, to: nil).maxX; if abs(d - context.coordinator.at) > 0.5 { context.coordinator.at = d; says(d) } } }
+        for t in [0, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { if let w = v.window { let d = w.frame.width - v.convert(v.bounds, to: nil).maxX; if abs(d - context.coordinator.at) > 0.5 { context.coordinator.at = d; says(d) } } } }   // again once the receiver has closed
     }
     func makeCoordinator() -> At { At() }
     final class At { var at: CGFloat = -1 }
@@ -905,7 +914,9 @@ struct Grow<Content: View>: NSViewRepresentable {
 /// It fades over when another album plays. ETA's purple while there is no cover, grey for a cover without colour.
 struct Wash: View {
     let url: URL?
-    private static let eta = 0.72
+    static let eta = 0.72
+    static func colour(_ hue: Double?, dark: Bool) -> Color { Color(hue: hue ?? 0, saturation: hue == nil ? 0 : dark ? 0.75 : 0.34, brightness: dark ? 0.31 : 0.92) }
+    static func hue(of url: URL?) async -> Double? { if let url, await Cover.of(url) != nil { await Cover.hue(url) } else { eta } }
     private static var last: Double? = eta   // a new one starts with the colour that shows
     @State private var hue: Double? = Wash.last
     @State private var turn = 0   // as in CoverView
@@ -916,13 +927,12 @@ struct Wash: View {
     var body: some View {
         let dark = scheme == .dark
         Group {
-            if plain { Color(white: dark ? 0.09 : 0.9) } else { Color(hue: hue ?? 0, saturation: hue == nil ? 0 : dark ? 0.75 : 0.34, brightness: dark ? 0.31 : 0.92) }
+            if plain { Color(white: dark ? 0.09 : 0.9) } else { Self.colour(hue, dark: dark) }
         }
         .ignoresSafeArea().accessibilityHidden(true)
         .onReceive(NotificationCenter.default.publisher(for: Cover.changed)) { _ in turn += 1 }
         .task(id: "\(turn) \(url?.path ?? "")") {
-            var found: Double? = Self.eta
-            if let url, await Cover.of(url) != nil { found = await Cover.hue(url) }
+            let found = await Self.hue(of: url)
             Self.last = found
             if found != hue { withAnimation(still ? nil : .easeInOut(duration: 1)) { hue = found } }
         }
