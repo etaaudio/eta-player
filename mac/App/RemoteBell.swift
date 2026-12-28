@@ -8,7 +8,7 @@ final class RemoteBell: NSObject, CBPeripheralManagerDelegate {
     private var m: CBPeripheralManager?, id: UUID?, count: UInt8 = 0, late = false
     private let bell = CBMutableCharacteristic(type: CBUUID(nsuuid: Link.bell), properties: .notify, value: nil, permissions: .readable)
 
-    func start(_ id: UUID) { self.id = id; m = CBPeripheralManager(delegate: self, queue: .main) }   // macOS asks once for Bluetooth
+    func start(_ id: UUID) { if m == nil { self.id = id; m = CBPeripheralManager(delegate: self, queue: .main) } }   // macOS asks once for Bluetooth. It rings on while the network is tried again
     func stop() {
         guard let m else { return }
         if m.state == .poweredOn { m.stopAdvertising(); m.removeAllServices() }

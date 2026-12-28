@@ -44,7 +44,6 @@ import SwiftUI
 
     private func listen() {
         guard listener == nil, p != nil else { return }
-        trouble = nil
         guard let l = try? NWListener(using: Link.parameters(key)) else { trouble = "The remote couldn't start"; return }
         l.service = NWListener.Service(name: Link.name(key), type: Link.service)
         l.newConnectionHandler = { c in MainActor.assumeIsolated { self.take(c) } }
@@ -56,6 +55,9 @@ import SwiftUI
                 case .ready: self.trouble = nil
                 default: break
                 }
+                guard case .failed = s else { return }   // for good: another one tries again
+                l.cancel()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { if l === self.listener { self.listener = nil; self.listen() } } }
             }
         }
         listener = l
@@ -65,7 +67,7 @@ import SwiftUI
     }
 
     private func stop() {
-        listener?.cancel(); listener = nil
+        listener?.cancel(); listener = nil; trouble = nil
         bell.stop()
         wires.values.forEach { $0.c.cancel() }; wires = [:]
         count()
