@@ -1,7 +1,8 @@
 // Tells the widget which songs come, and to look again when it shows something wrong. SPDX-License-Identifier: MIT
 //
 // macOS counts how often a widget looks again: some tens of times a day. So the widget knows the coming songs and
-// runs by itself, and is told only of what it can't know: a pause, a jump, another album, a lost receiver.
+// runs by itself, and is told only of what it can't know: a pause, a jump, another album, a lost receiver. What one of
+// this Mac's own outputs plays it can't ask etad, so that is written down for it too.
 import AppKit
 import Combine
 import WidgetKit
@@ -11,6 +12,13 @@ import WidgetKit
     var p: Player? { didSet { if p !== oldValue { follow = p?.$status.receive(on: RunLoop.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.look() } } } } }
     private var follow: AnyCancellable?, coming = Coming.read(), given: [Moment] = []
     private var urls: [URL] = [], art: Bool?, waiting = false, writing = false
+    private var own: Coming.Own? { p?.here.flatMap { Coming.Own($0.name, p?.player) } }
+
+    private init() {   // that output's music ends with the app
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.coming.own != nil { self.coming.own = nil; self.save(); WidgetCenter.shared.reloadTimelines(ofKind: "player") } }
+        }
+    }
 
     private var right: Bool {
         guard let p, let new = Moment.all(p.status, coming).first else { return true }
@@ -21,14 +29,20 @@ import WidgetKit
         guard let p, !p.status.isEmpty, !writing else { return }
         let songs = p.coming, on = UserDefaults.standard.object(forKey: "albumArt") as? Bool ?? true
         if !songs.isEmpty, songs.map(\.url) != urls || on != art { urls = songs.map(\.url); art = on; return write(songs) }
+        coming.own = own
         guard !right, !waiting else { return }
         waiting = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in   // a start or a skip goes through several states
-            waiting = false
+            waiting = false; coming.own = own; save()
             guard !right, let p = self.p else { return }
             given = Moment.all(p.status, coming)
             WidgetCenter.shared.reloadTimelines(ofKind: "player")
         }
+    }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: Coming.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(coming).write(to: Coming.file, options: .atomic)
     }
 
     private func write(_ songs: [Track]) {
@@ -43,9 +57,8 @@ import WidgetKit
                 }
                 c.songs.append(.init(file: t.url.lastPathComponent, title: t.title, artist: t.artist, album: t.album, seconds: t.seconds, cover: known[dir] ?? nil))
             }
-            try? FileManager.default.createDirectory(at: Coming.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(c).write(to: Coming.file, options: .atomic)
-            coming = c; writing = false
+            c.own = own
+            coming = c; save(); writing = false
             look()
         }
     }
