@@ -18,7 +18,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[100][8000], player[500] = "null";   /* heard: the commands; player: what plays, for the status */
+static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "";   /* heard: the commands; player and asks: what plays, and who wants to pair, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -37,7 +37,7 @@ static DWORD WINAPI eta_send(void *l)
         q[n ? n - 1 : 0] = 0;
         AcquireSRWLockExclusive(&lock);
         if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
-            "\"dither\":\"auto\",\"dsd\":\"auto\",\"crossfeed\":\"off\",\"sender_mode\":\"normal\",\"group\":null,\"player\":%s}\n", player);
+            "\"dither\":\"auto\",\"dsd\":\"auto\",\"crossfeed\":\"off\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", asks, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
         else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; } }
         ReleaseSRWLockExclusive(&lock);
@@ -58,7 +58,8 @@ static int eta_meta(void)   /* a move and an undo go on until they are stopped. 
     }
     return 0;
 }
-static void plays(const char *j) { AcquireSRWLockExclusive(&lock); strcpy(player, j); ReleaseSRWLockExclusive(&lock); }
+static void says(char *what, const char *j) { AcquireSRWLockExclusive(&lock); strcpy(what, j); ReleaseSRWLockExclusive(&lock); }
+static void plays(const char *j) { says(player, j); }
 static const char *asked(int from, const char *start) { for (int i = from; i < nheard; i++) if (!strncmp(heard[i], start, strlen(start))) return heard[i]; return NULL; }
 
 /* ---- the window ---- */
@@ -139,6 +140,15 @@ static bool library_has(const char *name)
 
 /* ---- what is tried ---- */
 
+static void receiver(void)
+{
+    int from = nheard;
+    says(asks, "{\"id\":\"dd\",\"name\":\"Delta\"}");
+    press(MAIN, L"Receiver"); press(MAIN, L"Allow Delta"); UNTIL(asked(from, "rx pair dd"));   /* the status goes on listing it, as when the receiver is slow */
+    check(UNTIL(!there(MAIN, L"Allow Delta")), "a computer that was allowed to pair doesn't go on asking");
+    says(asks, "");
+    press(MAIN, L"Close the settings");
+}
 static void quick_clicks(void)
 {
     press(MAIN, L"Receiver"); press(MAIN, L"Details for Experts");
@@ -238,7 +248,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { quick_clicks(); position_line(); keys(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { receiver(); quick_clicks(); position_line(); keys(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
