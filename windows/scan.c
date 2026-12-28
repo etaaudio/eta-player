@@ -158,6 +158,7 @@ static int ngone;
 static char near_ids[2][NEAR_MOST][2300];
 static int nnear[2];
 static bool unsaved;
+static bool anew;     /* everything is to be read again: until a look got through the files and the covers. ponytail: after another order it starts over; a mark at each song if that ever takes too long */
 static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
 void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); free(n->folders); free(n); }
@@ -315,7 +316,7 @@ static void look_through(int what)
     for (ngone = 0; gone && ngone < all.nunread; ngone++) if (!(gone[ngone] = _strdup(all.unread[ngone]))) break;
     for (int i = 0; i < all.n && !stop; i++) {
         void **v = map_at(&K.songs, all.f[i].path, false);
-        const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
+        const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
         void **once = map_at(&again, all.f[i].path, false);
         bool more = once && *once;
         if (had && had->day != UNDATED && !more) continue;
@@ -364,6 +365,7 @@ static void look_through(int what)
         unsaved = some = true;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Finding cover colors, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
     }
+    if (!stop) anew = false;
     if (some) publish();
     if (unsaved) save();
     some = false;
@@ -424,6 +426,7 @@ static DWORD WINAPI library(void *arg)
         InterlockedExchange(&stop, 0);
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
+        told = j;   /* also when the order came just as the time was over */
         while (j) {
             job *n = j->next;
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
@@ -436,6 +439,7 @@ static DWORD WINAPI library(void *arg)
             j = n;
         }
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
+        anew |= what == LOOK_EVERYTHING;
         look_through(what);
         due = stop;
     }
