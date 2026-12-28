@@ -619,23 +619,60 @@ static album one(part *p, int np, struct block **m)
     return a;
 }
 
+static const char SINGLES[] = "\nSingles";   /* no folder has this ID */
+bool album_singles(const album *a) { return !strcmp(a->id, SINGLES); }
+static char *plain_in(struct block **m, const char *s) { char w[1100], cut[1000]; snprintf(cut, sizeof cut, "%s", s); plain_text(cut, w, sizeof w); return text_in(m, w); }
+static int by_content(const void *a, const void *b) { const eta_content *x = a, *y = b; int c = strcmp(x->title, y->title); return c ? c : (x->seconds > y->seconds) - (x->seconds < y->seconds); }
+static double worth_of(const song *s) { return s->f.kind[0] ? eta_sound_worth(s->f) : -1; }
+
+/* A song from a folder where ETA Meta puts what it can't sort, that belongs to no other. part: the album it was; in: the one that has it too, or -1. */
+typedef struct { song *s; char *title, *artist; int part, in; } stray;
+static int by_stray(const void *a, const void *b)
+{
+    const stray *x = a, *y = b;
+    int c = strcmp(x->artist, y->artist);
+    if (!c) c = strcmp(x->title, y->title);
+    return c ? c : strcmp(x->s->path, y->s->path);
+}
+typedef struct { const song *s; const char *artist; int album, next; } known;   /* next: another song with this title; 0: none */
+/* The album that has this song, as good or better, or -1: the same title, as long, and the same artist, or without one only a single artist has it. */
+static int behind(const stray *l, const known *have, int first)
+{
+    const char *artist = NULL;
+    int in = -1;
+    for (int i = first; i; i = have[i].next) {
+        const known *h = &have[i];
+        if (fabs(h->s->seconds - l->s->seconds) > 2 || (l->artist[0] && strcmp(l->artist, h->artist))) continue;
+        if (!h->artist[0] || (artist && strcmp(artist, h->artist))) return -1;
+        artist = h->artist;
+        if (in < 0 && worth_of(h->s) >= worth_of(l->s)) in = h->album;
+    }
+    return in;
+}
+
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
 {
     shelf *h = shelf_parts(k);
-    size_t cap = (size_t)h->n + 1;
-    int *root = malloc(cap * sizeof *root), *head = malloc(2 * cap * sizeof *head), *next = head + cap, count = 0;
+    size_t cap = (size_t)h->n + 1, all = 1;
+    int *root = malloc(cap * sizeof *root), *head = malloc(2 * cap * sizeof *head), *next = head + cap, count = 0, nleft = 0, nhave = 1, m = 0;
+    int *from = malloc(cap * sizeof *from);
     eta_cover *c = malloc(cap * sizeof *c);
     part *p = malloc(cap * sizeof *p);
-    album *a = calloc(cap, sizeof *a);
+    album *a = calloc(cap + 1, sizeof *a);   /* and Singles */
     struct block *tmp = NULL;
-    char w[1100], cut[1000];
-    if (!root || !head || !c || !p || !a) abort();
+    if (!root || !head || !from || !c || !p || !a) abort();
+    for (int i = 0; i < h->n; i++) { once(&h->a[i], &h->mem); from[i] = (int)all - 1; all += (size_t)h->a[i].n; }
+    char **title = malloc(all * sizeof *title);   /* each song's, plain; from[i]: where album i's begin */
+    eta_content *songs = malloc(all * sizeof *songs);
+    stray *left = malloc(all * sizeof *left);
+    known *have = calloc(all, sizeof *have);   /* from 1 */
+    if (!title || !songs || !left || !have) abort();
     for (int i = 0; i < h->n; i++) {
-        once(&h->a[i], &h->mem);
         const album *b = &h->a[i];
-        c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .artist = "" };
-        snprintf(cut, sizeof cut, "%s", b->title); plain_text(cut, w, sizeof w); c[i].title = text_in(&tmp, w);
-        if (strcmp(b->artist, "Various Artists")) { snprintf(cut, sizeof cut, "%s", b->artist); plain_text(cut, w, sizeof w); c[i].artist = text_in(&tmp, w); }
+        for (int j = 0; j < b->n; j++) songs[from[i] + j] = (eta_content){ title[from[i] + j] = plain_in(&tmp, b->songs[j]->title), b->songs[j]->seconds, b->songs[j]->track };
+        qsort(songs + from[i], (size_t)b->n, sizeof *songs, by_content);
+        c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .title = plain_in(&tmp, b->title), .artist = strcmp(b->artist, "Various Artists") ? plain_in(&tmp, b->artist) : "",
+                            .tagged = b->songs[0]->album[0], .loose = eta_loose(b->songs[0]->path), .count = b->n, .songs = songs + from[i] };
     }
     if (!eta_together(c, h->n, root)) abort();
     /* The parts of each, one after the other. */
@@ -643,12 +680,57 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
     for (int i = h->n; i-- > 0;) { int r = root[i]; next[i] = head[r]; head[r] = i; }
     for (int r = 0; r < h->n; r++) {
         if (head[r] < 0) continue;
-        int np = 0;
-        for (int i = head[r]; i >= 0; i = next[i]) { p[np++] = (part){ .a = &h->a[i], .away = away && away(h->a[i].songs[0], arg) }; *map_at(&h->home, h->a[i].id, true) = (void *)(uintptr_t)(count + 1); }
+        int np = 0, was = nleft;
+        bool loose = true, one_ = true;
+        const char *path = h->a[head[r]].songs[0]->path;
+        for (int i = head[r]; i >= 0; i = next[i]) loose &= c[i].loose;
+        /* Loose ones that are still alone: one song, or a folder of a mix without album tags, whose songs have nothing to do with each other. */
+        for (int i = head[r]; i >= 0 && loose; i = next[i]) for (int j = 0; j < h->a[i].n; j++) {
+            left[nleft] = (stray){ h->a[i].songs[j], title[from[i] + j], plain_in(&tmp, h->a[i].songs[j]->artist), i, -1 };
+            one_ &= !strcmp(left[nleft].title, left[was].title) && !strcmp(left[nleft].artist, left[was].artist);
+            nleft++;
+        }
+        if (loose && (one_ || (next[head[r]] < 0 && !c[head[r]].tagged && (strstr(path, "/Unsorted/Mixes/") || strstr(path, "\\Unsorted\\Mixes\\"))))) continue;
+        nleft = was;
+        for (int i = head[r]; i >= 0; i = next[i]) { p[np++] = (part){ .a = &h->a[i], .away = away && away(h->a[i].songs[0], arg) }; root[i] = count; *map_at(&h->home, h->a[i].id, true) = (void *)(uintptr_t)(count + 1); }
         a[count++] = np == 1 ? *p[0].a : one(p, np, &h->mem);
     }
+    if (nleft) {
+        map sought = { 0 };   /* the titles of those left, to the last in `have` with it */
+        for (int i = 0; i < nleft; i++) if (left[i].title[0]) *map_at(&sought, left[i].title, true) = NULL;
+        for (int i = h->n; i-- > 0;) for (int j = h->a[i].n; j-- > 0 && !c[i].loose;) {
+            void **v = map_at(&sought, title[from[i] + j], false);
+            if (!v) continue;
+            const song *s = h->a[i].songs[j];   /* still there if `one` left it out: `k` has it */
+            have[nhave] = (known){ s, plain_in(&tmp, s->artist), root[i], (int)(uintptr_t)*v };
+            *v = (void *)(uintptr_t)nhave++;
+        }
+        for (int i = 0; i < nleft; i++) {
+            void **v = map_at(&sought, left[i].title, false);
+            left[i].in = v ? behind(&left[i], have, (int)(uintptr_t)*v) : -1;
+            m += left[i].in < 0;
+        }
+        for (int i = 0, all_ = m, n = m = 0; i < nleft; i++) {
+            const album *was = &h->a[left[i].part];
+            *map_at(&h->home, was->id, true) = (void *)(uintptr_t)(left[i].in >= 0 && was->n == 1 ? left[i].in + 1 : all_ ? count + 1 : 0);
+            if (left[i].in >= 0) song_drop(left[i].s); else left[n++] = left[i], m = n;
+        }
+        map_free(&sought);
+    }
+    if (m) {
+        album *x = &a[count++];
+        qsort(left, (size_t)m, sizeof *left, by_stray);
+        x->id = text_in(&h->mem, SINGLES); x->n = m;
+        x->songs = take(&h->mem, (size_t)m * sizeof *x->songs);
+        for (int i = 0; i < m; i++) x->songs[i] = left[i].s;
+        fill(x, &h->mem);
+        x->title = (char *)"Singles"; x->artist = (char *)"Various Artists"; x->filed = (char *)"various artists";
+        x->l = h->a[left[0].part].l; x->small = h->a[left[0].part].small;
+        x->versions = memset(take(&h->mem, sizeof(int)), 0, sizeof(int)); x->nversions = 1;
+        *map_at(&h->home, SINGLES, true) = (void *)(uintptr_t)count;
+    }
     while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
-    free(root); free(head); free(c); free(p); free(h->a);
+    free(root); free(head); free(from); free(c); free(p); free(title); free(songs); free(left); free(have); free(h->a);
     h->a = a; h->n = count;
     return h;
 }
@@ -664,7 +746,8 @@ const char *shelf_name(order o, const album *a, char *out, size_t cap)
 {
     char k[8];
     const char *genre = a->genre[0] ? a->genre : "No genre", *format = a->section[0] ? a->section : "No format";
-    if (o == BY_ARTIST) { eta_initial(a->filed, k); snprintf(out, cap, "%s", k[0] ? k : "No artist"); }
+    if (o != BY_COLOUR && album_singles(a)) snprintf(out, cap, "%s", a->title);
+    else if (o == BY_ARTIST) { eta_initial(a->filed, k); snprintf(out, cap, "%s", k[0] ? k : "No artist"); }
     else if (o == BY_DATE) { if (a->year) snprintf(out, cap, "%ds", a->year / 10 * 10); else snprintf(out, cap, "No date"); }
     else if (o == BY_BOTH) snprintf(out, cap, "%s \xC2\xB7 %s", genre, format);
     else if (o == BY_TEMPO && a->bpm) snprintf(out, cap, "%d\xE2\x80\x93%d BPM", (int)(a->bpm / 10) * 10, (int)(a->bpm / 10) * 10 + 9);
@@ -683,7 +766,8 @@ static void sort_row(album **row, int n, order o)
         p[i] = (placed){ { a->artist, a->title, a->id, a->genre_id, a->bpm, a->worth, a->l.known ? eta_place(a->l.hue, a->l.light) : INFINITY, a->key, a->year, a->day, a->filed }, o, a };
     }
     qsort(p, (size_t)n, sizeof *p, by_order);
-    for (int i = 0; i < n; i++) row[i] = p[i].a;
+    int k = 0;
+    for (int last = 0; last < 2; last++) for (int i = 0; i < n; i++) if (album_singles(p[i].a) == last) row[k++] = p[i].a;   /* Singles is at the end in every order */
     free(p);
 }
 
@@ -1047,6 +1131,7 @@ static double clamp(double x, double lo, double hi) { return x < lo ? lo : x > h
 static bool same_shelf(order o, const album *a, const album *b)   /* do they stand on the same one? */
 {
     char x[8], y[8];
+    if (album_singles(a) != album_singles(b)) return false;
     if (o == BY_ARTIST) { eta_initial(a->filed, x); eta_initial(b->filed, y); return !strcmp(x, y); }
     return o == BY_DATE ? a->year / 10 == b->year / 10 : o == BY_GENRE || o == BY_BOTH ? !strcmp(a->genre_id, b->genre_id) : o == BY_FORMAT ? !strcmp(a->section, b->section) : o == BY_KEY ? a->key == b->key
          : (a->bpm ? (int)(a->bpm / 10) : -1) == (b->bpm ? (int)(b->bpm / 10) : -1);

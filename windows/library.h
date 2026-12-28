@@ -66,10 +66,11 @@ typedef struct {
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
-/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that have the same cover put together: only of the same artist or with the same title, as a shop's logo on everything must not make one
- * album of it all. away: it can't be played now, so another copy goes first; may be NULL. */
+/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: the same cover, the same album tag or the same songs (LibraryCore.h). Loose songs that are still alone then share
+ * one album, "Singles"; one that an album has, as good or better, stands behind that. away: it can't be played now, so another copy goes first; may be NULL. */
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg);
 void shelf_free(shelf *s);
+bool album_singles(const album *a);   /* is it that one? */
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);

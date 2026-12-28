@@ -19,6 +19,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
+| Albums with the same album tag, or the same songs, are one; loose songs left over are in Singles, at the end | yes | yes |
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |

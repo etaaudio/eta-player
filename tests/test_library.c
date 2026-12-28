@@ -234,6 +234,37 @@ static void test_same_cover(void)
     s = ONE(NULL, { "a", "Blue (Mono)", "A", CD, .cover = 1 }, { "b", "Blue (Stereo)", "A", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* not the same recording */
     s = ONE("/m/a", plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2 && !strncmp(s->a->songs[0]->path, "/m/b", 4)); shelf_free(s);   /* of two the one that can be read now */
 
+    /* One album tag is one album, whatever the covers; so are the same songs. */
+    assert(count_of(ONE(NULL, plain, { "b", "Blue", "So What|Freddie|Take 2", CD, .cover = 2 })) == 1 && count_of(ONE(NULL, plain, { "b", "Blue", "X", CD, .cover = 2, .from = 3 })) == 1);
+    assert(count_of(ONE(NULL, { "a", "Hits", "A", CD, "Queen", .cover = 1 }, { "b", "Hits", "B", CD, "Abba", .cover = 2 })) == 2);
+    assert(count_of(ONE(NULL, { "a", "One", "X|Y|Z", CD, "A", .cover = 1 }, { "b", "Two", "X|Y|Z", CD, "B", .cover = 2 }, { "c", "Three", "X|Y|Z", CD, "C", .cover = 3 })) == 1);
+    assert(count_of(ONE(NULL, { "a", "One", "X|Y|Z", CD, "A", .cover = 1 }, { "b", "Two", "X|Y|Z", CD, "B", .cover = 2, .longer = 9 })) == 2);   /* a concert with them */
+    assert(count_of(ONE(NULL, { "Unsorted/Loose songs/Red", "Weezer", "A|B|C", CD, .cover = 1 }, { "Unsorted/Loose songs/Blue", "Weezer", "D|E|F", CD, .cover = 2 })) == 2);
+    /* Singles: loose ones left over; not a single in its artist's folder. At the end in every order, with a name of its own. */
+    #define MIX "Unsorted/Mixes/F01"
+    s = ONE(NULL, { MIX, "Fever", "A", CD, "P", .cover = 1 }, { "Unsorted/Mixes/F02", "Fever", "B", CD, "Q", .cover = 2 }, { MIX "/x", "", "C|D|E", CD, "R", .cover = 0 }, { "Unsorted/Loose songs", "Alone", "F", CD, "A", .cover = 3 }, { "Artist/Single", "Single", "G", CD, .cover = 4 });
+    int l = shelf_find(s, "/m/Unsorted/Loose songs\nalone");
+    assert(s->n == 3 && album_singles(&s->a[l]) && !strcmp(songs(&s->a[l]), "F|C|D|E") && shelf_find(s, "/m/" MIX "/x\n") == l && shelf_find(s, "\nSingles") == l && !album_singles(&s->a[shelf_find(s, "/m/Artist/Single\nsingle")]));
+    static const order ALL[] = { BY_COLOUR, BY_TEMPO, BY_GENRE, BY_FORMAT, BY_BOTH, BY_KEY, BY_ARTIST, BY_DATE };
+    for (size_t o = 0; o < NEL(ALL); o++) {
+        album **row;
+        char name[60];
+        search f = search_parse("");
+        int n = search_row(&f, s, ALL[o], &row);
+        strip bar = strip_make(row, n, ALL[o]);
+        assert(n == 3 && album_singles(row[2]) && (!o || (!strcmp(shelf_name(ALL[o], row[2], name, sizeof name), "Singles") && bar.from[bar.nshelves - 1] == 2)));
+        strip_free(&bar); free(row);
+    }
+    shelf_free(s);
+    /* One that an album has, as good and as long, stands behind it; also without an artist, unless two have such a song. */
+    #define HELLS { "Back", "Back", "Hells Bells|Back in Black", CD, "AC/DC", .cover = 1 }
+    #define STRAY "Unsorted/Missing tags/x"
+    s = ONE(NULL, HELLS, { STRAY, "", "Back in Black", CD, "", .from = 2, .longer = 1 }); assert(s->n == 1 && s->a->n == 2 && !shelf_find(s, "/m/" STRAY "\n") && shelf_find(s, "\nSingles") < 0); shelf_free(s);
+    s = ONE(NULL, HELLS, { MIX, "", "Hells Bells|Back in Black", CD, "AC/DC", .cover = 0 }); assert(s->n == 1 && shelf_find(s, "/m/" MIX "\n") <= 0); shelf_free(s);   /* all of a mix: there is no Singles then */
+    assert(count_of(ONE(NULL, HELLS, { STRAY, "", "Back in Black", HI, "", .from = 2 })) == 2 && count_of(ONE(NULL, HELLS, { STRAY, "", "Back in Black", CD, "", .from = 2, .longer = 60 })) == 2);
+    assert(count_of(ONE(NULL, HELLS, { STRAY, "", "Back in Black", CD, "Cover Band", .from = 2 })) == 2);
+    assert(count_of(ONE(NULL, HELLS, { "Cover", "Cover", "Back in Black", CD, "Cover Band", .cover = 2, .from = 2 }, { STRAY, "", "Back in Black", CD, "", .from = 2 })) == 3);
+
     keep k = { 0 };   /* ten thousand albums of one artist */
     keep_add(&k, "/m");
     for (int i = 0; i < 10000; i++) { char d[20], t[20]; snprintf(d, sizeof d, "%d", i); snprintf(t, sizeof t, "T%d", i); on(&k, (alb){ d, t, "A", CD, "Same", .cover = i + 1 }); }
