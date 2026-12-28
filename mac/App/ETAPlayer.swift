@@ -1008,7 +1008,7 @@ struct NowPlaying: View {
                     scrub = s
                     if done {
                         p.run("play seek \(s)")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scrub = nil }   // until the new position arrives
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if scrub == s { scrub = nil } }   // until the new position arrives
                     }
                 }.disabled(pl == nil || dur <= 0)
             }
