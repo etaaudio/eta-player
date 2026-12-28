@@ -79,6 +79,7 @@ final class Here: @unchecked Sendable {
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
             if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
+            if fresh, let out, Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
             if fresh, !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
             if fresh, Self.precise { _ = talk("play modulator 7", 10_000) }
             if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
@@ -118,6 +119,16 @@ final class Here: @unchecked Sendable {
     }
     /// The DSD that fits through these rates as DoP. Whether the device knows DoP nobody says.
     static func dsd(_ rates: [Int]) -> [Int] { [64, 128, 256].filter { rates.contains($0 * 44100 / 16) || rates.contains($0 * 48000 / 16) } }
+    /// DSD files go to this output as DoP, because the user says that it knows DoP; else they are converted to PCM.
+    static func dop(_ id: String) -> Bool { (UserDefaults.standard.dictionary(forKey: "dop")?[id] as? Bool) == true }
+    func dop(_ on: Bool) {
+        one.withLock {
+            guard let out else { return }
+            var all = UserDefaults.standard.dictionary(forKey: "dop") ?? [:]
+            all[out.id] = on; UserDefaults.standard.set(all, forKey: "dop")
+            _ = talk("play dsd \(on ? "dop" : "auto")")
+        }
+    }
     /// DSD made by BAE's 7th-order modulator, not the 5th-order one.
     static var precise: Bool { UserDefaults.standard.bool(forKey: "precise") }
     func precise(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "precise"); _ = talk("play modulator \(on ? 7 : 5)") } }

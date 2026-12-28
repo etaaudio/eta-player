@@ -38,6 +38,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed as a resistor between the two sides | yes | to do |
 | Album Queue: long DSD songs that don't fit in the computer's memory load while they play | yes | yes |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
+| DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | to do |
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |

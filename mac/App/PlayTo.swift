@@ -30,6 +30,7 @@ struct HereCard: View {
     @AppStorage("convert") private var convert = true
     @AppStorage("volume") private var volume = 100.0
     @State private var rate = 0
+    @State private var dop = false
     @State private var rates: [Int] = []
     @AppStorage("precise") private var precise = false
     @AppStorage("album queue") private var queue = true
@@ -61,6 +62,13 @@ struct HereCard: View {
                     if !Here.dsd(rates).isEmpty { Divider(); ForEach(Here.dsd(rates), id: \.self) { Text("DSD\($0) (DoP)").tag($0) } }
                 }.labelsHidden().fixedSize()
             }.help("Automatic uses each song's own sample rate if this device supports it. If a song has no sound, choose 48 kHz. Choose DSD only if your DAC supports DSD over PCM (DoP). DSD is often quieter.")
+            if !Here.dsd(rates).isEmpty {
+                HStack {
+                    Text("DSD Songs")
+                    Spacer(minLength: 8)
+                    Picker("DSD Songs", selection: Binding(get: { dop }, set: { on in dop = on; Task.detached { Here.shared.dop(on) } })) { Text("Automatic").tag(false); Text("DoP").tag(true) }.labelsHidden().fixedSize()
+                }.help("Automatic converts DSD songs to PCM. Choose DoP only if your DAC supports DSD over PCM: on others you hear only faint noise. It counts from the next song.")
+            }
             if made, Here.dsd(rates).contains(rate) {
                 HStack {
                     Text("DSD Modulator")
@@ -79,7 +87,7 @@ struct HereCard: View {
             Text("While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops. If you quit ETA Player, the music stops.").foregroundStyle(.secondary)
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
+        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id), Here.dop(id)) }.value; (rates, rate, dop) = has; try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
     }
 }
 
