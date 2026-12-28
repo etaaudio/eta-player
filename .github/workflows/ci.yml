@@ -57,6 +57,10 @@ jobs:
         with:
           name: eta-player-windows-x86_64
           path: windows/eta-player.exe
+      - name: Our WMA decoder, to the last bit, and beside Windows' own
+        run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" .
+      - uses: actions/upload-artifact@v4   # to try it on a PC's own files
+        with: { name: wma-check-windows-x86_64, path: wma_check.exe }
       - name: Quick clicks, keys, menus and message boxes in the real window
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/player_test.c -o player_test.exe -lws2_32 -lole32 -loleaut32 -luuid -loleacc -static && ./player_test.exe windows/eta-player.exe
         timeout-minutes: 3

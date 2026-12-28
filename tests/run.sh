@@ -13,6 +13,7 @@ $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c
 $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
 echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"
+WMA_SAN="-fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all" sh tests/wma.sh
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
 echo "== an app that names the computer that built it is refused, and a build that warns"
 A=$(mktemp -d "$OUT/app.XXXXXX")
