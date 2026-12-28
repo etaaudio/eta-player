@@ -65,7 +65,7 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
-$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/convert.h ../windows/dsd.h)
+$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o

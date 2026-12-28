@@ -15,6 +15,8 @@ import SwiftUI
              "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers", "Puts wrong track numbers and lost songs right"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers", "Rest"][rawValue] }
+        /// What it asks ETA Meta for, one after the other.
+        var lists: [String] { [["archives"], ["dupes"], ["merges"], ["tags"], ["sort", "pictures", "leftovers"], ["covers"], ["renumber", "strays"]][rawValue] }
         var icon: Int { self == .rest ? Step.sort.rawValue : rawValue }   // in steps.h; the two behind the steps' are Album Art and Release Dates
     }
     enum State { case idle, looking, review, doing }
@@ -40,7 +42,7 @@ import SwiftUI
     let hasDates: Bool
     @Published var folder = ""
     @Published private(set) var items: [Item] = []
-    @Published private(set) var part = 0        // of `lists`, one after the other
+    @Published private(set) var part = 0        // of the step's lists
     @Published private(set) var key = Key.none
     @Published private(set) var keyPage = false
     @Published private(set) var keyThere = false
@@ -55,8 +57,8 @@ import SwiftUI
     private enum Asked { case look, tryIt, remove }
     private var asked = Asked.look
 
-    private var lists: [String] { step == .sort ? ["sort", "pictures", "leftovers"] : step == .rest ? ["renumber", "strays"] : [] }
-    var list: String? { lists.isEmpty ? nil : lists[part] }
+    var list: String { step?.lists[part] ?? "" }
+    var writes: Bool { list == "tags" || list == "renumber" }   // tags; the other lists move files or save covers
     var runs: Bool { eng != nil }
 
     /// An ETA Meta built without the part that asks MusicBrainz and Discogs: what needs them isn't shown.
@@ -143,11 +145,9 @@ import SwiftUI
         waiting = 0; note = ""
         switch step {
         case .unpack: order("unpack", l); count = "Unpacking"
-        case .fix: order("write", l); count = "Writing"
         case .covers: t.forEach { order("save", String($0.id)) }; count = "Saving"
-        case .doubles, .merge, .sort: order("move", step == .doubles ? "dupes" : step == .merge ? "merges" : list ?? "", allTicked ? "all" : l); count = "Moving"
-        case .rest where list == "renumber": order("write", l); count = "Writing"
-        case .rest: order("move", "strays", l); count = "Moving"
+        default:
+            if writes { order("write", l); count = "Writing" } else { order("move", list, allTicked ? "all" : l); count = "Moving" }
         }
         if waiting > 0 { state = .doing } else { note = "The list is too long. Select fewer items." }
     }
@@ -216,7 +216,7 @@ import SwiftUI
     }
     private func next(skip: Bool) {
         clear()
-        if part + 1 < lists.count, !skip || step == .rest { part += 1 }   // its two lists have nothing to do with each other
+        if let step, part + 1 < step.lists.count, !skip || step == .rest { part += 1 }   // its two lists have nothing to do with each other
         else {
             part = 0; done = 0
             var i = (step?.rawValue ?? -1) + 1
@@ -229,14 +229,8 @@ import SwiftUI
         if !keepNote { note = "" }
         keepNote = false; archive = ""; closed = 0; waiting = 0
         if !opened { order("open", folder) }
-        switch step {
-        case .unpack: order("archives")
-        case .doubles: order("dupes")
-        case .merge: order("merges")
-        case .fix: order("tags")
-        case .sort, .rest: order(list ?? "")
-        case .covers: order("covers"); order("search", "musicbrainz")
-        }
+        order(list)
+        if step == .covers { order("search", "musicbrainz") }
         state = .looking
     }
 
@@ -246,7 +240,8 @@ import SwiftUI
     private func size(_ bytes: String) -> String { String(format: "%.1f MB", (Double(bytes) ?? 0) / 1e6) }
     private func add(_ i: Item) { if let at = place[i.id] { items[at] = i } else { place[i.id] = items.count; items.append(i) } }
     private func changed(_ folders: String...) { news = (news ?? []).union(folders.filter { !$0.isEmpty }) }
-    private func say(_ s: String) { if let step { results[step.rawValue] = s } }
+    private static let gaps = "Not everything was checked"
+    private func say(_ s: String) { if let step, results[step.rawValue] != Self.gaps || stopping { results[step.rawValue] = s } }   // what a later list did doesn't hide that
 
     private func hear(_ f: [String], _ body: Data?) {
         guard eng != nil else { return }
@@ -358,13 +353,14 @@ import SwiftUI
         if !opened { finish("It didn't work", note); return }
         if step == .covers {   // those that were found
             items.removeAll { !$0.found }
-        } else if step == .fix || list == "renumber" {       // a Mac's disk lists files in no order
+        } else if writes {       // a Mac's disk lists files in no order
             let under = Dictionary(grouping: items.filter { $0.under != nil }) { $0.under ?? 0 }
             items = items.filter { $0.under == nil }.flatMap { a in [a] + (under[a.id] ?? []).sorted { $0.head.localizedStandardCompare($1.head) == .orderedAscending } }
         }
         place = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
         if items.isEmpty {
-            if closed > 0 { say("\(closed) can't be opened") } else if done == 0 { say(note.isEmpty ? "Nothing to do" : "Not everything was checked") }
+            if closed > 0 { say("\(closed) can't be opened") } else if done == 0, !note.isEmpty { say(Self.gaps) }
+            else if done == 0, let step, results[step.rawValue].isEmpty { say("Nothing to do") }   // else an earlier list of this step has said more
             next(skip: false)
             return
         }
@@ -556,7 +552,7 @@ struct TidyView: View {
         case .unpack: return "The music goes to Unsorted/Unpacked. You can sort it next."
         case .doubles: return "You have two copies of these. Nothing is deleted."
         case .merge: return "These folders hold parts of one album. Nothing is overwritten."
-        case .rest where t.list == "renumber": return "The track numbers of these albums look wrong. The old tags are kept."
+        case .rest where t.writes: return "The track numbers of these albums look wrong. The old tags are kept."
         case .rest: return "These songs lost their album. Nothing is overwritten."
         case .sort where t.part == 1: return "The albums of these covers are in another folder"
         case .sort where t.part == 2: return "These folders have no music. They move to Unsorted."
@@ -565,10 +561,10 @@ struct TidyView: View {
     }
     private var verb: String {
         let n = t.ticked.count, files = t.ticked.reduce(0) { $0 + $1.songs }
+        if t.writes { return "Write \(files) Song\(files == 1 ? "" : "s")" }
         switch t.step {
         case .covers: return "Save \(n) Cover\(n == 1 ? "" : "s")"
         case .unpack: return "Unpack \(n)"
-        case .fix, .rest where t.step == .fix || t.list == "renumber": return "Write \(files) Song\(files == 1 ? "" : "s")"
         case .sort, .rest: return "Move \(n)"
         default: return "Move \(files) File\(files == 1 ? "" : "s")"
         }

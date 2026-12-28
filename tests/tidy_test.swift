@@ -25,6 +25,10 @@ typealias ReleaseDates = ArtPicker
             save*1) printf 'saved\t1\tROOT/One\ndone\tsave\n';;
             save*2) printf 'saved\t2\tROOT/Two\ndone\tsave\n';;
             tags) printf 'fix\t1\t2\t9\t\tArtist\tOne\tROOT/One\nfix\t2\t1\t9\tlook\tArtist\tTwo\tROOT/Two\ndone\ttags\n';;
+            renumber) if [ -e 'ROOT/../busy' ]; then printf 'failed\trenumber\tbusy\n'; continue; fi;;
+            strays) if [ -e 'ROOT/../none' ]; then printf 'done\tstrays\n'; continue; fi;;
+            esac
+            case "$l" in
             renumber) printf 'fix\t1\t2\t2\trenumbered\tArtist\tOne\tROOT/One\nfix\t2\t1\t9\trenumbered look\tArtist\tTwo\tROOT/Two\nfix\t3\t1\t9\trenumbered names\tArtist\tThree\tROOT/Three\ntag\t2\tROOT/Two/a.flac\t\t\t\t3\t1999\t1405\ndone\trenumber\n';;
             strays) printf 'place\t0\tstray\t1\tROOT/F01/AB.mp3\tROOT/Ann/One/03 C.mp3\tjoins\tAnn\tOne\nplace\t1\tstray-mix\t1\tROOT/M/D.mp3\tROOT/Ann/Two/01 D.mp3\tnew\tAnn\tTwo\ndone\tstrays\n';;
             move*strays*0) printf 'moved\t1\ndone\tmove\n';;
@@ -81,6 +85,17 @@ typealias ReleaseDates = ArtPicker
         y.start(); try await wait("again") { y.state == .review }
         y.skip(); try await wait("Skip goes on to the second list") { y.state == .review && y.list == "strays" }
         y.skip(); check(y.state == .idle && y.results[Tidy.Step.rest.rawValue] == "Skipped", "and nothing is written or moved")
+
+        let busy = dir.appendingPathComponent("busy"), none = dir.appendingPathComponent("none")
+        try Data().write(to: busy); try Data().write(to: none)
+        y.start(); try await wait("MusicBrainz is busy, and no song lost its album") { y.state == .idle }
+        check(y.results[Tidy.Step.rest.rawValue] == "Not everything was checked", "the second list doesn't hide that: \(y.results[Tidy.Step.rest.rawValue])")
+        try FileManager.default.removeItem(at: none)
+        y.start(); try await wait("busy again, but a song did") { y.state == .review && y.list == "strays" }
+        y.doIt(); try await wait("it moves") { y.state == .idle }
+        check(y.results[Tidy.Step.rest.rawValue] == "Not everything was checked", "nor does what was moved: \(y.results[Tidy.Step.rest.rawValue])")
+        try FileManager.default.removeItem(at: busy)
+        told.removeLast()
 
         let o = tidy(.covers)
         o.offer(rest: root + "/One")

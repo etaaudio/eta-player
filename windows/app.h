@@ -131,6 +131,7 @@ bool plays_as(const char *path, const char *name);   /* name: the "track" of eta
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
 void play_files(const char *const *paths, int n, int start);
 int  decode_check(const wchar_t *from, const wchar_t *to);
+bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
 
 /* ---- scan.c ---- */
@@ -178,6 +179,7 @@ void covers_show_playing(void);                      /* its album by itself, wit
 void covers_sort(void);
 ink covers_floor(void);
 void search_open(bool on);
+bool search_holds(int id);                           /* a part of the open search: a click on anything else closes it */
 float search_place(float right, float edge);        /* how far its glass goes to the left now; edge: what stands there ends there */
 void search_draw(view *v, float right, float top, int id);   /* that glass, or only its icon */
 void results_draw(view *v, float right, float top);  /* what hangs below it while it is open */

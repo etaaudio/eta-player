@@ -924,6 +924,7 @@ LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB)) return 0;   /* no beep */
     return CallWindowProcW(edit_was, h, msg, wp, lp);
 }
+bool search_holds(int id) { return id >= B_NOTHING && id <= B_ALL; }
 void search_open(bool on)
 {
     if (on == finding) { if (on) SetFocus(edit); return; }

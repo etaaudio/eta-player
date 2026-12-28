@@ -480,7 +480,7 @@ static bool converted(eta_phys p, uint32_t rate, bool by_asio)
         eta_phys q = last.q;
         uint32_t out = last.out;
         bool dsd = last.dsd;
-        if (i >= 0 && !conv_try_as(only, rate, i, &q, &out, &dsd)) return false;
+        if (i >= 0 && !conv_try_as(only, rate, p == ETA_PHYS_S24_4, i, &q, &out, &dsd)) return false;
         if (barred(out)) continue;
         if (out == refused || !begin_as(p, rate, q, out, dsd) || !(by_asio ? asio_play() : wasapi_play())) continue;
         last.p = p; last.q = q; last.rate = rate; last.out = out; last.dsd = dsd;

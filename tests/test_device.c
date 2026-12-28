@@ -45,6 +45,20 @@ int main(void)
     asio_put(A_DSD_LSB, ETA_PHYS_DSD32, in, 0, out, 2);
     for (int i = 0; i < 4; i++) assert(out[i] == back(in[i]) && out[4 + i] == back(in[8 + i]));
 
+    /* lossy songs come as 24 bits in the lower part of 4 bytes (lossy.h): the same out of a device as from 3 */
+    const uint8_t three[12] = { 0x01, 0x80, 0xFF, 0x7F, 0x56, 0x34, 0x12, 0x80, 0xFE, 0xFF, 0xFF, 0x7F }, four[16] = { 0x01, 0x80, 0xFF, 0xFF, 0x7F, 0x56, 0x34, 0, 0x12, 0x80, 0xFE, 0xFF, 0xFF, 0xFF, 0x7F, 0 };
+    for (size_t t = 0; t < sizeof T / sizeof *T; t++) for (int c = 0; c < 2; c++) {
+        uint8_t x[16] = { 0 }, y[16] = { 0 };
+        assert(asio_takes(T[t], ETA_PHYS_S24_4) == asio_takes(T[t], ETA_PHYS_S24_3));
+        if (!asio_takes(T[t], ETA_PHYS_S24_4)) continue;
+        asio_put(T[t], ETA_PHYS_S24_3, three, c, x, 2); asio_put(T[t], ETA_PHYS_S24_4, four, c, y, 2);
+        assert(!memcmp(x, y, sizeof x));
+    }
+    for (int i = 1; all[i].bytes; i++) {
+        uint8_t x[16] = { 0 }, y[16] = { 0 };
+        assert(!eta_convert(ETA_PHYS_S24_3, form_wire(all[i]), three, x, 2) && !eta_convert(ETA_PHYS_S24_4, form_wire(all[i]), four, y, 2) && !memcmp(x, y, sizeof x));
+    }
+
     /* silence: DoP's markers go on in turn, in the next piece too; other music gets zeros, DSD its own */
     uint8_t d[36] = { 1, 2, 0x05, 3, 4, 0x05, 5, 6, 0xFA, 7, 8, 0xFA }, mark = 0;
     quiet(ETA_PHYS_S24_3, d, 2, 5, &mark);
