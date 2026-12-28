@@ -559,7 +559,6 @@ struct ContentView: View {
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
         Button("Small Player") { SmallPlayer.shared.show() }
-        Button("Radio") { browsing = false; radio = true }
         Button("Crossfeed…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
     }
 
