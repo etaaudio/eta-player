@@ -140,6 +140,10 @@ static bool library_has(const char *name)
 
 /* ---- what is tried ---- */
 
+static void at_start(void)
+{
+    check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
+}
 static void receiver(void)
 {
     int from = nheard;
@@ -214,8 +218,7 @@ static void small_player(void)
 }
 static void tidy_up(void)
 {
-    press(MAIN, L"Library"); press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files");
-    check(UNTIL(library_has("Song 9.wav")), "the library reads its folder");
+    press(MAIN, L"Library");
     press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
     press(TIDY, L"Undo Last Move"); UNTIL(box()); answer(IDOK);
     UNTIL(!access("Music\\back.wav", 0));
@@ -265,7 +268,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { receiver(); quick_clicks(); position_line(); keys(); small_player(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

@@ -419,6 +419,7 @@ static DWORD WINAPI library(void *arg)
     publish();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
+    if (due && !K.songs.n) library_look(LOOK_CHANGED);   /* it was closed before anything was read: at once, and it says so */
     for (;;) {
         SetEvent(rests);
         bool told = WaitForSingleObject(wake, due ? 15000 : INFINITE) == WAIT_OBJECT_0;
