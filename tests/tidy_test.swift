@@ -24,7 +24,10 @@ typealias ReleaseDates = ArtPicker
             search*) printf 'found\t1\tx\t4\nabcd\nfound\t2\tx\t4\nabcd\ndone\tsearch\n';;
             save*1) printf 'saved\t1\tROOT/One\ndone\tsave\n';;
             save*2) printf 'saved\t2\tROOT/Two\ndone\tsave\n';;
-            tags) printf 'fix\t1\t2\t9\t\tArtist\tOne\tROOT/One\nfix\t2\t1\t9\tyears\tArtist\tTwo\tROOT/Two\ndone\ttags\n';;
+            tags) printf 'fix\t1\t2\t9\t\tArtist\tOne\tROOT/One\nfix\t2\t1\t9\tlook\tArtist\tTwo\tROOT/Two\ndone\ttags\n';;
+            renumber) printf 'fix\t1\t2\t2\trenumbered\tArtist\tOne\tROOT/One\nfix\t2\t1\t9\trenumbered look\tArtist\tTwo\tROOT/Two\nfix\t3\t1\t9\trenumbered names\tArtist\tThree\tROOT/Three\ntag\t2\tROOT/Two/a.flac\t\t\t\t3\t1999\t1405\ndone\trenumber\n';;
+            strays) printf 'place\t0\tstray\t1\tROOT/F01/AB.mp3\tROOT/Ann/One/03 C.mp3\tjoins\tAnn\tOne\nplace\t1\tstray-mix\t1\tROOT/M/D.mp3\tROOT/Ann/Two/01 D.mp3\tnew\tAnn\tTwo\ndone\tstrays\n';;
+            move*strays*0) printf 'moved\t1\ndone\tmove\n';;
             write*) printf 'wrote\t2\ndone\twrite\n';;
             undo*) if [ -e 'ROOT/../whole' ]; then printf 'undone\t5\ndone\tundo\n'; else printf 'at\tmoved\t1\t5\n'; fi;;
             stop) printf 'failed\tundo\tstopped\n';;
@@ -61,6 +64,31 @@ typealias ReleaseDates = ArtPicker
         f.start(); try await wait("two albums lack tags") { f.state == .review && f.ticked.count == 1 }
         f.doIt(); try await wait("one is written") { f.state == .idle }
         check(told.last == [root + "/One"] && told.count == 2, "its songs are read again: a folder's date needn't change when a song is written to")
+
+        check(!tidy(nil).steps.contains(.rest), "an older ETA Meta has no To Be Sorted")
+        let script = try String(contentsOf: exe, encoding: .utf8)
+        try (Data((script + "\nexit\n").utf8) + Data("\0strays\0renumber\0".utf8)).write(to: exe); chmod(exe.path, 0o755)
+        let y = tidy(.rest)
+        y.start(); try await wait("To Be Sorted begins with the track numbers") { y.state == .review && y.list == "renumber" && y.head == "To Be Sorted" }
+        check(y.steps.last == .rest && y.ticked.map(\.id) == [1] && y.items[0].sub.hasPrefix("MusicBrainz has these songs"), "it is the last step, and only what is sure is ticked: \(y.items.map(\.sub))")
+        check(y.items.contains { $0.sub == "number 3 instead of 1405, year 1999" } && y.items.contains { $0.sub.hasPrefix("Check this one: the file names") && !$0.on } && y.items.contains { $0.sub.hasPrefix("Check this one: not every") && !$0.on }, "old and new number, and why the others need a look")
+        y.doIt(); try await wait("then the songs that lost their album") { y.state == .review && y.list == "strays" }
+        check(y.results[Tidy.Step.rest.rawValue] == "2 put right", "the numbers are written")
+        check(y.items.map(\.on) == [true, false] && y.items[0].head == "03 C, to One, Ann" && y.items[0].sub.hasPrefix("This album lacks it. ") && y.items[1].sub.hasPrefix("Check this one: it is part of a mix. A new album. "), "each says why, and a mix isn't ticked: \(y.items.map(\.sub))")
+        y.doIt(); try await wait("only what is ticked moves") { y.state == .idle }
+        check(y.results[Tidy.Step.rest.rawValue] == "3 put right" && told.last == [root + "/One"], "and the library looks again: \(told)")
+        told.removeLast()
+        y.start(); try await wait("again") { y.state == .review }
+        y.skip(); try await wait("Skip goes on to the second list") { y.state == .review && y.list == "strays" }
+        y.skip(); check(y.state == .idle && y.results[Tidy.Step.rest.rawValue] == "Skipped", "and nothing is written or moved")
+
+        let o = tidy(.covers)
+        o.offer(rest: root + "/One")
+        check(o.state == .idle && !o.runs && o.folder == root + "/One" && o.on == Tidy.Step.allCases.map { $0 == .rest }, "a suggestion chooses the folder and To Be Sorted, and starts nothing")
+        check(tidy(.covers).on == Tidy.Step.allCases.map { $0 == .covers } && Tidy(exe, settings: settings, dates: true, online: true).on == Tidy.Step.allCases.map { $0 == .covers }, "the switches are kept as they were")
+        o.start(); try await wait("only Start does") { o.state == .review && o.step == .rest }
+        o.offer(rest: root); check(o.folder == root + "/One" && o.state == .review, "what runs isn't disturbed")
+        o.stop()
 
         let u = tidy(nil)
         u.undo(); try await wait("files go back") { u.count == "1 of 5 files moved" }

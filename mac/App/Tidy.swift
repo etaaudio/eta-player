@@ -8,13 +8,14 @@ import SwiftUI
 
 @MainActor final class Tidy: ObservableObject {
     enum Step: Int, CaseIterable {
-        case unpack, doubles, merge, fix, sort, covers
-        var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers"][rawValue] }
+        case unpack, doubles, merge, fix, sort, covers, rest
+        var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers", "To Be Sorted"][rawValue] }
         var about: String {
-            ["Takes music out of .zip files", "Moves extra copies of MP3s to another folder", "Joins albums split over several folders",
-             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers"][rawValue]
+            ["Takes music out of .zip files", "Moves extra copies to another folder", "Joins albums split over several folders",
+             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers", "Puts wrong track numbers and lost songs right"][rawValue]
         }
-        var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers"][rawValue] }
+        var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers", "Rest"][rawValue] }
+        var icon: Int { self == .rest ? Step.sort.rawValue : rawValue }   // in steps.h; the two behind the steps' are Album Art and Release Dates
     }
     enum State { case idle, looking, review, doing }
     enum Key { case asking, none, kept, good, refused, unsure, failed }
@@ -39,7 +40,7 @@ import SwiftUI
     let hasDates: Bool
     @Published var folder = ""
     @Published private(set) var items: [Item] = []
-    @Published private(set) var part = 0        // sort has three lists, one after the other
+    @Published private(set) var part = 0        // of `lists`, one after the other
     @Published private(set) var key = Key.none
     @Published private(set) var keyPage = false
     @Published private(set) var keyThere = false
@@ -54,17 +55,20 @@ import SwiftUI
     private enum Asked { case look, tryIt, remove }
     private var asked = Asked.look
 
-    static let lists = ["sort", "pictures", "leftovers"]
+    private var lists: [String] { step == .sort ? ["sort", "pictures", "leftovers"] : step == .rest ? ["renumber", "strays"] : [] }
+    var list: String? { lists.isEmpty ? nil : lists[part] }
     var runs: Bool { eng != nil }
 
     /// An ETA Meta built without the part that asks MusicBrainz and Discogs: what needs them isn't shown.
     let online: Bool
-    var steps: [Step] { Step.allCases.filter { online || $0 != .fix && $0 != .covers } }
+    private let hasRest: Bool   // an older one doesn't know To Be Sorted
+    var steps: [Step] { Step.allCases.filter { $0 == .rest ? hasRest : online || $0 != .fix && $0 != .covers } }
 
     init(_ exe: URL, settings: UserDefaults = .standard, dates: Bool? = nil, online: Bool? = nil) {
         let net = online ?? dates ?? MetaEngine.knows("options-online", exe); self.online = net
         self.exe = exe; self.settings = settings; art = ArtPicker(exe); self.dates = ReleaseDates(exe); hasDates = net && (dates ?? MetaEngine.knows("dated", exe))
         art.online = net
+        hasRest = net && MetaEngine.sorts(exe)
         on = Step.allCases.map { settings.object(forKey: $0.key) as? Bool ?? true }
         art.changed = { [weak self] in self?.written($0) }; self.dates.changed = { [weak self] in self?.written($0) }
     }
@@ -85,6 +89,14 @@ import SwiftUI
         on[s.rawValue].toggle()
         settings.set(on[s.rawValue], forKey: s.key)
         if state == .idle { results[s.rawValue] = "" }
+    }
+    /// From a suggestion: this folder, and only To Be Sorted. The user still has to press Start, and the switches are kept as they were. Not while something runs.
+    func offer(rest folder: String) {
+        closeKey()
+        guard state == .idle, eng == nil else { return }
+        closePage()
+        self.folder = folder; on = Step.allCases.map { $0 == .rest }
+        results = results.map { _ in "" }; head = "Ready"; count = ""; note = ""
     }
     func start() {
         closeKey()
@@ -133,7 +145,9 @@ import SwiftUI
         case .unpack: order("unpack", l); count = "Unpacking"
         case .fix: order("write", l); count = "Writing"
         case .covers: t.forEach { order("save", String($0.id)) }; count = "Saving"
-        case .doubles, .merge, .sort: order("move", step == .doubles ? "dupes" : step == .merge ? "merges" : Self.lists[part], allTicked ? "all" : l); count = "Moving"
+        case .doubles, .merge, .sort: order("move", step == .doubles ? "dupes" : step == .merge ? "merges" : list ?? "", allTicked ? "all" : l); count = "Moving"
+        case .rest where list == "renumber": order("write", l); count = "Writing"
+        case .rest: order("move", "strays", l); count = "Moving"
         }
         if waiting > 0 { state = .doing } else { note = "The list is too long. Select fewer items." }
     }
@@ -202,7 +216,7 @@ import SwiftUI
     }
     private func next(skip: Bool) {
         clear()
-        if step == .sort, part < 2, !skip { part += 1 }
+        if part + 1 < lists.count, !skip || step == .rest { part += 1 }   // its two lists have nothing to do with each other
         else {
             part = 0; done = 0
             var i = (step?.rawValue ?? -1) + 1
@@ -220,7 +234,7 @@ import SwiftUI
         case .doubles: order("dupes")
         case .merge: order("merges")
         case .fix: order("tags")
-        case .sort: order(Self.lists[part])
+        case .sort, .rest: order(list ?? "")
         case .covers: order("covers"); order("search", "musicbrainz")
         }
         state = .looking
@@ -243,7 +257,7 @@ import SwiftUI
         switch what {
         case "eta-meta": if t(1) != "1" { finish("Different versions", MetaEngine.mismatch(exe)) }
         case "at":
-            let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? "MP3s compared"
+            let of = ["archives": "archives", "files": "files", "folders": "folders checked", "written": "songs written", "songs": "songs read", "moved": "files moved"][t(1)] ?? (t(1) == "albums" ? "albums checked" : "songs compared")
             count = "\(archive)\(t(2)) of \(t(3)) \(of)"
         case "unfinished": keepNote = true; note = "The last change didn't finish. Press Stop, then Undo Last Move."
         case "looks": count = "\(t(2)) of \(t(3)) albums"
@@ -273,10 +287,12 @@ import SwiftUI
         case "unpacked": changed(); done += 1; say("\(done) unpacked")
         case "not-unpacked": keepNote = true; note = t(3); if done == 0 { say("Not unpacked") }
         case "fix":
-            i.songs = n(2); i.doubt = !t(4).isEmpty; i.on = !i.doubt
+            let sure = t(4) == "renumbered"   // the same songs at MusicBrainz, or the files' names agree with it
+            i.songs = n(2); i.doubt = !t(4).isEmpty && !sure; i.on = !i.doubt
             i.head = "\(t(6)), \(t(5))"
             i.sub = "\(i.songs) of \(t(3)) songs, in \(relative(t(7)))"; i.folder = t(7)
-            if i.doubt { i.sub = "Check this one: not every song matches. " + i.sub }
+            if i.doubt { i.sub = (t(4) == "renumbered names" ? "Check this one: the file names have other numbers. " : "Check this one: not every song matches. ") + i.sub }
+            if sure { i.sub = "MusicBrainz has these songs with other numbers. " + i.sub }
             add(i)
         case "tag":
             guard place[n(1)] != nil else { break }
@@ -284,15 +300,19 @@ import SwiftUI
             row.under = n(1); row.on = false; row.head = name(t(2))
             var new: [String] = []
             for (k, w) in ["title", "artist", "album"].enumerated() where !t(3 + k).isEmpty { new.append("\(w) “\(t(3 + k))”") }
-            for (k, w) in ["number", "year"].enumerated() where n(6 + k) > 0 { new.append("\(w) \(n(6 + k))") }
+            for (k, w) in ["number", "year"].enumerated() where n(6 + k) > 0 { new.append("\(w) \(n(6 + k))" + (k == 0 && n(8) > 0 ? " instead of \(n(8))" : "")) }
             row.sub = new.joined(separator: ", ")
             add(row)
-        case "wrote": ticked.forEach { changed($0.folder) }; done += n(1); say("\(done) written")
+        case "wrote": ticked.forEach { changed($0.folder) }; done += n(1); say("\(done) \(step == .rest ? "put right" : "written")")
         case "untagged": keepNote = true; note = "\(name(t(1))) was not changed: \(t(2))"
         case "place":
             i.songs = 1
             let from = relative(t(4)), to = relative(t(5))
-            if t(2) == "album" { i.head = to; i.sub = "\(songs(n(3))), now in \(from)" }
+            if t(2).hasPrefix("stray") {   // album artist title, and whether the album is here
+                i.doubt = t(2) == "stray-mix"; i.on = !i.doubt
+                i.head = "\((name(to) as NSString).deletingPathExtension), to \(t(8)), \(t(7))"
+                i.sub = (i.doubt ? "Check this one: it is part of a mix. " : "") + (t(6) == "joins" ? "This album lacks it" : "A new album") + ". Its tags and MusicBrainz agree. It is now \(from)"
+            } else if t(2) == "album" { i.head = to; i.sub = "\(songs(n(3))), now in \(from)" }
             else {
                 let why = ["aside": "Its tags don't say where it belongs. Moves, for you to check, ", "archive": "It is not in an album's folder. Moves ", "cover": "Its album is not here. Moves "][t(2)] ?? ""
                 i.head = from; i.sub = why + "to \(to)"
@@ -304,7 +324,7 @@ import SwiftUI
             add(i)
         case "found":
             if let body, let at = place[n(1)] { items[at].found = true; items[at].picture = NSImage(data: body) }
-        case "moved": done += n(1); say("\(done) moved")
+        case "moved": done += n(1); say("\(done) \(step == .rest ? "put right" : "moved")")
         case "saved": changed(t(2)); done += 1; say("\(done) saved")
         case "unmoved": note = t(1)
         case "undone": count = n(1) > 0 ? "\(n(1)) files moved back" : "There was nothing to undo"
@@ -338,7 +358,7 @@ import SwiftUI
         if !opened { finish("It didn't work", note); return }
         if step == .covers {   // those that were found
             items.removeAll { !$0.found }
-        } else if step == .fix {       // a Mac's disk lists files in no order
+        } else if step == .fix || list == "renumber" {       // a Mac's disk lists files in no order
             let under = Dictionary(grouping: items.filter { $0.under != nil }) { $0.under ?? 0 }
             items = items.filter { $0.under == nil }.flatMap { a in [a] + (under[a.id] ?? []).sorted { $0.head.localizedStandardCompare($1.head) == .orderedAscending } }
         }
@@ -490,7 +510,7 @@ struct TidyView: View {
             ForEach(t.steps, id: \.self) { s in
                 HStack(spacing: 14) {
                     Toggle(s.name, isOn: Binding(get: { t.on[s.rawValue] }, set: { _ in t.flip(s) })).toggleStyle(.switch).labelsHidden()
-                    StepIcon(step: s.rawValue).opacity(t.on[s.rawValue] ? 1 : 0.45)
+                    StepIcon(step: s.icon).opacity(t.on[s.rawValue] ? 1 : 0.45)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.name).font(.headline)
                         Text(s.about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -507,7 +527,7 @@ struct TidyView: View {
                     place; Color.clear.frame(width: 32, height: 1)
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Discogs Key…") { t.openKey() }.buttonStyle(Filled())
-                        Text("Fix tags and Covers search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.")
+                        Text("Fix tags, Covers and To Be Sorted search MusicBrainz. Release Dates also asks Discogs if you add a key. They send only the names of artists and albums, never your music files.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } }
@@ -519,7 +539,7 @@ struct TidyView: View {
     private func opens(_ name: String, _ about: String, icon: Int, _ p: Tidy.Page) -> some View {
         HStack(spacing: 14) {
             place
-            StepIcon(step: Tidy.Step.allCases.count + icon)
+            StepIcon(step: Tidy.Step.rest.rawValue + icon)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.headline)
                 Text(about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -536,6 +556,8 @@ struct TidyView: View {
         case .unpack: return "The music goes to Unsorted/Unpacked. You can sort it next."
         case .doubles: return "You have two copies of these. Nothing is deleted."
         case .merge: return "These folders hold parts of one album. Nothing is overwritten."
+        case .rest where t.list == "renumber": return "The track numbers of these albums look wrong. The old tags are kept."
+        case .rest: return "These songs lost their album. Nothing is overwritten."
         case .sort where t.part == 1: return "The albums of these covers are in another folder"
         case .sort where t.part == 2: return "These folders have no music. They move to Unsorted."
         default: return "Each album moves to its artist's folder. Nothing is overwritten."
@@ -546,8 +568,8 @@ struct TidyView: View {
         switch t.step {
         case .covers: return "Save \(n) Cover\(n == 1 ? "" : "s")"
         case .unpack: return "Unpack \(n)"
-        case .fix: return "Write \(files) Song\(files == 1 ? "" : "s")"
-        case .sort: return "Move \(n)"
+        case .fix, .rest where t.step == .fix || t.list == "renumber": return "Write \(files) Song\(files == 1 ? "" : "s")"
+        case .sort, .rest: return "Move \(n)"
         default: return "Move \(files) File\(files == 1 ? "" : "s")"
         }
     }
@@ -665,17 +687,19 @@ struct TidyItem: View {
     static let shared = TidyWindow()
     private var window: NSWindow?, tidy: Tidy?, title: AnyCancellable?
 
-    func show(_ library: MusicLibrary, ground: AnyView) {
-        if let window { window.makeKeyAndOrderFront(nil); return }
+    /// rest: a folder to look through with To Be Sorted, once the user presses Start.
+    func show(_ library: MusicLibrary, ground: AnyView, rest: String? = nil) {
+        if let window { if let rest { tidy?.offer(rest: rest) }; window.makeKeyAndOrderFront(nil); return }
         guard let exe = MetaEngine.here else { return }
         let t = Tidy(exe), folders = library.folders
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
+        if let rest { t.offer(rest: rest) }
         t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
         let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders, ground: ground)))
         w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true
         title = t.$page.sink { [weak w] in w?.title = $0 == .art ? "Album Art" : $0 == .dates ? "Release Dates" : "Tidy Up Library (Beta)"; w?.titleVisibility = $0 == nil ? .visible : .hidden }   // the pages have a heading
         w.isReleasedWhenClosed = false; w.isRestorable = false; w.delegate = self
-        w.setContentSize(NSSize(width: 860, height: 580)); w.center()
+        w.setContentSize(NSSize(width: 860, height: 630)); w.center()
         window = w; tidy = t
         w.makeKeyAndOrderFront(nil)
     }
