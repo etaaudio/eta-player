@@ -16,7 +16,7 @@ LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
 # "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
-TIDY := App/Tidy.swift App/ArtPicker.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift
+TIDY := App/Tidy.swift App/ArtPicker.swift App/AlbumInside.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
 # This Mac's own outputs: Output.c with eta-send's player and etad's decoder. player.c gets OutputFiles.c's names for its decoder; the system calls only
 # Linux has are in a branch that never runs here (the files are the user's own), so any number does.
@@ -99,6 +99,8 @@ test-app: $(OUT)/LibraryCore.o $(OUT)/output.a
 	$(OUT)/cover_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/FoundDates.swift ../tests/found_dates_test.swift -o $(OUT)/found_dates_test
 	$(OUT)/found_dates_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(TAGS) App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
+	$(OUT)/album_inside_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test

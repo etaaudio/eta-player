@@ -34,6 +34,7 @@ import UniformTypeIdentifiers
     @Published private(set) var bad = false             // the note is about something that didn't work
     @Published private(set) var albums: [Entry] = []    // those that may have a wrong cover first, then those without one
     @Published private(set) var open: Int?              // the album on screen: where in albums
+    @Published private(set) var inside: AlbumInside?    // its songs, and what to search for; nil: not read yet
     @Published private(set) var choices: [Choice] = []
     @Published private(set) var present: Int?           // the choice that is the cover now
     @Published var picked: Int?
@@ -73,13 +74,27 @@ import UniformTypeIdentifiers
     func close() {
         eng?.end(); eng = nil
         visit += 1
-        orders = []; saved = []; cut = false; checked = false; albums = []; coming = []; choices = []; open = nil; note = ""; state = .off
+        orders = []; saved = []; cut = false; checked = false; albums = []; coming = []; choices = []; open = nil; inside = nil; note = ""; state = .off
     }
     func show(_ id: Int) {
         guard state == .ready, !saving, let at = albums.firstIndex(where: { $0.id == id }) else { return }
         away()
         open = at
         order("options", String(id))
+        let b = albums[at]
+        Task { [visit] in
+            var i = await onThread { AlbumInside.read(b.folder, artist: b.artist, title: b.title, shared: b.shared, kinds: LibrarySong.kinds) }
+            guard visit == self.visit else { return }
+            if b.title.isEmpty { i.others = others(i) }
+            inside = i
+        }
+    }
+    /// Other titles for an album without one: its folder's name, and the albums by the same artist.
+    private func others(_ i: AlbumInside) -> [String] {
+        let who = Self.plain(i.artist)
+        let theirs = who.isEmpty ? [] : albums.filter { Self.plain($0.artist) == who }.map(\.title) + library().filter { Self.plain($0.artist) == who }.map(\.title)
+        var seen: Set = ["", Self.plain(i.title)]
+        return Array((i.others + theirs).filter { seen.insert(Self.plain($0)).inserted }.prefix(6))
     }
     func leave() {
         guard !saving else { return }
@@ -89,7 +104,7 @@ import UniformTypeIdentifiers
     private func away() {
         stop()
         visit += 1
-        open = nil; choices = []; present = nil; picked = nil; say("")
+        open = nil; inside = nil; choices = []; present = nil; picked = nil; say("")
     }
     func search(_ artist: String, _ title: String) {
         guard let album, !searching, !saving else { return }
@@ -193,7 +208,7 @@ import UniformTypeIdentifiers
                 if open == nil, !checked { order("check-art") }
                 break
             }
-            if open != nil { visit += 1; open = nil; choices = [] }
+            if open != nil { visit += 1; open = nil; inside = nil; choices = [] }
             saved = []
             albums = coming.sorted { a, b in
                 if a.has != b.has { return !a.has }
@@ -279,6 +294,11 @@ struct ArtView<Folders: View>: View {
             if let album = a.album { page(album) }
         }
         .onChange(of: a.open) { artist = a.album?.artist ?? ""; title = a.album?.title ?? "" }
+        .onChange(of: a.inside) {   // not over what the user has typed
+            guard let i = a.inside else { return }
+            if artist.isEmpty { artist = i.artist }
+            if title.isEmpty { title = i.title }
+        }
     }
 
     @ViewBuilder private var says: some View {
@@ -361,14 +381,34 @@ struct ArtView<Folders: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             ArtPicture(picture: a.shown?.picture, sign: 48).aspectRatio(1, contentMode: .fit).shadow(color: .black.opacity(0.35), radius: 14, y: 8).accessibilityHidden(true)
             Text(album.name).font(.title2.weight(.bold)).lineLimit(2).padding(.top, 8).layoutPriority(1)
-            if !album.artist.isEmpty { Text(album.artist).font(.title3).lineLimit(1).layoutPriority(1) }
+            let by = album.artist.isEmpty ? a.inside?.artist ?? "" : album.artist
+            if !by.isEmpty { Text(by).font(.title3).lineLimit(1).layoutPriority(1) }
             Text(a.picked == nil ? a.looking ? "Looking on this Mac…" : "No cover" : a.picked == a.present ? "The cover now" : "Not used yet").font(.headline).padding(.top, 4)
             if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from) }
             if !album.doubt.isEmpty, a.picked == a.present {
                 Text(["folder": "May be wrong: its folder has another front picture.", "copy": "May be wrong: a copy of this album has another cover."][album.doubt] ?? "May be wrong.").font(.callout).foregroundStyle(TidyView.warning(scheme)).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            if let i = a.inside, !i.songs.isEmpty { songs(i, album.folder) } else { Spacer(minLength: 0) }
         }
+    }
+    private func songs(_ i: AlbumInside, _ folder: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(i.songs.count) \(i.songs.count == 1 ? "song" : "songs") in “\((folder as NSString).lastPathComponent)”").font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle).help(folder)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    ForEach(i.songs) { s in
+                        HStack(spacing: 8) {
+                            Text(s.name).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            if s.seconds >= 1 { Text(Duration.seconds(s.seconds), format: .time(pattern: .minuteSecond)).foregroundStyle(.secondary).monospacedDigit() }
+                        }
+                        .help((s.id as NSString).lastPathComponent).accessibilityElement(children: .combine)
+                    }
+                }
+                .font(.callout)
+            }
+        }
+        .padding(.top, 10)
     }
     private var pictures: some View {
         ScrollView {
@@ -400,6 +440,17 @@ struct ArtView<Folders: View>: View {
                 TextField("Album", text: $title).modifier(Paled()).accessibilityLabel("Album to search for")
                 if a.searching { ProgressView().controlSize(.small); Button("Stop") { a.stop() }.buttonStyle(Filled()) }
                 else { Button("Search Online") { a.search(artist, title) }.buttonStyle(Filled()).keyboardShortcut(.return).disabled(title.isEmpty || a.saving).help("⌘Return") }
+            }
+            if let i = a.inside, i.guessed {
+                Text("The songs' tags are incomplete, so this comes from the names of the files and the folder. Please check it.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                if !i.others.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Text("Or is it").font(.callout)
+                            ForEach(i.others, id: \.self) { t in Button(t) { title = t }.buttonStyle(Filled()).accessibilityHint("Puts it in as the album to search for") }
+                        }
+                    }
+                }
             }
             Text("Sends this artist and album title to MusicBrainz. Never a file.").font(.callout).fixedSize(horizontal: false, vertical: true)
         }
@@ -573,12 +624,7 @@ struct ArtCell: View {
     /// A song of an album that isn't in the library, which Cover can ask for its picture.
     // ponytail: among many loose songs only the first 60 are looked at; the engine could name a song
     nonisolated static func song(_ folder: String, _ title: String, shared: Bool) -> URL? {
-        func inside(_ d: URL) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).sorted { $0.path < $1.path } }
-        func songs(_ l: [URL]) -> [URL] { l.filter { LibrarySong.kinds.contains($0.pathExtension.lowercased()) } }
-        let here = inside(URL(fileURLWithPath: folder)), found = songs(here)
-        if shared { return found.prefix(60).first { SongTags($0)?.album == title } }
-        if let f = found.first { return f }
-        for d in here where d.hasDirectoryPath { if let f = songs(inside(d)).first { return f } }   // "CD 1"
-        return nil
+        let found = AlbumInside.files(folder, LibrarySong.kinds)
+        return shared ? found.prefix(60).first { SongTags($0)?.album == title } : found.first
     }
 }
