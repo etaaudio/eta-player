@@ -15,8 +15,16 @@ static void *carry(void *arg)
     struct carry *c = arg;
     static const size_t N = 16384;
     char *b = malloc(N);
-    int from = b ? open(c->name, O_RDONLY | O_CLOEXEC) : -1;   /* waits for ETA Player to open its end */
-    for (ssize_t n; from >= 0 && (n = read(from, b, N)) > 0;) {
+    int from = b ? open(c->name, O_RDONLY | O_NONBLOCK | O_CLOEXEC) : -1;
+    ssize_t n = 0;
+    for (bool gone = from < 0; !gone && !n;) {   /* until ETA Player opens its end. Then it takes the name away, and also when the station was stopped before that */
+        gone = access(c->name, F_OK);
+        if (!(n = read(from, b, N))) usleep(10000);
+    }
+    if (n) fcntl(from, F_SETFL, 0);
+    if (n < 0) n = read(from, b, N);   /* it is open, and the sound comes later */
+    if (n <= 0) write(c->to, "no sound at all", 16);   /* no head of live sound: the player goes on at once, where it waits 5 s for one after an empty end */
+    for (; n > 0; n = read(from, b, N)) {
         ssize_t at = 0, k = 0;
         while (at < n && (k = write(c->to, b + at, (size_t)(n - at))) > 0) at += k;
         if (k <= 0) break;   /* the player has stopped: ETA Player learns it from the closed pipe */

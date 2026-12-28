@@ -371,6 +371,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             p.run("play toggle"); check(!p.busy && p.quiet?.station == other, "and pauses it on its way")
             p.run("play resume"); check(p.starting?.station == other, "Play connects too")
             p.stop(); check(p.quiet == nil && p.stopped?.station == other, "after Stop the keys are others'") }
+        // Its pipe to this Mac's own output goes with it, also when nobody has opened it yet: the second process would wait for it.
+        func pipes() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).filter { $0.hasPrefix("eta-radio-") }.count }
+        Here.shared.program = ends; Here.shared.choose(.init(id: "x", name: "My DAC")); try say(0, "null")
+        do { let (p, _) = try await clicked(), were = pipes(); p.play(other); p.radio?.stream.stop(); p.radio(other, p.asked, .ready("MP3 44.1"))
+            try await wait("a station is handed over") { pipes() == were + 1 && p.starting == nil }
+            p.stop(); check(pipes() == were, "stopped before its sound comes, a station leaves no pipe") }
+        Here.shared.choose(nil); Here.shared.program = ourOwn
         for press in ["toggle", "resume", "Play in the window"] { let (p, s) = try await clicked(); _ = await tuned(p, s); p.status["player"] = ["state": "paused", "index": 1]
             p.run("play pause"); check(p.paused, "paused from outside, it stays paused")
             if press.count > 6 { p.playPause(selected: nil) } else { p.run("play \(press)") }

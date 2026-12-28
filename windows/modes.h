@@ -1,5 +1,5 @@
 /* The ways to play, and how a receiver's buffer, the send cycle and the USB cycle fit together (the Mac's EtaPanel.swift). All sizes in us.
- * Header-only and portable: tests/test_modes.c. SPDX-License-Identifier: MIT */
+ * And what the window makes of eta-send's status: it comes once a second, and what the user just chose isn't in it yet. Header-only and portable: tests/test_modes.c. SPDX-License-Identifier: MIT */
 #ifndef MODES_H
 #define MODES_H
 #include <math.h>
@@ -30,11 +30,12 @@ static inline want want_mode(mode m, int min, bool wifi, int ahead, double now)
 {
     return (want){ .on = true, .buffer = mode_buffer(m, min, wifi), .cycle = mode_cycle(m, wifi), .ahead = ahead < 0 ? -1 : m == STORED, .until = now + 8 };
 }
+static inline bool want_on(want *w, double now) { return w->on = w->on && now <= w->until; }   /* a status that stays the same isn't heard, so ask for the time too */
 /* The next command to cmd; false: none now. w->on goes off once the receiver holds it, or after 8 s. */
 static inline bool want_next(want *w, int buffer, int cycle, int ahead, double now, char *cmd, size_t cap)
 {
-    if (!w->on) return false;
-    if ((buffer == w->buffer && cycle == w->cycle && (w->ahead < 0 || ahead == w->ahead)) || now > w->until) { w->on = false; return false; }
+    if (!want_on(w, now)) return false;
+    if (buffer == w->buffer && cycle == w->cycle && (w->ahead < 0 || ahead == w->ahead)) { w->on = false; return false; }
     if (w->ahead >= 0 && !w->sent_ahead && ahead == !w->ahead && (!w->ahead || (buffer == w->buffer && cycle == w->cycle))) {   /* songs stop going ahead first, and start doing so last */
         w->sent_ahead = true;
         snprintf(cmd, cap, "ahead %s", w->ahead ? "on" : "off");
@@ -52,6 +53,42 @@ static inline bool want_next(want *w, int buffer, int cycle, int ahead, double n
     return true;
 }
 
+/* What the user chose counts and shows at once, until eta-send says the same or the time is over: the next click goes on from it, not from a status made before it. */
+typedef struct { int is; double until; } asked;
+static inline int asked_now(asked *a, int says, double now) { if (a->is == says || now >= a->until) a->until = 0; return a->until > 0 ? a->is : says; }
+/* The switch for the sound modes, for one setting: what to ask for. *kept: what was chosen, for the next time. Setting 0 is off. */
+static inline int asked_switch(bool on, int is, int *kept, int n, int first)
+{
+    if (!on) { *kept = is; return 0; }
+    return *kept >= 0 && *kept < n ? *kept : first;
+}
+/* The same for the receivers, or the DACs, that play together, the one that leads first. sel: what a command calls it. until 0: they are as eta-send says. */
+typedef struct { struct { char id[80], sel[80]; } on[24]; int n; double until; } chosen;
+static inline int chosen_at(const chosen *c, const char *id, const char *sel) { int i = c->n; while (i-- && strcmp(c->on[i].id, id) && strcmp(c->on[i].sel, sel)) {} return i; }   /* -1: off. A receiver has another id once it answers */
+static inline void chosen_add(chosen *c, const char *id, const char *sel)
+{
+    if (c->n == 24) return;
+    snprintf(c->on[c->n].id, 80, "%s", id); snprintf(c->on[c->n++].sel, 80, "%s", sel);
+}
+static inline void chosen_hear(chosen *c, const chosen *says, double now)
+{
+    bool same = c->n == says->n;
+    for (int i = 0; i < says->n; i++) same &= chosen_at(c, says->on[i].id, says->on[i].sel) >= 0;
+    if (same || now >= c->until) { *c = *says; c->until = 0; }
+}
+/* One more (only: and none of the others), or one less. list: all of them, for the command; false: none would be left. */
+static inline bool chosen_switch(chosen *c, const char *id, const char *sel, bool on, bool only, double now, const char *between, char *list, size_t cap)
+{
+    int at = chosen_at(c, id, sel);
+    size_t k = 0;
+    if (!on && c->n < 2) return false;
+    if (only) c->n = 0; else if (at >= 0) { memmove(&c->on[at], &c->on[at + 1], (size_t)(c->n - at - 1) * sizeof c->on[0]); c->n--; }
+    if (on) chosen_add(c, id, sel);   /* the new one last: the clock stays with the one that leads */
+    for (int i = 0; i < c->n && k < cap; i++) k += (size_t)snprintf(list + k, cap - k, "%s%s", i ? between : "", c->on[i].sel);
+    c->until = now + 4;
+    return true;
+}
+
 /* Dropouts of the stream that plays: warn for 30 s after the last one. The first 3 s, the start, don't count. */
 typedef struct { char key[160]; double since, last, seen; bool counting, any; } dropouts;
 static inline void drops_update(dropouts *d, const char *key, bool playing, double count, double now)
@@ -62,6 +99,16 @@ static inline void drops_update(dropouts *d, const char *key, bool playing, doub
     if (count > d->seen) { d->any = true; d->last = now; d->seen = count; }
 }
 static inline int drops_recent(const dropouts *d, double now) { return !d->any ? -1 : now - d->last < 30; }   /* -1: none since this stream or setting began */
+
+/* eta-send's queue came to its end, and wasn't stopped: the last status was near the end of a song. Of any song, for eta-send passes over those it can't open and says nothing of the last ones. */
+static inline bool queue_over(bool was_playing, int index, double at, double lasts) { return was_playing && index >= 0 && lasts > 0 && at > lasts - 3; }
+/* "skipped <song>: <why>" stays in the status until the next queue. It shows while the song after it plays. */
+typedef struct { char error[600]; int index; } skip;
+static inline bool skip_shows(skip *s, const char *error, int index)
+{
+    if (strcmp(s->error, error)) { snprintf(s->error, sizeof s->error, "%s", error); s->index = index; }
+    return error[0] && index == s->index;
+}
 
 /* Pairs that had thousands of gaps a minute from a Mac to a Pi 4, on one direct cable: the choices leave them out. */
 static inline bool fit_plays(int buffer, int cycle) { return buffer > 1000 && (buffer > 2000 || 4 * cycle <= buffer); }

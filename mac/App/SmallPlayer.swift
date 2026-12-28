@@ -118,7 +118,7 @@ struct SmallView: View {
     var line: some View {
         Line(at: at, of: length) { s, done in
             scrub = s
-            if done { p.run("play seek \(s)"); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scrub = nil } }   // until the new position arrives
+            if done { p.run("play seek \(s)"); DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if scrub == s { scrub = nil } } }   // until the new position arrives
         }.disabled(p.player == nil || length <= 0)
     }
 

@@ -105,7 +105,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
     var asked = 0   // songs asked for so far
-    var radio: (stream: RadioStream, asked: Int, ready: Bool)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player
+    var radio: (stream: RadioStream, asked: Int, ready: Bool, dir: URL?)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player. dir: where the pipe is that an output of this Mac opens
     @Published var waiting = false   // for a station that was lost
     @Published var starting: Track?   // the last one, on its way to etad
     var stopped: Track? { didSet { rests = false } }   // the music ended during this song: Play starts it again,
@@ -361,8 +361,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
     private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush() }
     private func remember() { if let t = starting ?? playing { stopped = t } }
-    /// The station is over, if one is on.
-    func hush() { radio?.stream.stop(); radio = nil; waiting = false }
+    /// The station is over, if one is on. A second process that still waits for its sound sees the pipe go.
+    func hush() { radio?.stream.stop(); radio?.dir.map { try? FileManager.default.removeItem(at: $0) }; radio = nil; waiting = false }
 
     func playPause(selected: Int?) {
         if player != nil { run("play toggle") } else if !busy, let s = stopped?.station, selected == nil || !picked { play(s) } else if !busy { play(row: next(selected)) }
@@ -1008,7 +1008,7 @@ struct NowPlaying: View {
                     scrub = s
                     if done {
                         p.run("play seek \(s)")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scrub = nil }   // until the new position arrives
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if scrub == s { scrub = nil } }   // until the new position arrives
                     }
                 }.disabled(pl == nil || dur <= 0)
             }
