@@ -1,16 +1,16 @@
-// Crossfeed for headphones: the bar's lens, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); that copy leads.
+// Crossfeed for headphones: the bar's button, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); that copy leads.
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 private extension Color { static let ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
 private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 Ω", 3: "1 kΩ", 4: "10 kΩ", 5: "100 kΩ", 6: "1 MΩ"]
 
-/// The crossfeed of what plays the music, a receiver or an output of this Mac: for the lens in the bar and the window over the player.
+/// The crossfeed of what plays the music, a receiver or an output of this Mac: for the button in the bar and the window over the player.
 @MainActor final class Crossfeed: ObservableObject {
     static let shared = Crossfeed()
     @Published private var feed = Feed()
     @Published private var asked: Bool?   // of a receiver, until ETA's service says the same
-    @Published private var askedModes: Bool?   // the lens in the bar, as long
+    @Published private var askedModes: Bool?   // the button in the bar, as long
     @Published var open = false
     private var id = ""
     private var last: Task<Void, Never>?
@@ -43,7 +43,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
 
     private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
 
-    /// The lens in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
+    /// The button in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
     func modes(_ p: Player) -> Bool {
         if let askedModes { return askedModes }
         if of(p).wrappedValue.on { return true }
@@ -73,44 +73,34 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     }
 }
 
-/// The sound modes in the bar, off or on: a lens of glass on a track, which glows in the colour of BAE's effects while they are on. Click it or drag it. Crossfeed's window opens from the More menu.
-struct ModesLens: View {
+/// The headphones in the bar. A click opens crossfeed's window, and a double-click turns the sound modes on or off. They glow in the colour of BAE's effects while those are on, and stand on a lighter block while the window is open.
+struct Headphones: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true   // drawn again when it changes
-    @GestureState private var pull: CGFloat?   // how far it is dragged; nil again by itself
-    @Environment(\.accessibilityReduceMotion) private var still
-    private let way: CGFloat = 30, lens: CGFloat = 36
+    @State private var first: Task<Void, Never>?   // a click that may become a double-click
 
     var body: some View {
-        let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String, from = on ? way : 0
+        let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String
         let glow = Color(red: 1.000, green: 0.420, blue: 0.341)   // BAE's --tube-glow, #ff6b57
-        let x = min(max(from + (pull ?? 0), 0), way), lit = x / way, set = { (to: Bool) in if to != on { c.setModes(p, to) } }
-        ZStack(alignment: .leading) {
-            Capsule().fill(.primary.opacity(0.16)).frame(height: 22)
-            Capsule().fill(glow).frame(height: 22).opacity(lit).shadow(color: glow.opacity(0.75 * lit), radius: 7)
-            glass.frame(width: lens, height: 28).scaleEffect(pull == nil ? 1 : 1.1).offset(x: x)
+        Button { click(NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : 1 } ?? 1, on) } label: {
+            Image(systemName: "headphones").fontWeight(on ? .semibold : .regular).foregroundStyle(on ? AnyShapeStyle(glow) : AnyShapeStyle(.primary)).shadow(color: on ? glow.opacity(0.8) : .clear, radius: 5)
+                .frame(width: 36, height: 36).background { if c.open { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.32)) } }.contentShape(Rectangle())
         }
-        .frame(width: way + lens, height: 36).contentShape(Rectangle()).background { Held() }
-        .gesture(DragGesture(minimumDistance: 0).updating($pull) { v, m, _ in if m != nil || abs(v.translation.width) > 2 { m = v.translation.width } }
-            .onEnded { v in set(abs(v.translation.width) > 2 ? from + v.translation.width > way / 2 : !on) })
-        .animation(still ? nil : pull == nil ? .spring(duration: 0.3, bounce: 0.2) : .interactiveSpring, value: x)
-        .padding(.horizontal, 6).disabled(!can).opacity(can ? 1 : 0.4)
-        .help(on ? "Sound modes are on: crossfeed, dither and your DSD mode" : "Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode")
-        .accessibilityRepresentation { Toggle("Sound Modes", isOn: Binding(get: { on }, set: set)).disabled(!can) }
+        .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.4)
+        .help("Click for crossfeed. Double-click to turn crossfeed, dither and your DSD mode \(on ? "off" : "on")")
+        .accessibilityLabel("Crossfeed").accessibilityValue(on ? "On" : "Off").accessibilityAction(named: on ? "Turn Off" : "Turn On") { c.setModes(p, !on) }
     }
 
-    @ViewBuilder private var glass: some View {
-        let edge = Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1.2)
-        if #available(macOS 26, *) { Color.clear.glassEffect(.clear.interactive(), in: .capsule).overlay { edge } } else { Capsule().fill(.white.opacity(0.2)).overlay { edge } }
+    /// The window waits a moment for the second click, so that a double-click doesn't make it flash.
+    private func click(_ count: Int, _ on: Bool) {
+        if count == 2 {
+            if first == nil { c.open.toggle() }   // a slow one: the window goes back
+            first?.cancel(); first = nil; c.setModes(p, !on)
+        } else if count < 2 {
+            first = Task { try? await Task.sleep(for: .milliseconds(220)); if !Task.isCancelled { first = nil; c.open.toggle() } }
+        }
     }
-}
-
-/// Dragging what is before it doesn't move the window.
-private struct Held: NSViewRepresentable {
-    final class V: NSView { override var mouseDownCanMoveWindow: Bool { false } }
-    func makeNSView(context: Context) -> V { V() }
-    func updateNSView(_ v: V, context: Context) {}
 }
 
 /// The window, below the bar as what the search finds. A click beside it or Esc closes it.
@@ -159,7 +149,7 @@ struct CrossfeedWindow: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Crossfeed").font(.headline).accessibilityAddTraits(.isHeader)
                 .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
-            ViewThatFits(in: .horizontal) { kinds(Feed.modes[...]); VStack(spacing: 6) { kinds(Feed.modes.prefix(3)); kinds(Feed.modes.suffix(3)) } }.modifier(Filling())
+            ViewThatFits(in: .horizontal) { kinds(Feed.modes[...]); VStack(spacing: 6) { kinds(Feed.modes.prefix(3)); kinds(Feed.modes.suffix(3)) } }
             if feed.mode == "resistor" {
                 ResistorDrawing(res: feed.res, src: feed.src, on: feed.on, calm: calm)
                 knob("Resistor", $feed.res, 0...6, 1) { ohms[Int($0)] ?? "" }
@@ -175,9 +165,19 @@ struct CrossfeedWindow: View {
         }.padding(20).frame(width: wide).tint(calm).accessibilityAction(.escape, close)
     }
 
-    /// Choosing one turns crossfeed on.
+    /// A track with a lighter block over the chosen one. Choosing one turns crossfeed on.
     private func kinds(_ some: ArraySlice<String>) -> some View {
-        Picker("Crossfeed", selection: Binding<String?>(get: { some.contains(feed.mode) ? feed.mode : nil }, set: { m in if let m { var f = feed; f.pick(m); f.on = true; feed = f } })) { ForEach(some, id: \.self) { Text($0.capitalized).tag(Optional($0)) } }.pickerStyle(.segmented).labelsHidden()
+        HStack(spacing: 0) {
+            ForEach(some, id: \.self) { m in
+                let on = feed.mode == m
+                Button { var f = feed; f.pick(m); f.on = true; feed = f } label: {
+                    Text(m.capitalized).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary).fixedSize().padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 32)
+                        .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.24)) } }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain).accessibilityLabel("Crossfeed")
     }
 
     /// Moving a preset's slider makes it Custom.
@@ -189,11 +189,6 @@ struct CrossfeedWindow: View {
                 .tint(name == "Delay" && v.wrappedValue > 630 ? .orange : calm).accessibilityLabel(name).accessibilityValue(text(v.wrappedValue))
         }
     }
-}
-
-/// A row of choices as wide as its place, where macOS can.
-private struct Filling: ViewModifier {
-    func body(content: Content) -> some View { if #available(macOS 26, *) { content.buttonSizing(.flexible) } else { content } }
 }
 
 /// Where the sound sits. Delay sets the width (through a 630 µs head), amount

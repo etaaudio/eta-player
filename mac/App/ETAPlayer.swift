@@ -427,7 +427,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1170, minHeight: 560)
+        .frame(minWidth: 1140, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -510,13 +510,14 @@ struct ContentView: View {
     private var crossWide: CGFloat { max(260, min(480, (height - 320) / 0.573 + 40)) }
 
     private var search: some View {
-        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 702 : 342) - (panel ? 470 : 250))
+        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 702 : 342) - (panel ? 430 : 210))
     }
 
-    /// The search and the More menu in one glass: open, the field grows between the two.
+    /// The search, crossfeed and the More menu in one glass: open, the field grows between the first two.
     private var buttons: some View {
         HStack(spacing: 4) {
             search
+            Headphones(p: p)
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
             if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
             Group {   // one More menu; over the library it starts with the folders
@@ -538,10 +539,8 @@ struct ContentView: View {
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         if #available(macOS 26, *) {
             ToolbarItem(placement: .primaryAction) { buttons }.sharedBackgroundVisibility(.hidden)   // its own glass grows with the field
-            ToolbarItem(placement: .primaryAction) { ModesLens(p: p) }.sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .primaryAction) { buttons }
-            ToolbarItem(placement: .primaryAction) { ModesLens(p: p) }
         }
         if #available(macOS 26, *) {
             ToolbarSpacer(.fixed, placement: .primaryAction)
