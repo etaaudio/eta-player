@@ -274,6 +274,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         }
         let kinds = [("-f m4af -d aac", "x.m4a", "AAC 44.1"), ("-f WAVE -d LEF32", "f.wav", "WAV float/44.1"), ("-f WAVE -d LEI16 -c 1", "m.wav", "WAV 16/44.1 mono"), ("-f WAVE -d LEI16", "s.wav", "WAV 16/44.1")]
         for (how, name, format) in kinds { let t = try made(how, name); check(t.playable && t.format == format, "\(name) plays: \(t.format)") }
+        let wma = URL(fileURLWithPath: "../tests/tagged.wma"), w = Track(wma)   // run in mac/
+        check(w.playable && w.format == "WMA 44.1" && w.title == "Invader" && w.artist == "Ningen" && w.album == "Sekai" && abs(w.seconds - 2) < 0.1, "WMA plays, with its tags: \(w.format), \(w.title)")
+        check(audioFiles([wma]).count == 1, "and is music in a folder")
+        var pro = try Data(contentsOf: wma)
+        let kind = pro.range(of: Data([0x61, 1, 2, 0, 0x44, 0xAC]))!.lowerBound, pro_ = dir.appendingPathComponent("pro.wma")
+        pro[kind] = 0x62; try pro.write(to: pro_)
+        check(!Track(pro_).playable && Track(pro_).format == "WMA Pro", "WMA Pro doesn't, and says so: \(Track(pro_).format)")
         r.tracks = [try made(kinds[0].0, "y.m4a")]
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")

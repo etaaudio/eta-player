@@ -1,8 +1,8 @@
-/* Our WMA decoder on real files. SPDX-License-Identifier: MIT
+/* Our WMA decoder (eta-sender's mac/Daemon/wma) on real files. SPDX-License-Identifier: MIT
  *   check file.wma ...   one line each: its length and a number made of every bit of its sound. The same number on two computers: the same sound, to the last bit.
  *   check 0123456789abcdef=file.wma ...   and it has to be that number.
  *   On Windows also how far that is from what Windows itself makes of the file. *   check -keep folder ...   writes that there too, 24 bits in four bytes. */
-#include "Wma.h"
+#include "../eta-sender/mac/Daemon/wma/Wma.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
