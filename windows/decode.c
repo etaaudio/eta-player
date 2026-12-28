@@ -56,6 +56,16 @@ static void queued_path(const wchar_t *src, wchar_t *out)
     else swprintf(out, LONG_PATH, L"%ls", src);
 }
 
+bool plays_as(const char *path, const char *name)   /* whether eta-send, which names a song by its file, means this one */
+{
+    wchar_t w[LONG_PATH];
+    char u[24];
+    const char *f = path;
+    for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') f = c + 1;
+    if (is_mf(path)) snprintf(u, sizeof u, "%016llx.wav", (unsigned long long)fnv(wide(path, w, N(w))));
+    return !strcmp(is_mf(path) ? u : f, name);
+}
+
 /* src to dst, a 24-bit stereo WAV (mono doubled; ponytail: more channels keep the first two). */
 static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LONG *gen, LONG at)
 {

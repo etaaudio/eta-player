@@ -190,6 +190,9 @@ static void keys(void)
     key(VK_DOWN); key(VK_RETURN);
     UNTIL(asked(from, "play files"));
     check(asked(from, "play files 5\t"), "the arrow keys go on from the row that was clicked");   /* 0 is the first */
+    plays("{\"state\":\"playing\",\"track\":\"Song 2.wav\",\"index\":7,\"count\":8,\"format\":\"S16\",\"rate\":44100,\"position_s\":5,\"duration_s\":300}");
+    check(UNTIL(there(MAIN, L"Song 2, playing")), "what another program plays has its own title");
+    plays("null");
     press(MAIN, L"Receiver");   /* the click closed it */
     if (!check(UNTIL(see(MAIN, L"Close the settings", &t)), "the settings open")) return;
     IAccessible_accSelect(t.a, SELFLAG_TAKEFOCUS, t.c);

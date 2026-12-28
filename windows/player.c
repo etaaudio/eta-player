@@ -414,18 +414,19 @@ static void on_player(const char *j)
     awaited = false;
     playing = pl[0] == '{' && !stopping();
     int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
-    if (idx >= 0 && idx < nqueue) row = queue[idx];
-    else if (playing && !nqueue) {   /* it played on while ETA Player was closed: by the file's name */
-        jraw(pl, "track", t, sizeof t);
+    jraw(pl, "track", t, sizeof t);
+    bool ours = idx >= 0 && idx < nqueue && (queue[idx] < 0 || !t[0] || plays_as(tracks[queue[idx]]->path, t));
+    if (ours) row = queue[idx];
+    else if (playing) {   /* it played on while ETA Player was closed, or another program such as eta-tui plays: by the file's name */
         int many = 0;   /* 01.flac may be in several albums: then it isn't known */
-        for (int i = 0; t[0] && i < ntracks; i++) { const char *f = strrchr(tracks[i]->path, '\\'); f = f ? f + 1 : tracks[i]->path; if (!strncmp(f, t, strlen(t)) && (!f[strlen(t)] || f[strlen(t)] == '.') && (!many || strcmp(tracks[i]->path, tracks[row]->path))) { row = i; many++; } }
+        for (int i = 0; t[0] && i < ntracks; i++) if (plays_as(tracks[i]->path, t) && (!many || strcmp(tracks[i]->path, tracks[row]->path))) { row = i; many++; }
         if (many > 1) row = -1;
     }
     jraw(pl, "state", k, sizeof k);
     bool pausing = !strcmp(k, "pausing");   /* the receiver doesn't answer, and plays the songs it has stored */
     paused = pausing || !strcmp(k, "paused");
     bool runs = playing && !paused && strcmp(k, "loading");
-    if (row != now_row && row >= 0 && idx >= 0) {   /* decoded songs: what is kept moves along */
+    if (row != now_row && row >= 0 && ours) {   /* decoded songs: what is kept moves along */
         const char *p[5];
         int n = 0;
         for (int i = idx > 0 ? idx - 1 : 0; i < nqueue && n < 5; i++) if (queue[i] >= 0) p[n++] = tracks[queue[i]]->path;
@@ -462,7 +463,7 @@ static void on_player(const char *j)
     int last = nqueue ? queue[nqueue - 1] : -1;
     if (j && !playing && last >= 0 && queue_over(was_playing, was_index, was_at, was_long))
         for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
-    was_at = position; was_long = duration; was_index = idx; was_playing = runs;
+    was_at = position; was_long = duration; was_index = ours ? idx : -1; was_playing = runs;
     keys_tell();
 }
 

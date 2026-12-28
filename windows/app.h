@@ -126,6 +126,7 @@ bool is_music(const char *path);
 bool lossy(const song *s);
 bool playable(const song *s);
 void decode_start(void);
+bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
 void play_files(const char *const *paths, int n, int start);
 int  decode_check(const wchar_t *from, const wchar_t *to);
