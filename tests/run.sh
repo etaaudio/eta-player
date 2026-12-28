@@ -12,6 +12,10 @@ echo "== device"; "$OUT/test_device"
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
 $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
 echo "== convert"; "$OUT/test_convert"
+L=$(mktemp -d "$OUT/lossy.XXXXXX"); P=eta-sender/eta-protocol/common
+$C -std=gnu11 -D_GNU_SOURCE -I$P -Ieta-sender/linux/eta-send tests/lossy_test.c windows/lossy.c eta-sender/linux/eta-send/player.c $P/eta_decode.c $P/eta_flac.c $P/eta_format.c $P/eta_proto.c \
+    -Wl,--wrap=eta_dec_open,--wrap=eta_dec_read,--wrap=eta_dec_close -o "$OUT/lossy_test" -lm -lpthread
+echo "== lossy songs in a queue"; "$OUT/lossy_test" "$L"; rm -rf "$L"
 echo "== library"; "$OUT/test_library"
 WMA_SAN="-fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all" sh tests/wma.sh
 echo "== the Mac's installer"; sh tests/install_parts_test.sh

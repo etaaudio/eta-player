@@ -450,9 +450,9 @@ static void on_player(const char *j)
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
         bool cross = jbool(pl, "crossfeed");
-        const wchar_t *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
-        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%lsConverted to DSD%d \u00b7 DoP", v, c, (int)jnum_or(pl, "to_dsd", 0));
-        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls to %d-bit / %g kHz", v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
+        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
+        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, (int)jnum_or(pl, "to_dsd", 0));
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);

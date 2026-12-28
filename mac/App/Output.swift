@@ -168,7 +168,7 @@ final class Here: @unchecked Sendable {
         var p = p
         p["index"] = (p["index"] as? Int ?? 0) + 1
         p["bit_perfect"] = exact
-        p["format"] = ["S16": "16-bit", "S24_3": "24-bit packed", "S32": "32-bit", "DSD": "DSD"][p["format"] as? String ?? ""]   // "?" while it loads
+        p["format"] = ["S16": "16-bit", "S24_3": "24-bit packed", "S24_4": "24-bit", "S32": "32-bit", "DSD": "DSD"][p["format"] as? String ?? ""]   // "?" while it loads
         return p
     }
 

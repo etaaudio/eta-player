@@ -7,6 +7,7 @@
  * ALAC comes out bit-exact (16- and 24-bit samples survive float); MP3, AAC and WMA are lossy, and the
  * window says so. ponytail: skipping ahead faster than the decoder (about 1 s a track) skips a track. */
 #include "app.h"
+#include "lossy.h"
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -77,7 +78,15 @@ static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LON
     bool ok = false;
     uint64_t frames = 0;
     UINT32 rate = 0, ch = 0;
+    bool exact = false;   /* not lossy: ALAC, WMA Lossless, FLAC, PCM, float */
     if (FAILED(MFCreateSourceReaderFromURL(src, NULL, &r))) return false;
+    if (SUCCEEDED(IMFSourceReader_GetNativeMediaType(r, S, 0, &t))) {
+        GUID is = { 0 };
+        IMFMediaType_GetGUID(t, &MF_MT_SUBTYPE, &is);
+        exact = is.Data1 == 0x6C61 || is.Data1 == 0x163 || is.Data1 == 0xF1AC || is.Data1 == 1 || is.Data1 == 3;
+        IMFMediaType_Release(t);
+    }
+    t = NULL;
     if (FAILED(MFCreateMediaType(&t))) goto out;
     IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
     IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
@@ -120,8 +129,9 @@ static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LON
         if (flags & MF_SOURCE_READERF_ERROR) break;
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { ok = frames > 0; break; }
     }
+    if (ok && !exact) ok = fwrite(LOSSY_MARK, 1, 8, f) == 8;   /* output.c plays it at four times its rate */
     if (ok) {   /* the header, now the length is known: PCM, 2 channels, 24-bit */
-        uint32_t data = (uint32_t)(frames * 6), v[] = { 36 + data, 16, 1 | 2 << 16, rate, rate * 6, 6 | 24 << 16, data };
+        uint32_t data = (uint32_t)(frames * 6), v[] = { 36 + data + (exact ? 0 : 8), 16, 1 | 2 << 16, rate, rate * 6, 6 | 24 << 16, data };
         memcpy(h, "RIFF", 4); memcpy(h + 4, &v[0], 4); memcpy(h + 8, "WAVEfmt ", 8); memcpy(h + 16, &v[1], 20);
         memcpy(h + 36, "data", 4); memcpy(h + 40, &v[6], 4);
         ok = !fseek(f, 0, SEEK_SET) && fwrite(h, 1, sizeof h, f) == sizeof h && !ferror(f);

@@ -13,18 +13,19 @@ sender:
 
 # ETA Player (app.h says which part is where); what it reads from music files, hears in them, sorts and searches by is the Mac's own (eta-library).
 # Playing on this PC itself (output.c) uses eta-send's own player and decoders.
-PARTS   = player glass stage send decode scan covers panel small system access draw library tidy engine output
+PARTS   = player glass stage send decode scan covers panel small system access draw library tidy engine output lossy
 SENDER  = ../eta-sender
 COMMON  = $(SENDER)/eta-protocol/common
 PLAYER  = $(SENDER)/linux/eta-send/player.c $(COMMON)/eta_decode.c $(COMMON)/eta_flac.c $(COMMON)/eta_format.c $(COMMON)/eta_proto.c
 LIBRARY = ../eta-library
 DISC    = ../mac/App/cd.c
+comma   := ,
 LIBS    = -lws2_32 -lcomctl32 -lshell32 -lshlwapi -lole32 -loleaut32 -luuid -loleacc -ladvapi32 -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi \
           -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lruntimeobject -lshcore -liphlpapi -lavrt
 
 eta-player.exe: $(PARTS:%=%.c) $(PLAYER) $(DISC) $(wildcard $(LIBRARY)/*.c) $(wildcard *.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
 	$(WINDRES) eta-player.rc -o eta-player.res.o
-	$(CC) $(CFLAGS) -DPLAYER_VERSION='"$(VERSION)"' -I$(LIBRARY) -I$(COMMON) -municode -mwindows $(PARTS:%=%.c) $(PLAYER) $(DISC) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static
+	$(CC) $(CFLAGS) -DPLAYER_VERSION='"$(VERSION)"' -I$(LIBRARY) -I$(COMMON) -municode -mwindows $(PARTS:%=%.c) $(PLAYER) $(DISC) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static $(foreach f,open read close,-Wl$(comma)--wrap=eta_dec_$f)
 	rm -f eta-player.res.o
 
 clean:
