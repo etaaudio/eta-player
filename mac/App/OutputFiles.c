@@ -1,4 +1,4 @@
-/* eta-send's player (player.c) with the Mac's decoder: Apple's own, as etad has it, so that ALAC, AAC and MP3 play here too.
+/* eta-send's player (player.c) with the Mac's decoder: Apple's own, as etad has it, so that ALAC, AAC, MP3 and WMA play here too.
  * build.mk gives player.c these names in place of eta_dec_*. SPDX-License-Identifier: MIT */
 #include "etad.h"
 #include "../../windows/lossy.h"
