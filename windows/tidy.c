@@ -30,7 +30,7 @@ static state is;
 static int step = -1, wait_for;   /* wait_for: orders without an end yet */
 static bool opened, stopping, moved_any, moved_last;   /* moved_last: the last change moved files, so an undo writes into none */
 static bool on[STEPS];
-static bool keep_note;
+static bool keep_note, missed;   /* missed: in this step something couldn't be checked */
 static wchar_t archive_at[60];
 static wchar_t result[STEPS][100], head[200], count[200], note[300], folder[LONG_PATH];
 static item *items;
@@ -165,7 +165,7 @@ static void next_step(bool skip)
     if (step == STEPS) { finish(L"Finished", L"Nothing changes until you press Start"); return; }
     wcscpy(head, STEP[step].name); wcscpy(count, L"Reading the folder");
     if (!keep_note) note[0] = 0;
-    keep_note = false;
+    keep_note = missed = false;
     archive_at[0] = 0; closed = 0;
     wait_for = 0;
     if (!opened) ORDER("open", utf8(folder, f, sizeof f));
@@ -293,7 +293,7 @@ static void ended(char **f, int n)   /* an order did */
     if (!strcmp(o, "open")) opened = ok;
     if (!strcmp(o, "move") && ok) { opened = false; moved_any = moved_last = true; }
     if (!strcmp(o, "unpack") || (!strcmp(o, "write") && ok)) opened = false;
-    if (!ok && strcmp(why, "not-all") && strcmp(why, "stopped") && strcmp(why, "not-open") && !(note[0] && !strcmp(why, "not-moved"))) lstrcpynW(note, reason(why), N(note));
+    if (!ok && strcmp(why, "not-all") && strcmp(why, "stopped") && strcmp(why, "not-open") && !(note[0] && !strcmp(why, "not-moved"))) { missed = true; lstrcpynW(note, reason(why), N(note)); }
     if (wait_for) return;
     if (is == UNDOING) { finish(ok ? L"Undone" : stopping ? L"Stopped" : L"Couldn't undo", ok ? count : stopping ? L"Some files may not be back yet. To go on, press Undo Last Move" : L""); return; }
     if (stopping) {
@@ -312,7 +312,7 @@ static void ended(char **f, int n)   /* an order did */
     for (int i = 0; i < nitems; i++) if (step != COVERS || items[i].pic) items[m++] = items[i];   /* covers: those that were found */
     nitems = m;
     if (!m && closed) { swprintf(result[step], N(result[step]), L"%d can't be opened", closed); next_step(false); return; }
-    if (!m) { if (!done_n) wcscpy(result[step], note[0] ? L"Not everything was checked" : L"Nothing to do"); next_step(false); return; }
+    if (!m) { if (!done_n) wcscpy(result[step], missed ? L"Not everything was checked" : L"Nothing to do"); next_step(false); return; }
     count[0] = 0;
     enter(REVIEW);
 }
