@@ -22,6 +22,19 @@ static int reach(mode m, int buffer, int cycle, int ahead, int min, bool wifi)
     return n;
 }
 
+static void switches(void)
+{
+    /* The sound modes on, and off again before eta-send says so: dither goes off, and stays chosen. */
+    asked d = { 0 };
+    int kept = 1, status = 0, to = asked_switch(true, asked_now(&d, status, 0), &kept, 3, 1);
+    assert(to == 1); d = (asked){ to, 2 };
+    int is = asked_now(&d, status, 0.5); to = asked_switch(false, is, &kept, 3, 1);
+    assert(is == 1 && to == 0 && kept == 1); d = (asked){ to, 2.5 };
+    assert(asked_now(&d, 1, 1) == 0 && asked_now(&d, 0, 1.5) == 0 && asked_now(&d, 1, 1.6) == 1);
+    d = (asked){ 1, 2 }; assert(asked_now(&d, 0, 1.9) == 1 && asked_now(&d, 0, 2) == 0);   /* 2 s at most */
+    kept = 7; assert(asked_switch(true, 0, &kept, 3, 1) == 1 && asked_switch(false, 2, &kept, 3, 1) == 0 && kept == 2 && asked_switch(true, 0, &kept, 3, 1) == 2);
+}
+
 int main(void)
 {
     char t[200];
@@ -32,6 +45,7 @@ int main(void)
     want w = want_mode(QUICK, 1500, false, -1, 0);
     assert(want_next(&w, 20000, 500, -1, 0, t, sizeof t) && !strcmp(t, "rx buffer 5") && !want_next(&w, 20000, 500, -1, 1, t, sizeof t) && w.on);   /* once */
     assert(!want_next(&w, 20000, 500, -1, 9, t, sizeof t) && !w.on);   /* the receiver never took it */
+    switches();
 
     dropouts d = { 0 };
     drops_update(&d, "a", true, 5, 0); drops_update(&d, "a", true, 7, 4); assert(drops_recent(&d, 4) == -1);   /* the start doesn't count */
@@ -53,5 +67,5 @@ int main(void)
     assert(fit_near(6000, 4000, 1000, 1) == 8000 && !fit_near(6000, 4000, 1000, -1) && fit_near(11000, 250, 1000, 1) == 12000 && fit_near(10000, 250, 1000, -1) == 9750 && !fit_near(500000, 500, 1000, 1));
     assert(!fit_card(20000, 500, 1500, t, sizeof t)[0] && strstr(fit_card(21000, 4000, 1500, t, sizeof t), "20 or 24 ms") && strstr(fit_card(5000, 4000, 1500, t, sizeof t), "8 ms or more"));
     assert(fit_samples(20000, 44100) == 882 && fit_samples(500000, 768000) == 384000);
-    puts("ok   modes: every mode is reached, dropouts, and sizes that fit");
+    puts("ok   modes: every mode is reached, dropouts, sizes that fit, and quick clicks");
 }

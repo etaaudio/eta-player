@@ -1,5 +1,5 @@
 /* The ways to play, and how a receiver's buffer, the send cycle and the USB cycle fit together (the Mac's EtaPanel.swift). All sizes in us.
- * Header-only and portable: tests/test_modes.c. SPDX-License-Identifier: MIT */
+ * And what the window makes of eta-send's status: it comes once a second, and what the user just chose isn't in it yet. Header-only and portable: tests/test_modes.c. SPDX-License-Identifier: MIT */
 #ifndef MODES_H
 #define MODES_H
 #include <math.h>
@@ -50,6 +50,16 @@ static inline bool want_next(want *w, int buffer, int cycle, int ahead, double n
     w->sent_buffer = true;
     snprintf(cmd, cap, "rx buffer %g", w->buffer / 1000.0);
     return true;
+}
+
+/* What the user chose counts and shows at once, until eta-send says the same or the time is over: the next click goes on from it, not from a status made before it. */
+typedef struct { int is; double until; } asked;
+static inline int asked_now(asked *a, int says, double now) { if (a->is == says || now >= a->until) a->until = 0; return a->until > 0 ? a->is : says; }
+/* The switch for the sound modes, for one setting: what to ask for. *kept: what was chosen, for the next time. Setting 0 is off. */
+static inline int asked_switch(bool on, int is, int *kept, int n, int first)
+{
+    if (!on) { *kept = is; return 0; }
+    return *kept >= 0 && *kept < n ? *kept : first;
 }
 
 /* Dropouts of the stream that plays: warn for 30 s after the last one. The first 3 s, the start, don't count. */

@@ -394,7 +394,22 @@ static float reading(view *v, box b, wchar_t code, const wchar_t *name, const wc
 }
 static const wchar_t *const DSD_NAMES[] = { L"Automatic", L"Native", L"DoP", L"PCM" }, *const DITHER_NAMES[] = { L"Automatic", L"On", L"Off" }, *const SENDER_NAMES[] = { L"Priority", L"Normal", L"Standby" };
 static const char *const DSD_WORDS[] = { "auto", "native", "dop", "pcm" }, *const DITHER_WORDS[] = { "auto", "on", "off" }, *const SENDER_WORDS[] = { "priority", "normal", "standby" };
-static int word_of(const char *key, const char *const *words, int n, int otherwise) { char s[16]; jraw(status_j, key, s, sizeof s); for (int i = 0; i < n; i++) if (!strcmp(s, words[i])) return i; return otherwise; }
+/* What was asked of eta-send, 2 s at most (modes.h) */
+static asked ask_cross, ask_move, ask_queue, ask_size;
+static int as_asked(asked *a, int says) { says = asked_now(a, says, now_s()); if (a->until > 0) go_on(); return says; }
+static asked ask_for(int is) { return (asked){ is, now_s() + 2 }; }
+/* Its settings that are one of a few words */
+typedef struct { const char *command, *key; const char *const *words; const wchar_t *const *names; int n, otherwise; asked to; } worded;
+static worded dsd = { "dsd", "dsd", DSD_WORDS, DSD_NAMES, 4, 0, { 0, 0 } }, dither = { "dither", "dither", DITHER_WORDS, DITHER_NAMES, 3, 0, { 0, 0 } }, sender = { "sender", "sender_mode", SENDER_WORDS, SENDER_NAMES, 3, 1, { 0, 0 } };
+static int word_of(worded *w)
+{
+    char s[16];
+    int is = w->n;
+    jraw(status_j, w->key, s, sizeof s);
+    while (is-- && strcmp(s, w->words[is])) {}
+    return as_asked(&w->to, is < 0 ? w->otherwise : is);
+}
+static void word_to(worded *w, int is) { w->to = ask_for(is); run("%s %s", w->command, w->words[is]); }
 static float setting_row(view *v, float x, float y, float w, wchar_t code, const wchar_t *name, const wchar_t *value, int id)
 {
     if (id) { spot_add(v, at(x, y, w, 32), id, 0, ROLE_BUTTON, F(L"%ls: %ls", name, value)); if (is_hot(v, id, 0)) round_box(v, at(x - 6, y, w + 12, 32), 8, fg(0.06f)); }
@@ -407,16 +422,6 @@ static float setting_row(view *v, float x, float y, float w, wchar_t code, const
 
 static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
 
-/* What was asked of eta-send shows at once, until it says the same, 2 s at most. */
-typedef struct { bool on; double until; } asked;
-static asked ask_cross, ask_modes;
-static bool as_asked(asked *a, bool is)
-{
-    if (a->until <= now_s() || a->on == is) { a->until = 0; return is; }
-    go_on();
-    return a->on;
-}
-
 /* Crossfeed: eta-send keeps whether a receiver's is on. */
 static bool crossed(void)
 {
@@ -428,8 +433,7 @@ static void cross_set(int f)   /* as out_feed */
 {
     out_set_feed(f);
     if (out_here && f > 0) converts();
-    if (!out_here) ask_cross = (asked){ f > 0, now_s() + 2 };
-    ask_modes.until = 0;
+    if (!out_here) ask_cross = ask_for(f > 0);
     run("%s", out_feed_words());
 }
 
@@ -438,7 +442,7 @@ static int out_dsd(void) { return conv_is_dsd((uint32_t)out_rate()) ? out_rate()
 static bool modes_on(void)
 {
     if (out_here) return crossed() || (setting(L"convert", 1) && out_dsd());
-    return as_asked(&ask_modes, crossed() || word_of("dither", DITHER_WORDS, 3, 0) == 1 || word_of("dsd", DSD_WORDS, 4, 0) > 0);
+    return crossed() || word_of(&dither) == 1 || word_of(&dsd) > 0;
 }
 static void modes_set(bool on)   /* off, what was chosen is kept for the next time */
 {
@@ -451,15 +455,13 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (r) { if (on) converts(); out_set_rate(on ? r : 0); run("play only %d", on ? r : 0); }
         return;
     }
-    static const struct { const char *what; const wchar_t *key; const char *const *words; int n, first; } M[] = { { "dither", L"modes dither", DITHER_WORDS, 3, 1 }, { "dsd", L"modes dsd", DSD_WORDS, 4, 0 } };
+    static const struct { worded *w; const wchar_t *kept; int first; } M[] = { { &dither, L"modes dither", 1 }, { &dsd, L"modes dsd", 0 } };
     for (int i = 0; i < 2; i++) {
-        if (!jfind(status_j, M[i].what)) continue;
-        int is = word_of(M[i].what, M[i].words, M[i].n, 0), to = on ? setting(M[i].key, M[i].first) : 0;
-        if (!on) set_setting(M[i].key, is);
-        if (to < 0 || to >= M[i].n) to = M[i].first;
-        if (to != is) run("%s %s", M[i].what, M[i].words[to]);
+        if (!jfind(status_j, M[i].w->key)) continue;
+        int is = word_of(M[i].w), kept = setting(M[i].kept, M[i].first), to = asked_switch(on, is, &kept, M[i].w->n, M[i].first);
+        if (!on) set_setting(M[i].kept, kept);
+        if (to != is) word_to(M[i].w, to);
     }
-    ask_modes = (asked){ on, now_s() + 2 };
 }
 /* The sound modes and crossfeed are in the menu of the three dots: the switch, and a glass window over the player. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
@@ -494,7 +496,7 @@ static float sound_draw(pane *p)
 {
     view *v = &p->v;
     static glide_x knob_at;
-    bool can = sound_can(), on = can && crossed(), dither = !out_here && up && jfind(status_j, "dither");
+    bool can = sound_can(), on = can && crossed(), dithers = !out_here && up && jfind(status_j, "dither");
     float in = v->w - 40, x = 20, y = 18, a = can ? 1 : 0.4f;
     feed_send(false);
     text(v, at(x, y, 200, 32), L"Crossfeed", 17, SEMIBOLD, LEFT, fg(1));
@@ -542,7 +544,7 @@ static float sound_draw(pane *p)
         }
         y += 4;
     }
-    if (dither) y = setting_row(v, x, y, in, 0xE9E9, L"Dither", DITHER_NAMES[word_of("dither", DITHER_WORDS, 3, 0)], R_DITHER);
+    if (dithers) y = setting_row(v, x, y, in, 0xE9E9, L"Dither", DITHER_NAMES[word_of(&dither)], R_DITHER);
     return y + 14;
 }
 static void sound_press(pane *p, int id, int arg) { if (id == R_GLASSOFF) pane_close(p, 0); else panel_click(&p->v, id, arg); }
@@ -556,7 +558,8 @@ void sound_show(void)
 }
 
 /* Album Queue: long DSD songs that don't fit in memory load while they play. eta-send keeps its own setting. */
-static bool queued(void) { return out_here ? setting(L"album queue", 1) : jbool(status_j, "album_queue"); }
+static bool queued(void) { return out_here ? setting(L"album queue", 1) : as_asked(&ask_queue, jbool(status_j, "album_queue")); }
+static bool moves(void) { return as_asked(&ask_move, auto_switch); }
 static float queue_row(view *v, float x, float y, float w)
 {
     spot_add(v, at(x, y, w, 40), R_QUEUE, 0, ROLE_CHECK, L"Album Queue. Long DSD songs that don't fit in this computer's memory load while they play")->on = queued();
@@ -591,19 +594,19 @@ static float expert(view *v, float x, float y, float w)
     swprintf(u, N(u), L"of %g ms%ls%ls", buffer / 1000.0, samples(buffer)[0] ? L", " : L"", samples(buffer));
     reading(v, at(x + 2 * tw + 16, y, tw, 88), 0xE950, L"Buffer", level > 0 ? F(L"%.1f ms", level) : L"\u2014", level > 0 ? u : L"Nothing is playing", READY);
     y += 98;
-    y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of("dsd", DSD_WORDS, 4, 0)], up && jfind(status_j, "dsd") ? R_DSD : 0);
+    y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of(&dsd)], up && jfind(status_j, "dsd") ? R_DSD : 0);
     if (jstr(status_j, "interface", u, N(u))[0]) {
         bool any = jfind(status_j, "ahead");   /* an eta-send that can change it */
         y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
     }
-    y = setting_row(v, x, y, w, 0xE724, L"Sender", SENDER_NAMES[word_of("sender_mode", SENDER_WORDS, 3, 1)], up ? R_SENDER : 0);
+    y = setting_row(v, x, y, w, 0xE724, L"Sender", SENDER_NAMES[word_of(&sender)], up ? R_SENDER : 0);
     if (up && jfind(status_j, "album_queue")) y = queue_row(v, x, y, w);
     if (up && jfind(status_j, "auto_switch")) {
-        spot_add(v, at(x, y, w, 40), R_MOVE, 0, ROLE_CHECK, L"Switch receivers automatically if this one stops responding. The other amplifier may be louder")->on = auto_switch;
+        spot_add(v, at(x, y, w, 40), R_MOVE, 0, ROLE_CHECK, L"Switch receivers automatically if this one stops responding. The other amplifier may be louder")->on = moves();
         tile(v, x, y + 7, 0xE8AB);
         text(v, at(x + 36, y + 2, w - 80, 20), L"Switch receivers automatically", 14, REGULAR, LEFT, fg(1));
         text(v, at(x + 36, y + 21, w - 80, 17), L"The other amplifier may be louder", 12, REGULAR, LEFT, fg(0.6f));
-        switch_box(v, x + w - 34, y + 10, auto_switch);
+        switch_box(v, x + w - 34, y + 10, moves());
         y += 44;
     }
     return y + 6;
@@ -788,7 +791,8 @@ static void send_size(void)
     if (pop_pick < 0 || pop_pick >= nsizes) return;
     int us = sizes[pop_pick].us;
     pop_since = now_s();
-    if (us == size_now) return;
+    if (us == asked_now(&ask_size, size_now, now_s())) return;
+    ask_size = (asked){ us, now_s() + 4 };   /* as long as the knob stays */
     wish.on = false;
     if (pop == 1) run("cycle %d", us);
     if (pop == 2) run("rx buffer %g", us / 1000.0);
@@ -910,12 +914,12 @@ static void switch_dac(int i, bool on)
     if (on) { snprintf(l + strlen(l), sizeof l - strlen(l), " %.79s", dacs[i].id); n++; }
     if (n && n <= 4) run("rx output%s", l);
 }
-static void choose(const char *command, const char *key, const wchar_t *const *names, const char *const *words, int n, int otherwise)
+static void choose(worded *w)
 {
-    int now_ = word_of(key, words, n, otherwise), ids[4];
-    for (int i = 0; i < n; i++) ids[i] = i == now_ ? -i - 1 : i + 1;
-    int r = menu(win, names, ids, n);
-    if (r) run("%s %s", command, words[r - 1]);
+    int now_ = word_of(w), ids[4];
+    for (int i = 0; i < w->n; i++) ids[i] = i == now_ ? -i - 1 : i + 1;
+    int r = menu(win, w->names, ids, w->n);
+    if (r) word_to(w, r - 1);
 }
 static DWORD WINAPI nets(void *arg)   /* a busy eta-send never stalls the window */
 {
@@ -1013,16 +1017,16 @@ void panel_click(view *v, int id, int arg)
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
-    case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); run("play album-queue %s", on ? "on" : "off"); break; }
+    case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
     case R_CROSSKIND: cross_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
-    case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
+    case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
     case R_MODE: wish = want_mode((mode)arg, min_us, wifi == 1, ahead, now_s()); { char c[60]; if (want_next(&wish, buffer, cycle, ahead, now_s(), c, sizeof c)) run("%s", c); } break;
-    case R_DSD: choose("dsd", "dsd", DSD_NAMES, DSD_WORDS, 4, 0); break;
-    case R_DITHER: choose("dither", "dither", DITHER_NAMES, DITHER_WORDS, 3, 0); break;
-    case R_SENDER: choose("sender", "sender_mode", SENDER_NAMES, SENDER_WORDS, 3, 1); break;
+    case R_DSD: choose(&dsd); break;
+    case R_DITHER: choose(&dither); break;
+    case R_SENDER: choose(&sender); break;
     case R_NET: { char *j = calloc(1, 16384); HANDLE t = j ? CreateThread(NULL, 0, nets, j, 0, NULL) : NULL; if (t) CloseHandle(t); else free(j); break; }
     case R_UPDATE: {
         char s[60], n[40];
@@ -1030,7 +1034,7 @@ void panel_click(view *v, int id, int arg)
         if (rx_new.found == REL_NEW) rx_install(); else rx_check(jraw(status_j, "rx_system", s, sizeof s), n);
         break;
     }
-    case R_MOVE: run("autoswitch %s", auto_switch ? "off" : "on"); break;
+    case R_MOVE: { bool on = !moves(); ask_move = ask_for(on); run("autoswitch %s", on ? "on" : "off"); break; }
     case R_DETAILS: details = !details; pop = 0; break;
     case R_OTHER: other_dacs = !other_dacs; break;
     case R_RX: if (arg < nrx && !(rxs[arg].on && non == 1)) switch_rx(arg, !rxs[arg].on); break;
