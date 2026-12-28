@@ -27,6 +27,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tempo and key of DSD files | to do | to do |
 | Playlist | yes | yes |
 | A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
+| Radio: a double-click on Playlist, or Radio in the menu of the three dots; stations of one's own and a search in Radio Browser | yes | to do |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |

@@ -11,6 +11,9 @@ APP := $(OUT)/ETA Player.app
 WIDGET := $(APP)/Contents/PlugIns/PlayerWidget.appex/Contents
 WIDGETSRC := App/Widget.swift App/Moment.swift App/Etad.swift App/CoverHue.swift
 LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
+# Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
+RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
+RADIOVIEW := ../eta-radio/RadioView.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
@@ -47,6 +50,10 @@ app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	sh ../packaging/mac-sign.sh --entitlements App/Widget.entitlements "$(WIDGET:/Contents=)"
 	sh ../packaging/mac-sign.sh "$(APP)"
 
+$(OUT)/RadioCore.o: ../eta-radio/RadioCore.c ../eta-radio/RadioCore.h
+	@mkdir -p $(OUT)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c $< -o $@
+
 $(OUT)/LibraryCore.o: $(wildcard ../eta-library/*.c) $(LIBCORE).h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c $(LIBCORE).c -o $@
@@ -61,9 +68,9 @@ $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windo
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
 	rm -f $@ && ar rcs $@ $(OUT)/output/*.o
 
-$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
+$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio -o $@
 
 # What a receiver's state means, from the panel: the widget needs that alone.
 $(OUT)/Tell.swift: $(SENDER)/App/EtaPanel.swift
@@ -85,11 +92,11 @@ $(OUT)/PlayerWidget: $(WIDGETSRC) $(OUT)/Tell.swift App/Widget.plist App/Widget.
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
 check: $(OUT)/Tell.swift
-	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY)
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW)
 	swiftc -typecheck -swift-version 5 -parse-as-library -application-extension -target $(ARCH)-apple-macos14.0 $(WIDGETSRC) $(OUT)/Tell.swift
 
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
-test-app: $(OUT)/LibraryCore.o $(OUT)/output.a
+test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	@mkdir -p $(OUT)
 	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -o $(OUT)/mac_output_test
 	$(OUT)/mac_output_test
@@ -107,7 +114,7 @@ test-app: $(OUT)/LibraryCore.o $(OUT)/output.a
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 $(OUT)/media_keys_test.swift -o $(OUT)/media_keys_test
 	$(OUT)/media_keys_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/Etad.swift App/Output.swift App/Crossfeed.swift $(TAGS) $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
 	$(OUT)/playlist_test
 	$(MAKE) $(OUT)/Tell.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Moment.swift $(OUT)/Tell.swift ../tests/widget_test.swift -o $(OUT)/widget_test

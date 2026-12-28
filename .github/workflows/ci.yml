@@ -29,7 +29,7 @@ jobs:
       - name: The Mac and Windows apps have the same features, or the list says which not
         run: sh tests/features.sh ${{ github.base_ref && format('origin/{0}', github.base_ref) }}
       - name: The parts are there
-        run: test -e eta-sender/eta-protocol/common/eta_proto.c && test -e eta-library/Library.swift
+        run: test -e eta-sender/eta-protocol/common/eta_proto.c && test -e eta-library/Library.swift && test -e eta-radio/Stations.swift
 
   linux:
     name: Linux (ubuntu-latest)   # the Windows player's tests that need no Windows; ETA's packaging/passed.sh looks for this name

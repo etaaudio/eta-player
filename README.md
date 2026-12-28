@@ -26,6 +26,7 @@ The pictures show the app on a Mac, with sample data; the color wheel is new in 
 | `mac/App`, `mac/Installer` | The app, its widget, and the script that installs ETA's parts |
 | `windows` | The app for Windows 10 and 11, in C; `app.h` says which file has what |
 | [eta-library](https://github.com/etaaudio/eta-library) | The covers, the search and the index; its C reads and sorts music for both apps |
+| [eta-radio](https://github.com/etaaudio/eta-radio) | Internet radio on the Mac: your stations, the search, and the stream |
 | [FEATURES.md](FEATURES.md) | What each of the two apps can do, for every pull request to keep |
 | [eta-sender](https://github.com/etaaudio/eta-sender) | The ETA output and the service that sends the music |
 
