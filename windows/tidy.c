@@ -379,7 +379,7 @@ static void choices_free(void)
 }
 static void art_free(void)
 {
-    if (!page && !edits[0]) return;
+    if (!page && !edits[FIND] && !edits[ARTIST]) return;
     page = NO_ART;
     choices_free(); arts_free(&arts, &narts); arts_free(&coming, &ncoming);
     free(row);
@@ -456,7 +456,7 @@ static void to_grid(void)
 static void to_album(int i)
 {
     char n[16];
-    if (i < 0 || i >= narts || is == DOING || loading) return;
+    if (i < 0 || i >= narts || is == DOING || loading || unfinished) return;
     if (page == GRID) grid_at = scrolled;
     art_stop();
     other = wait_for;
@@ -471,11 +471,12 @@ static void to_album(int i)
     wcscpy(count, L"Looking on this computer");
     enter(LOOKING);
 }
+static bool can_search(void) { return (local_there || is == IDLE) && is != DOING && !loading && !unfinished; }   /* IDLE: a cover was used before all of this computer's were there */
 static void search_online(void)
 {
     wchar_t w[300];
     char a[900], t[900], n[16];
-    if (page != ALBUM || is == DOING || loading || !local_there || !tidy_online()) return;
+    if (page != ALBUM || !can_search() || !tidy_online()) return;
     GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
     GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
     if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
@@ -550,7 +551,7 @@ static void own_picture(const wchar_t *path)
 {
     own_file *o = page == ALBUM && is != DOING && !loading ? calloc(1, sizeof *o) : NULL;
     if (!o) return;
-    o->to = tidy_win; o->turn = album_turn;
+    o->to = tidy_win; o->turn = ++album_turn;   /* the last file counts, not the one that is read last */
     lstrcpynW(o->path, path, N(o->path));
     HANDLE t = CreateThread(NULL, 0, read_own, o, 0, NULL);
     if (t) CloseHandle(t); else free(o);
@@ -1677,8 +1678,8 @@ static void key_draw(view *v, box b)
     button(v, at(x, y + 110, 150, 28), T_KEY_WEB, L"Open discogs.com", false);
     text(v, at(x, y + 156, w, 20), L"2.  Copy the token and paste it here.", 13, MEDIUM, LEFT, fg(1));
     edit_draw(v, at(x, y + 182, w, 34), T_KEY_FIELD, L"Discogs token", key_edit);
-    button(v, at(x, y + 230, 90, 32), T_KEY_SAVE, L"Save", true);
-    if (key_there) button(v, at(x + 100, y + 230, 110, 32), T_KEY_REMOVE, L"Remove Key", false);
+    button_if(v, at(x, y + 230, 90, 32), T_KEY_SAVE, L"Save", true, key_is != K_ASKING);
+    if (key_there) button_if(v, at(x + 100, y + 230, 110, 32), T_KEY_REMOVE, L"Remove Key", false, key_is != K_ASKING);
     button(v, at(x + w - 80, y + 230, 80, 32), T_KEY_BACK, L"Back", false);
     text(v, at(x, y + 276, w, 20), SAYS[key_is], 13, MEDIUM, LEFT, bad ? warn() : fg(1));
     para(v, x, y + 304, w, L"Windows saves the key with your other passwords. ETA sends it only to Discogs.", 12, REGULAR, LEFT, 2, fg(0.6f));
@@ -1825,7 +1826,7 @@ static void album_draw(view *v, box b)
         text(v, at(x + (f + 8) * (float)i, low, f, 16), i ? L"Album title" : L"Artist", 11, MEDIUM, LEFT, fg(0.7f));
         edit_draw(v, at(x + (f + 8) * (float)i, low + 18, f, 32), T_ARTIST + i, i ? L"Album title" : L"Artist", edits[ARTIST + i]);
     }
-    button_if(v, at(x + w - 118, low + 18, 118, 32), T_SEARCH, L"Search Online", false, local_there && !busy);
+    button_if(v, at(x + w - 118, low + 18, 118, 32), T_SEARCH, L"Search Online", false, can_search());
     para(v, x, low + 58, w, L"Sends this artist and album title to MusicBrainz. Never a file.", 12, REGULAR, LEFT, 2, fg(0.65f));
 }
 static const wchar_t *art_count(void)
