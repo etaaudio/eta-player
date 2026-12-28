@@ -30,11 +30,12 @@ static inline want want_mode(mode m, int min, bool wifi, int ahead, double now)
 {
     return (want){ .on = true, .buffer = mode_buffer(m, min, wifi), .cycle = mode_cycle(m, wifi), .ahead = ahead < 0 ? -1 : m == STORED, .until = now + 8 };
 }
+static inline bool want_on(want *w, double now) { return w->on = w->on && now <= w->until; }   /* a status that stays the same isn't heard, so ask for the time too */
 /* The next command to cmd; false: none now. w->on goes off once the receiver holds it, or after 8 s. */
 static inline bool want_next(want *w, int buffer, int cycle, int ahead, double now, char *cmd, size_t cap)
 {
-    if (!w->on) return false;
-    if ((buffer == w->buffer && cycle == w->cycle && (w->ahead < 0 || ahead == w->ahead)) || now > w->until) { w->on = false; return false; }
+    if (!want_on(w, now)) return false;
+    if (buffer == w->buffer && cycle == w->cycle && (w->ahead < 0 || ahead == w->ahead)) { w->on = false; return false; }
     if (w->ahead >= 0 && !w->sent_ahead && ahead == !w->ahead && (!w->ahead || (buffer == w->buffer && cycle == w->cycle))) {   /* songs stop going ahead first, and start doing so last */
         w->sent_ahead = true;
         snprintf(cmd, cap, "ahead %s", w->ahead ? "on" : "off");

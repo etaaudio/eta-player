@@ -65,6 +65,8 @@ int main(void)
     want w = want_mode(QUICK, 1500, false, -1, 0);
     assert(want_next(&w, 20000, 500, -1, 0, t, sizeof t) && !strcmp(t, "rx buffer 5") && !want_next(&w, 20000, 500, -1, 1, t, sizeof t) && w.on);   /* once */
     assert(!want_next(&w, 20000, 500, -1, 9, t, sizeof t) && !w.on);   /* the receiver never took it */
+    w = want_mode(SMOOTH, 1500, false, -1, 0);
+    assert(want_next(&w, 50000, 1000, -1, 1, t, sizeof t) && !want_next(&w, 50000, 1000, -1, 2, t, sizeof t) && want_on(&w, 8) && !want_on(&w, 8.1));   /* its buffer got lost, and no other status comes */
     switches();
 
     dropouts d = { 0 };

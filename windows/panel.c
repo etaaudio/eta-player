@@ -240,7 +240,7 @@ void panel_here(const char *j)
     panel_status(again);
 }
 bool panel_updating(void) { return updating; }
-void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
+void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); want_on(&wish, now_s()); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
 
 const wchar_t *panel_waiting(void)
 {
