@@ -53,5 +53,6 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
+| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
