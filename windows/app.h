@@ -164,6 +164,7 @@ void covers_draw(view *v, box b, float below);       /* below: how much of its e
 bool covers_order(view *v, float x, float y, float right);
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
+void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */
 bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
 bool covers_turn(view *v, int id, int step);         /* the arrow keys on the colour wheel and the switch for the order; false: it is neither */

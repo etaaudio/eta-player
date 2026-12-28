@@ -783,6 +783,18 @@ int search_row(search *s, const shelf *all, order o, album ***out)
     *out = row;
     return n;
 }
+int *row_same(album *const *was, const int *shown, int n, const shelf *now, album *const *row, int nrow, int *many)
+{
+    bool *in = calloc((size_t)now->n + 1, sizeof *in);
+    int *out = calloc((size_t)nrow + 1, sizeof *out), k;
+    if (!in || !out) abort();
+    for (int i = 0; i < n; i++) if ((k = shelf_find(now, was[shown[i]]->id)) >= 0) in[k] = true;
+    *many = 0;
+    for (int i = 0; i < nrow; i++) if (in[row[i] - now->a]) out[(*many)++] = i;
+    free(in);
+    return out;
+}
+int row_near(const int *shown, int n, int k) { int i = 0; while (i + 1 < n && abs(shown[i + 1] - k) < abs(shown[i] - k)) i++; return i; }
 
 /* The bytes up to and with the first colon as typed: the wide, small and vertical ones are ':' in plain_text. */
 static size_t to_colon(const char *w, size_t n)
