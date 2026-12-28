@@ -148,7 +148,7 @@ static bool library_has(const char *name)
 }
 static void look(const wchar_t *file)   /* the library finds this one, new */
 {
-    char n[MAX_PATH], u[MAX_PATH];
+    char n[MAX_PATH], u[40];
     static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
     snprintf(u, sizeof u, "%ls", file);
     snprintf(n, sizeof n, "Music\\%s", u); CreateDirectoryA(n, NULL);

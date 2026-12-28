@@ -14,3 +14,11 @@ $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender
 echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
+# The tests that do need Windows, as GitHub's compiler there reads them: with _UCRT it also refuses text that may be cut off. First one it has to refuse.
+echo "== the tests for Windows compile"
+if command -v x86_64-w64-mingw32-gcc >/dev/null; then
+    w() { x86_64-w64-mingw32-gcc -std=gnu11 -Wall -Wextra -Werror -D_UCRT -c "$1" -o "$OUT/w.o"; }
+    printf '#include <stdio.h>\nvoid f(const char *);\nvoid f(const char *a) { char s[9], t[9]; snprintf(s, 9, "%%s", a); snprintf(t, 9, "x%%s", s); puts(t); }\n' > "$OUT/cut.c"
+    if w "$OUT/cut.c" 2>/dev/null; then echo "this compiler doesn't see text that may be cut off"; exit 1; fi
+    for t in tests/player_test.c tests/tidy_windows_test.c; do w $t; echo "ok   $t"; done
+else echo "NOT TRIED: x86_64-w64-mingw32-gcc isn't installed (mingw-w64)"; fi
