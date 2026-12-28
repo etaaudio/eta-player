@@ -734,12 +734,14 @@ static void show(void)
     SetForegroundWindow(win);
 }
 
+static void leave(void) { if (tidy_close()) DestroyWindow(win); }
+
 /* Inno Setup's uninstaller when ETA came from the installer, else the zip's uninstall.ps1 next to this exe. */
 static void uninstall(void)
 {
     if (MessageBoxW(win, F(L"This removes %lsETA Player, ETA Direct, eta-send, the task that starts it, and this PC's settings. "
                            L"Your receiver keeps its list of paired computers.%ls\n\nUninstall ETA?", has_driver() ? L"Speakers (ETA), " : L"", has_driver() ? L" Test signing stays on." : L""),
-                    L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
+                    L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK || !tidy_close()) return;
     wchar_t p[LONG_PATH], exe[LONG_PATH], args[LONG_PATH + 80];
     const wchar_t *pd = _wgetenv(L"ProgramData");
     swprintf(p, N(p), L"%ls\\ETA Setup\\unins000.exe", pd ? pd : L"C:\\ProgramData");
@@ -768,7 +770,7 @@ static void more(void)
     case 4: set_tray(!kept); break;
     case 5: update_check(); break;
     case 6: uninstall(); break;
-    case 7: DestroyWindow(win); break;
+    case 7: leave(); break;
     case 8: sound_switch(); break;
     case 9: sound_show(); break;
     }
@@ -1139,13 +1141,13 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (LOWORD(lp) == WM_RBUTTONUP) {
             const wchar_t *const t[] = { L"Open ETA Player", playing && !paused ? L"Pause" : L"Play", L"Exit" };
             int r = menu(h, t, (const int[]){ 1, 2, 3 }, 3);
-            if (r == 1) show(); else if (r == 2) play_pause(); else if (r == 3) DestroyWindow(h);
+            if (r == 1) show(); else if (r == 2) play_pause(); else if (r == 3) leave();
         }
         return 0;
     case WM_DROPFILES: dropped((HDROP)wp); redraw(); return 0;
     case WM_CLOSE:
         if (tray_wanted()) ShowWindow(h, SW_HIDE);   /* keeps running in the notification area */
-        else DestroyWindow(h);
+        else leave();
         return 0;
     case WM_DESTROY:
         tidy_end();

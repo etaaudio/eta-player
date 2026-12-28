@@ -2199,12 +2199,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN: if ((page == DATES ? dates_key(wp) : page && art_key(wp)) || tab_key(&T, wp)) { again(); return 0; } break;
     case WM_GETOBJECT: { LRESULT r = access_object(&T, wp, lp); if (r) return r; break; }
     case WM_APP_PRESS: tidy_press((int)wp, (int)lp); return 0;
-    case WM_CLOSE:
-        if (is == DOING && page == DATES && MessageBoxW(h, L"Your songs are still being changed. Close anyway?\n\nIf an album is only partly changed, open Release Dates again and press Undo.", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
-        if (is == DOING && page && page != DATES && MessageBoxW(h, L"The cover isn't saved yet. Close anyway?\n\nIf your songs are only partly changed, open Album Art again and press Undo.", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
-        if (is == DOING && !page && MessageBoxW(h, L"Files are being moved. Stop, and put them back?", L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return 0;
-        tidy_end();
-        return 0;
+    case WM_CLOSE: tidy_close(); return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -2223,6 +2218,24 @@ void tidy_end(void)
     view_free(&T);
     free(T.spots);
     memset(&T, 0, sizeof T);
+}
+bool tidy_close(void)
+{
+    static bool asks;
+    const wchar_t *q = is != DOING ? NULL : page == DATES ? L"Your songs are still being changed. Close anyway?\n\nIf an album is only partly changed, open Release Dates again and press Undo."
+                     : page ? L"The cover isn't saved yet. Close anyway?\n\nIf your songs are only partly changed, open Album Art again and press Undo." : L"Files are being moved. Stop, and put them back?";
+    if (asks) return false;   /* the main window can be closed too while the question is there */
+    if (q) {
+        bool back = is == DOING && !page;
+        tidy_show();
+        asks = true;
+        int r = MessageBoxW(tidy_win, q, L"Tidy Up Library (Beta)", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2);
+        if (r == IDOK && back && is != DOING) { r = 0; MessageBoxW(tidy_win, L"This ended before it could be stopped. Check what was done, then close the window again.", L"Tidy Up Library (Beta)", MB_ICONINFORMATION); }
+        asks = false;
+        if (r != IDOK) return false;
+    }
+    tidy_end();
+    return true;
 }
 void tidy_show(void)   /* starts nothing but the window */
 {

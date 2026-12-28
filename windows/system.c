@@ -363,6 +363,7 @@ void update_answer(LPARAM lp)
     if (a->rx) { rx_answer(a); return; }
     if (a->kind == GET) {
         if (a->error[0]) say(L"Couldn't download the update", a->error, NULL);
+        else if (!tidy_close()) { DeleteFileW(a->file); PathRemoveFileSpecW(a->file); RemoveDirectoryW(a->file); }   /* asked again: much can begin during the download */
         else if ((INT_PTR)ShellExecuteW(win, L"open", a->file, NULL, NULL, SW_SHOWNORMAL) > 32) DestroyWindow(win);   /* the installer replaces this program */
         else say(L"Couldn't open the installer", L"Nothing was changed.", NULL);
     } else if (a->error[0]) say(L"Couldn't check for updates", a->error, NULL);

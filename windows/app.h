@@ -220,6 +220,7 @@ bool tidy_there(void);                               /* is ETA Meta installed? *
 bool tidy_online(void);                              /* and can it ask Discogs and MusicBrainz? Its ordinary build can't: then nothing of that shows, and no such order is sent */
 void tidy_show(void);
 void tidy_end(void);                                 /* closes the window, and stops what it does */
+bool tidy_close(void);                               /* the same, but asks first while files are changed; false: they go on */
 void tidy_press(int id, int arg);
 
 /* ---- system.c ---- */
