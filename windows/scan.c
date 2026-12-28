@@ -158,6 +158,7 @@ static int ngone;
 static char near_ids[2][NEAR_MOST][2300];
 static int nnear[2];
 static bool unsaved;
+static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
 void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); free(n->folders); free(n); }
 
@@ -192,12 +193,43 @@ static bool stays(const song *s, void *arg)   /* there, or in a folder that can'
     return true;
 }
 
-static void hear(const song *g)
+/* Songs are heard side by side, a batch at a time: as many as should take five seconds, going by the batch before. What was heard then goes into the library together. */
+enum { EARS_MOST = 8, BATCH_MOST = 512, BATCH_MS = 5000 };
+static struct { const song *g; int at, key; double bpm; bool done; } ear[BATCH_MOST + 3];   /* at: what the progress says; + 3: an album stays together */
+static int nears, batch = EARS_MOST;
+static volatile LONG next_ear;
+
+static DWORD WINAPI listener(void *arg)
 {
-    double bpm;
-    int key;
-    listen_to(g->path, g->seconds, &bpm, &key);
-    keep_put(&K, song_heard(g, bpm, key));
+    (void)arg;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first */
+    for (LONG i; !stop && (i = InterlockedIncrement(&next_ear) - 1) < nears;) { listen_to(ear[i].g->path, ear[i].g->seconds, &ear[i].bpm, &ear[i].key); ear[i].done = true; }
+    CoUninitialize();
+    return 0;
+}
+
+static void hear(const song *g, int at) { ear[nears].g = g; ear[nears].at = at; ear[nears++].done = false; }
+static void hear_batch(const wchar_t *what, int of)   /* what `hear` was given */
+{
+    wchar_t t[120];
+    SYSTEM_INFO si;
+    HANDLE h[EARS_MOST];
+    int n = 0;
+    ULONGLONG from = GetTickCount64();
+    GetSystemInfo(&si);
+    int most = (int)si.dwNumberOfProcessors - 1;
+    most = most < 1 ? 1 : most > EARS_MOST ? EARS_MOST : most;
+    next_ear = 0;
+    while (n < most && n < nears && (h[n] = CreateThread(NULL, 0, listener, NULL, 0, NULL))) n++;
+    if (!n) listener(NULL);
+    do { LONG i = next_ear; swprintf(t, N(t), L"%ls, %d of %d", what, ear[i < 1 ? 0 : i > nears ? nears - 1 : i - 1].at, of); doing(t); } while (n && WaitForMultipleObjects((DWORD)n, h, TRUE, 500) == WAIT_TIMEOUT);
+    for (int i = 0; i < n; i++) CloseHandle(h[i]);
+    for (int i = 0; i < nears; i++) if (ear[i].done) { keep_put(&K, song_heard(ear[i].g, ear[i].bpm, ear[i].key)); unsaved = true; }
+    ULONGLONG took = GetTickCount64() - from;
+    double fit = (double)nears * BATCH_MS / (double)(took ? took : 1);
+    if (!stop) batch = fit < EARS_MOST ? EARS_MOST : fit > BATCH_MOST ? BATCH_MOST : (int)fit;
+    nears = 0;
 }
 
 void library_near(int which, const char *const *ids, int n)
@@ -217,7 +249,7 @@ static bool quiet(void) { return !playing || paused; }
 /* The keys take the longest, so they come last: first the albums on screen, and while music plays only those in the queue. */
 static void listen_for_keys(const shelf *s)
 {
-    wchar_t w[LONG_PATH], t[120];
+    wchar_t w[LONG_PATH];
     char *todo = calloc((size_t)s->n + 1, 1);
     int left = 0, many, at_ = 0;
     bool some = false, said = false;
@@ -230,25 +262,26 @@ static void listen_for_keys(const shelf *s)
         for (int k = 0; k < nnear[which] && i < 0; k++) { int f = shelf_find(s, near_ids[which][k]); if (f >= 0 && todo[f]) i = f; }
         LeaveCriticalSection(&mu);
         if (i < 0 && which == ON_SCREEN) { while (!todo[at_]) at_++; i = at_; }
-        if (i < 0) {   /* music plays, and its keys are known */
+        if (i < 0 && !nears) {   /* music plays, and its keys are known */
             if (some) { publish(); some = false; }
             if (unsaved) save();
             if (said) { doing(L""); said = false; }
             Sleep(500);
             continue;
         }
-        todo[i] = 0; left--;
-        swprintf(t, N(t), L"Finding musical keys, %d of %d", many - left, many); doing(t);
-        said = true;
-        for (int j = 0; j < 3 && !stop; j++) {
-            const song *g = unheard(&s->a[i], j);
-            if (!g || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;   /* its folder is away: next time */
-            hear(g);
-            unsaved = some = true;
+        if (i >= 0) {
+            todo[i] = 0; left--;
+            for (int j = 0; j < 3; j++) {
+                const song *g = unheard(&s->a[i], j);
+                if (g && GetFileAttributesW(wide(g->path, w, N(w))) != INVALID_FILE_ATTRIBUTES) hear(g, many - left);   /* else its folder is away: next time */
+            }
+            if (left && nears < EARS_MOST) continue;   /* few, so that what comes on screen has its turn soon */
         }
+        if (nears) { hear_batch(L"Finding musical keys", many); said = some = true; }
         if (some && GetTickCount64() - shown > 5000) { publish(); shown = GetTickCount64(); some = false; }
         if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }
     }
+    nears = 0;
     if (some) publish();
     if (unsaved) save();
     free(todo);
@@ -347,18 +380,18 @@ static void look_through(int what)
     shelf_free(row);
     if (!stop) samples_tidy(s);
     /* ponytail: three songs speak for an album without tempo tags; all of them if that ever sorts badly. */
-    for (int i = 0; i < s->n && !stop; i++) {
-        if (s->a[i].bpm) continue;
-        for (int j = 0; j < s->a[i].n && j < 3 && !stop; j++) {
+    for (int i = 0; i <= s->n && !stop; i++) {
+        for (int j = 0; i < s->n && !s->a[i].bpm && j < s->a[i].n && j < 3; j++) {
             const song *g = s->a[i].songs[j];
-            if (g->heard || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-            swprintf(t, N(t), L"Finding tempos, %d of %d", i + 1, s->n); doing(t);
-            hear(g);
-            unsaved = some = true;
+            if (!g->heard && GetFileAttributesW(wide(g->path, w, N(w))) != INVALID_FILE_ATTRIBUTES) hear(g, i + 1);
         }
-        if (some && GetTickCount64() - shown > 5000) { publish(); shown = GetTickCount64(); some = false; }
+        if (!nears || (i < s->n && nears < batch)) continue;
+        hear_batch(L"Finding tempos", s->n);
+        some = true;
+        if (GetTickCount64() - shown > BATCH_MS / 2) { publish(); shown = GetTickCount64(); some = false; }
         if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }
     }
+    nears = 0;   /* stopped before they were heard */
     if (some) publish();
     if (unsaved) save();
     listen_for_keys(s);
@@ -381,7 +414,9 @@ static DWORD WINAPI library(void *arg)
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
     for (;;) {
+        SetEvent(rests);
         bool told = WaitForSingleObject(wake, due ? 15000 : INFINITE) == WAIT_OBJECT_0;
+        ResetEvent(rests);
         int what = 0;
         EnterCriticalSection(&mu);
         job *j = jobs;
@@ -430,6 +465,8 @@ void library_start(void)
 {
     InitializeCriticalSection(&mu);
     wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    rests = CreateEventW(NULL, TRUE, FALSE, NULL);
     HANDLE t = CreateThread(NULL, 0, library, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
+void library_end(void) { InterlockedExchange(&stop, 1); WaitForSingleObject(rests, 3000); }   /* what was found since the last save goes in */

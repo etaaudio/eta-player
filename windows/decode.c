@@ -240,6 +240,26 @@ int decode_check(const wchar_t *from, const wchar_t *to)
     return mf_decode(from, to, NULL, 0) ? 0 : 1;
 }
 
+/* Reads the part of the file with that minute, only so that Windows has it in memory: one file after the other, in one go, so that a hard disk need not jump between the songs that are heard side by side. */
+static void fetch(const wchar_t *path, double seconds)
+{
+    static SRWLOCK disk = SRWLOCK_INIT;
+    enum { PIECE = 1 << 20 };
+    LARGE_INTEGER size, at;
+    DWORD got;
+    char *b = malloc(PIECE);
+    AcquireSRWLockExclusive(&disk);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (b && h != INVALID_HANDLE_VALUE && seconds > 0 && GetFileSizeEx(h, &size)) {
+        double left = fmin((double)size.QuadPart * fmin(1, 62 / seconds), 1e8);
+        at.QuadPart = (LONGLONG)((double)size.QuadPart * fmax(0, fmin(seconds / 4, seconds - 60)) / seconds);
+        if (SetFilePointerEx(h, at, NULL, FILE_BEGIN)) while (left > 0 && ReadFile(h, b, (DWORD)fmin(left, PIECE), &got, NULL) && got) left -= got;
+    }
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    ReleaseSRWLockExclusive(&disk);
+    free(b);
+}
+
 /* A minute of the song from its first quarter on, mono at 22050 Hz, for its tempo and its key. Windows can't read DSF, DFF and AIFF. */
 void listen_to(const char *path, double seconds, double *bpm, int *key)
 {
@@ -253,6 +273,7 @@ void listen_to(const char *path, double seconds, double *bpm, int *key)
     double sum = 0, part = 0;
     int n = 0, in = 0;
     float *x = malloc(MOST * sizeof *x);
+    if (x) fetch(wide(path, w, N(w)), seconds);
     if (!x || FAILED(MFCreateSourceReaderFromURL(wide(path, w, N(w)), NULL, &r))) { free(x); return; }
     if (FAILED(MFCreateMediaType(&t))) goto out;
     IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
