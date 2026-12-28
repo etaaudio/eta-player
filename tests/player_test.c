@@ -217,9 +217,25 @@ static void small_player(void)
     check(ends && !IsWindowVisible(FindWindowW(MAIN, NULL)), "started again, the small player stays the only window");
     PostMessageW(FindWindowW(L"EtaSmallPlayer", NULL), WM_CLOSE, 0, 0); UNTIL(IsWindowVisible(FindWindowW(MAIN, NULL)));
 }
-static void tidy_up(void)
+static bool some_away(void)   /* as the menu has it */
+{
+    press(MAIN, L"Music folders"); UNTIL(there(MENU, L"Remove from Library"));
+    bool is = there(MENU, L"Remove from Library (some");
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
+    return is;
+}
+static void look(void) { press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files"); }
+static void folders(void)
 {
     press(MAIN, L"Library");
+    UNTIL(library_has("\t2\t-1\t0\n"));   /* it has looked for their keys too: nothing else is new afterwards */
+    UNTIL(!rename("Music", "Away")); look();
+    bool away = UNTIL(some_away());
+    UNTIL(!rename("Away", "Music")); look();
+    check(away && UNTIL(!some_away()), "a folder that is back can be read");
+}
+static void tidy_up(void)
+{
     press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
     press(TIDY, L"Undo Last Move"); UNTIL(box()); answer(IDOK);
     UNTIL(!access("Music\\back.wav", 0));
@@ -254,6 +270,8 @@ int main(int argc, char **argv)
     if (!CopyFileA(exe, "eta-player.exe", FALSE) || !CopyFileA(self, "eta-meta.exe", FALSE)) { puts("can't copy the player"); return 2; }
     static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
     for (int i = 1; i <= 9; i++) { snprintf(n, sizeof n, "Music\\Song %d.wav", i); put(n, wav, sizeof wav); snprintf(t + strlen(t), sizeof t - strlen(t), "%s\\%s\r\n", dir, n); }
+    static const char red[] = "\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\xda\x63\xb8\xa0\xa0\x00\x00\x02\xd4\x01\x11\xf2\xa2\x0c\xfa\x00\x00\x00\x00IEND\xae\x42`\x82";   /* a PNG of one dot */
+    put("Music\\cover.png", red, sizeof red - 1);
     put("Music\\away.txt", wav, sizeof wav); put("ETA\\decoded\\0.wav.1.tmp", wav, sizeof wav);
     put("ETA\\playlist.txt", t, strlen(t));
     snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
@@ -269,7 +287,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
