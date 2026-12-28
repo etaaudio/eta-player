@@ -48,7 +48,7 @@ static _Atomic uint32_t only;   /* the user's sample rate: nothing else is asked
 static bool barred(uint32_t rate) { return only && !conv_is_dsd(only) && rate != only; }
 static _Atomic int modulator;   /* how DSD is made: BAE_SDM_STANDARD or BAE_SDM_PRECISION */
 static _Atomic bool fed;        /* crossfeed, */
-static conv_feed cross;        /* like this; `turn` guards it */
+static eta_feed cross;        /* like this; `turn` guards it */
 static _Atomic uint32_t to_rate, to_dsd; static _Atomic int to_bits;   /* for the window; 0: nothing is converted */
 static _Atomic bool whole;     /* C.whole: at full volume it is as it was */
 
@@ -111,7 +111,7 @@ static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
     eta_phys p;
     uint32_t r, k = 0;
     pthread_mutex_lock(&turn);
-    C.fed = fed; C.feed = cross;
+    C.cross.on = fed; C.cross.feed = cross;
     if (player_want(&p, &r) && p == S.p && r == S.rate && !dop_due()) { k = player_read(b, n); if (dop_due()) k = conv_before_dop(b, k); }
     S.other = player_want(&p, &r) && (p != S.p || r != S.rate || dop_due());
     pthread_mutex_unlock(&turn);
@@ -431,13 +431,13 @@ static void *answers(void *arg)
         else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
-            conv_feed f;
-            bool on = sscanf(line + 10, "%lf %lf %lf", &f.db, &f.hz, &f.us) == 3 && f.db >= 0 && f.db <= 200 && f.hz >= 0 && f.hz <= 20000 && f.us >= 0 && f.us <= 700;
+            eta_feed f;
+            bool on, known = eta_feed_parse(line + 10, &on, &f);
             pthread_mutex_lock(&turn);
             if (on) cross = f;
             fed = on;
             pthread_mutex_unlock(&turn);
-            strcpy(r, on || !strcmp(line + 10, "off") ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"crossfeed: off, or dB, Hz and microseconds\"}");
+            strcpy(r, known ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"crossfeed: off, or dB, Hz and microseconds\"}");
         }
         else {
             if (!strncmp(line, "play files ", 11)) freed = false;   /* played again before it was given back: it stays */

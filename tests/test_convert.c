@@ -175,14 +175,14 @@ int main(void)
 
     /* crossfeed: as much as asked, on the other side; softer in the highs and later; off, every sample as it was */
     for (int turn = 0; turn < 4; turn++) {
-        static const conv_feed F[4] = { { 6, 700, 280 }, { 6, 700, 280 }, { 0, 0, 0 }, { 0, 0, 0 } };
+        static const eta_feed F[4] = { { 6, 700, 280 }, { 6, 700, 280 }, { 0, 0, 0 }, { 0, 0, 0 } };
         double f = turn == 1 ? 7000 : 100;
         enum { N = 48128 };
         static double y[2][N];
         uint8_t o[CONV_PIECE * 6];
         conv d;
         assert(conv_open(&d, ETA_PHYS_S24_3, 48000, ETA_PHYS_S24_3, 48000));
-        d.fed = turn < 3; d.feed = F[turn];
+        d.cross.on = turn < 3; d.cross.feed = F[turn];
         for (uint32_t at = 0; at < N; at += CONV_PIECE) {
             for (uint32_t i = 0; i < CONV_PIECE; i++) { put(d.raw + 6 * i, ETA_PHYS_S24_3, 0.5 * sin(2 * PI * f * (at + i) / 48000)); put(d.raw + 6 * i + 3, ETA_PHYS_S24_3, 0); }
             conv_run(&d, d.raw, conv_need(&d, CONV_PIECE), o, CONV_PIECE, 1);
@@ -194,7 +194,7 @@ int main(void)
         if (turn == 0) assert(fabs(other - l + 6) < 0.15);
         if (turn == 1) assert(other - l < -25);
         if (turn == 2) assert(fabs(l + 6.02) < 0.01 && fabs(other + 6.02) < 0.01);
-        if (turn == 3) { d.fed = true; d.feed = F[0]; double most = 0, was = 0;   /* switched on in the middle: no click */
+        if (turn == 3) { d.cross.on = true; d.cross.feed = F[0]; double most = 0, was = 0;   /* switched on in the middle: no click */
             for (uint32_t at = 0; at < 8; at++) {
                 for (uint32_t i = 0; i < CONV_PIECE; i++) for (int e = 0; e < 2; e++) put(d.raw + 6 * i + 3 * e, ETA_PHYS_S24_3, e ? 0 : 0.5);
                 conv_run(&d, d.raw, conv_need(&d, CONV_PIECE), o, CONV_PIECE, 1);
@@ -202,6 +202,26 @@ int main(void)
             }
             assert(most < 0.002 && was > 0.1); }
         conv_close(&d);
+    }
+
+    /* a sender's crossfeed (eta_shape) is this one, sample by sample */
+    static const eta_phys Q[2][2] = { { ETA_PHYS_S16, ETA_PHYS_S24_3 }, { ETA_PHYS_S24_3, ETA_PHYS_S24_3 } };
+    for (int i = 0; i < 2; i++) {
+        conv c;
+        static eta_shape s;
+        static uint8_t in[CONV_PIECE * 6], a[CONV_PIECE * 6], b[CONV_PIECE * 6];
+        eta_feed f = { 4.5, 700, 280 };
+        uint32_t w = frame_bytes(Q[i][0]) / 2, r = 1;
+        assert(conv_open(&c, Q[i][0], 96000, Q[i][1], 96000));
+        memset(&s, 0, sizeof s);
+        for (int turn = 0; turn < 30; turn++) {
+            c.cross.on = s.cross.on = turn % 10 < 7;   /* on from the start; off and on again */
+            c.cross.feed = s.cross.feed = f;
+            for (uint32_t k = 0; k < 2 * CONV_PIECE; k++) put(in + k * w, Q[i][0], turn > 12 && turn < 16 ? 0 : (double)((r = r * 1664525 + 1013904223) >> 8) / 8388608 - 1);
+            conv_run(&c, in, CONV_PIECE, a, CONV_PIECE, 1);
+            assert(!eta_shape_run(&s, Q[i][0], ETA_FMT_S24_3LE, 96000, in, b, CONV_PIECE) && !memcmp(a, b, sizeof a));
+        }
+        conv_close(&c);
     }
 
     puts("ok   convert: fewer bits with dither, silence stays silent, and the loudest stays whole");

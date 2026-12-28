@@ -37,6 +37,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
+| Crossfeed for headphones on a receiver | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
 | Small player | yes | yes |

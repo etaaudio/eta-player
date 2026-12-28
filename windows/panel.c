@@ -405,6 +405,23 @@ static float setting_row(view *v, float x, float y, float w, wchar_t code, const
     return y + 36;
 }
 
+/* Crossfeed: eta-send keeps whether a receiver's is on. */
+static bool crossed(void)
+{
+    char s[40];
+    if (out_here) return setting(L"convert", 1) && out_feed() > 0;
+    return jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off");
+}
+static float cross_rows(view *v, float x, float y, float w)
+{
+    bool cross = crossed();
+    spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
+    tile(v, x, y + 3, 0xE7F6);
+    text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
+    switch_box(v, x + w - 34, y + 6, cross);
+    return cross ? setting_row(v, x, y + 36, w, 0xE7F6, L"Kind", FEEDS[abs(out_feed()) - 1], R_CROSSKIND) : y + 36;
+}
+
 static float expert(view *v, float x, float y, float w)
 {
     wchar_t t[200], u[100];
@@ -569,14 +586,7 @@ static float inside(view *v, float x, float y, float w)
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
-        bool cross = conv && out_feed() > 0;
-        spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
-        tile(v, x, y + 3, 0xE7F6);
-        text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
-        switch_box(v, x + w - 34, y + 6, cross);
-        y += 36;
-        if (cross) y = setting_row(v, x, y, w, 0xE7F6, L"Kind", FEEDS[out_feed() - 1], R_CROSSKIND);
-        y += 12;
+        y = cross_rows(v, x, y, w) + 12;
         if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -601,6 +611,7 @@ static float inside(view *v, float x, float y, float w)
     if (switched[0]) y = warn(v, x, y, w, switched, orange(), false);
     if (notice[0]) y = warn(v, x, y, w, notice, orange(), false);
     y += 8;
+    if (can && jfind(status_j, "crossfeed")) y = cross_rows(v, x, y, w) + 8;
     if (details) y = expert(v, x, y, w);
     if (details || now.lost || updating) y = receiver_rows(v, x, y, w);
     return y;
@@ -860,16 +871,15 @@ void panel_click(view *v, int id, int arg)
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_CROSS: {
-        int f = out_feed();
-        bool on = f < 0 || !setting(L"convert", 1);
-        out_set_feed(on == (f > 0) ? f : -f);
-        if (on) converts();
+        bool on = !crossed();
+        out_set_feed(on ? abs(out_feed()) : -abs(out_feed()));
+        if (on && out_here) converts();
         run("%s", out_feed_words());
         break;
     }
     case R_CROSSKIND: {
         int ids[4], r;
-        for (int i = 0; i < 4; i++) ids[i] = out_feed() == i + 1 ? -i - 1 : i + 1;
+        for (int i = 0; i < 4; i++) ids[i] = abs(out_feed()) == i + 1 ? -i - 1 : i + 1;
         if ((r = menu(win, FEEDS, ids, 4))) { out_set_feed(r); run("%s", out_feed_words()); }
         break;
     }
