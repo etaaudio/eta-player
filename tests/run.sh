@@ -14,6 +14,12 @@ $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender
 echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
+echo "== a build that warns is refused"
+refused() { if "$@" > "$OUT/refused" 2>&1; then echo "FAIL: not refused: $*"; exit 1; fi; }
+sh tests/quiet.sh echo "no warnings" > /dev/null
+refused sh tests/quiet.sh sh -c 'echo "a.swift:1:1: warning: x" >&2'; refused sh tests/quiet.sh echo "etad: replacing existing signature"
+refused sh tests/quiet.sh sh -c 'exit 3'
+echo "ok   refused"
 # The tests that do need Windows, as GitHub's compiler there reads them: with _UCRT it also refuses text that may be cut off. First one it has to refuse.
 echo "== the tests for Windows compile"
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then

@@ -106,8 +106,8 @@ struct Press: Codable {
     var song: String?   // with `pick`: this one of the Music app's list `id`, at place `at`
 }
 
-/// A connection that carries lines of JSON. Everything on the main queue.
-final class Wire<In: Decodable> {
+/// A connection that carries lines of JSON. Everything on the main queue: that is why it may be passed on (Sendable), which Swift can't see by itself.
+final class Wire<In: Decodable>: @unchecked Sendable {
     let c: NWConnection
     var got: (In) -> Void = { _ in }, state: (NWConnection.State) -> Void = { _ in }
     private var rest = Data(), most: Int

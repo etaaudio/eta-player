@@ -350,7 +350,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             await last?.value
             if before == nil { _ = ask("play stop") }
             Here.shared.choose(d)
-            await MainActor.run { self.poll() }
+            await MainActor.run { _ = self.poll() }
         }
     }
 

@@ -50,11 +50,12 @@ final class MusicApp: @unchecked Sendable {
     func press(_ k: Press.Key, at: Double?) {
         guard let app, running || k == .play else { return }
         let playing = read()?.playing ?? false
+        func tell(_ s: String) { app.perform(NSSelectorFromString(s)) }   // Music's own words, which Swift can't know
         switch k {
-        case .play: if !playing { app.perform(Selector(("playpause"))) }   // Music has no plain "resume"; it opens by itself
-        case .pause: if playing { app.perform(Selector(("pause"))) }
-        case .next: app.perform(Selector(("nextTrack")))
-        case .previous: app.perform(Selector(("backTrack")))   // the start of the song first, as everywhere
+        case .play: if !playing { tell("playpause") }   // Music has no plain "resume"; it opens by itself
+        case .pause: if playing { tell("pause") }
+        case .next: tell("nextTrack")
+        case .previous: tell("backTrack")   // the start of the song first, as everywhere
         case .seek: if let at, at.isFinite, at >= 0 { app.setValue(at, forKey: "playerPosition") }
         default: break
         }
