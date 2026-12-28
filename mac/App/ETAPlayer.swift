@@ -425,7 +425,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1124, minHeight: 560)
+        .frame(minWidth: 1188, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -515,10 +515,11 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         ToolbarItem(placement: .primaryAction) {   // by itself: its glass grows into the field
-            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 724 : 364) - (panel ? 440 : 220))
+            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 788 : 428) - (panel ? 440 : 220))
                 .background { End(open: finding) { fieldEnd = $0 } }
         }
-        if #available(macOS 26, *), !panel || width > 1184 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
+        if #available(macOS 26, *), !panel || width > 1248 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
+        ToolbarItem(placement: .primaryAction) { ModesSwitch(p: p) }
         ToolbarItem(placement: .primaryAction) { CrossfeedButton(p: p) }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough

@@ -271,6 +271,31 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(said == ["play feed 6.000 700 280"], "a receiver's is said to the service, once: \(said)")
         try await Task.sleep(for: .milliseconds(2200))
         check(!there.wrappedValue.on, "and then what the service says counts")
+
+        // The switch in the bar: crossfeed, dither and the DSD mode together, and off, as ETA is when it is new.
+        let chosen = ["modes dither", "modes dsd", "modes dsd x", "rates"]
+        for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
+        var asks = Set<String>()
+        away.ask = { if $0 != "status", $0 != "peers", $0 != "interfaces" { asks.insert($0) }; return ["ok": true] }
+        away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]
+        let cross = Crossfeed.shared
+        check(!cross.modes(away), "the modes are off at first")
+        cross.setModes(away, true)
+        check(cross.modes(away), "on at once")
+        try await Task.sleep(for: .milliseconds(400))
+        check(asks == ["play feed 6.000 700 280", "dither on"], "on: crossfeed and dither: \(asks)")
+        away.status = ["crossfeed": "6 700 280", "dither": "on", "dsd": "dop"]; asks = []
+        cross.setModes(away, false)
+        try await Task.sleep(for: .milliseconds(400))
+        check(asks == ["play feed off", "dither auto", "dsd auto"], "off: all as when new: \(asks)")
+        away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]; asks = []
+        cross.setModes(away, true)
+        try await Task.sleep(for: .milliseconds(400))
+        check(asks == ["play feed 6.000 700 280", "dither on", "dsd dop"], "on again: the DSD mode chosen before: \(asks)")
+        try await Task.sleep(for: .milliseconds(2200))
+        away.status = ["crossfeed": "off", "dither": "on", "dsd": "auto"]
+        check(cross.modes(away), "dither alone counts as on")
+
         UserDefaults.standard.set(false, forKey: "convert"); Here.shared.choose(.init(id: "x", name: "My DAC"))
         let ours = Player(); ours.ask = { _ in ["ok": true] }
         let own = Crossfeed.shared.of(ours)
@@ -279,7 +304,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(own.wrappedValue.on && Feed.of("x").on && UserDefaults.standard.bool(forKey: "convert"), "its first click counts, and turns on Convert When Needed")
         own.wrappedValue.on = false
         check(!own.wrappedValue.on && !Feed.of("x").on, "and off again")
+        UserDefaults.standard.set(["x": 128], forKey: "rates")
+        check(cross.modes(ours), "an output's DSD counts as on")
+        cross.setModes(ours, false); try await Task.sleep(for: .milliseconds(300))
+        check(Here.rate("x") == 0 && UserDefaults.standard.bool(forKey: "convert"), "off: its own sample rate, and Convert When Needed stays")
+        cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
+        check((UserDefaults.standard.dictionary(forKey: "rates") as? [String: Int])?["x"] == 128 && cross.of(ours).wrappedValue.on, "on: DSD and crossfeed are back")
         Here.shared.choose(nil)
-        for k in ["convert", "crossfeed x", "crossfeed receiver"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["convert", "crossfeed x", "crossfeed receiver"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

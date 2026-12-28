@@ -10,6 +10,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     static let shared = Crossfeed()
     @Published private var feed = Feed()
     @Published private var asked: Bool?   // of a receiver, until ETA's service says the same
+    @Published private var askedModes: Bool?   // the switch in the bar, as long
     @Published var open = false
     private var id = ""
     private var last: Task<Void, Never>?
@@ -20,13 +21,14 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
         let id = p.here?.id ?? "receiver"
         return Binding(get: {
             var f = id == self.id ? self.feed : Feed.of(id)
-            f.on = p.here == nil ? self.asked ?? (p.status["crossfeed"] as? String ?? "off" != "off") : f.on && UserDefaults.standard.object(forKey: "convert") as? Bool ?? true
+            f.on = p.here == nil ? self.asked ?? (p.status["crossfeed"] as? String ?? "off" != "off") : f.on && self.converts
             return f
         }, set: { f in
+            self.askedModes = nil
             self.id = id; self.feed = f; f.keep(id)
             self.last?.cancel(); self.asked = nil
             if p.here != nil {
-                let converts = UserDefaults.standard.object(forKey: "convert") as? Bool ?? true
+                let converts = self.converts
                 if f.on, !converts { UserDefaults.standard.set(true, forKey: "convert") }
                 Task.detached { if f.on, !converts { Here.shared.convert(true) }; Here.shared.crossfeed() }
                 return
@@ -38,6 +40,51 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
                 try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { self.asked = nil }
             }
         })
+    }
+
+    private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
+
+    /// The switch in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
+    func modes(_ p: Player) -> Bool {
+        if let askedModes { return askedModes }
+        if of(p).wrappedValue.on { return true }
+        if let id = p.here?.id { return converts && Self.dsd(id) > 0 }
+        return p.status["dither"] as? String == "on" || !["auto", ""].contains(p.status["dsd"] as? String ?? "")
+    }
+    private static func dsd(_ id: String) -> Int { let r = (UserDefaults.standard.dictionary(forKey: "rates") ?? [:])[id] as? Int ?? 0; return r < 1000 ? r : 0 }   // 64, 128, 256: DSD; else a sample rate
+
+    /// Off, what was chosen is kept for the next time.
+    func setModes(_ p: Player, _ on: Bool) {
+        let d = UserDefaults.standard, feed = of(p)
+        if feed.wrappedValue.on != on { feed.wrappedValue.on = on }
+        if let id = p.here?.id {
+            let r = on ? d.integer(forKey: "modes dsd \(id)") : Self.dsd(id)
+            if !on { d.set(r, forKey: "modes dsd \(id)") }
+            if r > 0 { Task.detached { Here.shared.rate(on ? r : 0) } }
+        } else {
+            for (what, first) in [("dither", "on"), ("dsd", "auto")] {
+                guard let now = p.status[what] as? String else { continue }
+                if !on { d.set(now, forKey: "modes \(what)") }
+                let to = on ? d.string(forKey: "modes \(what)") ?? first : "auto"
+                if to != now { p.run("\(what) \(to)") }
+            }
+        }
+        askedModes = on
+        Task { try? await Task.sleep(for: .seconds(2)); if askedModes == on { askedModes = nil } }
+    }
+}
+
+/// One switch in the bar, as in Lyte: macOS's own glass while it is off, Lyte's green while it is on.
+struct ModesSwitch: View {
+    @ObservedObject var p: Player
+    @ObservedObject private var c = Crossfeed.shared
+    @AppStorage("convert") private var convert = true   // drawn again when it changes
+
+    var body: some View {
+        let on = c.modes(p)
+        Toggle("Sound Modes", isOn: Binding(get: { on }, set: { c.setModes(p, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Color(red: 0.125, green: 0.702, blue: 0.49)).padding(.horizontal, 6)
+            .disabled(p.here == nil && !(p.status["crossfeed"] is String))
+            .help(on ? "Sound modes are on: crossfeed, dither and your DSD mode" : "Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode")
     }
 }
 
