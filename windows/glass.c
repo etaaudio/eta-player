@@ -37,6 +37,7 @@ static void place(pane *p, float need)
     SetWindowPos(p->v.h, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
     p->tall = need;
 }
+bool pane_open(void) { return front; }   /* a second click on a slow list, or something else meanwhile: no menu on top of it */
 static bool is_pane(HWND h) { for (pane *p = front; p; p = p->under) if (p->v.h == h) return true; return false; }
 
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)

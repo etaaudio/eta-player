@@ -126,6 +126,7 @@ bool is_music(const char *path);
 bool lossy(const song *s);
 bool playable(const song *s);
 void decode_start(void);
+bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
 void play_files(const char *const *paths, int n, int start);
 int  decode_check(const wchar_t *from, const wchar_t *to);
@@ -164,6 +165,7 @@ void covers_draw(view *v, box b, float below);       /* below: how much of its e
 bool covers_order(view *v, float x, float y, float right);
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
+void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */
 bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
 bool covers_turn(view *v, int id, int step);         /* the arrow keys on the colour wheel and the switch for the order; false: it is neither */
@@ -262,5 +264,6 @@ struct pane {
 int  pane_run(pane *p);                              /* until pane_close, whose result it returns; 0: a click beside it, or Esc */
 void pane_close(pane *p, int result);
 int  menu_at(HWND h, POINT p, const wchar_t *const *items, const int *ids, int n);
+bool pane_open(void);
 
 #endif

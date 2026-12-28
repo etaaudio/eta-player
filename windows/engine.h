@@ -11,5 +11,5 @@ typedef struct engine engine;
 typedef void engine_hears(void *with, char **field, int n, const uint8_t *body, size_t size);
 engine *engine_start(const wchar_t *exe, engine_hears *hears, void *with);   /* Only when the user pressed Start. NULL: it isn't there, so don't show its buttons */
 bool engine_send(engine *e, ...);   /* fields, up to a NULL: engine_send(e, "save", "12", NULL) */
-void engine_end(engine *e);         /* stops what it does, and hears no more; not from hears */
+void *engine_end(engine *e);        /* stops what it does, and hears no more; not from hears. Its process, for you to close: it may still be putting files back */
 #endif

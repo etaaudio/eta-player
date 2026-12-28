@@ -60,6 +60,9 @@ jobs:
       - name: Quick clicks, keys, menus and message boxes in the real window
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/player_test.c -o player_test.exe -lws2_32 -lole32 -loleaut32 -luuid -loleacc -static && ./player_test.exe windows/eta-player.exe
         timeout-minutes: 3
+      - name: The library and Tidy Up in the real windows
+        run: gcc -std=gnu11 -Wall -Wextra -Werror tests/tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static && ./tidy_windows_test.exe windows/eta-player.exe
+        timeout-minutes: 3
 
   macos:
     name: macOS

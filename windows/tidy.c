@@ -1,6 +1,7 @@
 /* Tidy Up Library: a window that lets ETA Meta look through a music folder, shows what it found, and does what the user ticks. ETA Meta is a program of its own
  * (engine.c). It is started by the Start button, by the Open of Album Art and Release Dates, and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT */
 #include "app.h"
+#include "dates.h"
 #include "engine.h"
 #include "../mac/App/cd.h"      /* the disc and the icons are the Mac's own */
 #include "../mac/App/steps.h"
@@ -119,11 +120,25 @@ static item *item_of(int number, bool make)
     items[nitems] = (item){ .number = number, .on = true };
     return &items[nitems++];
 }
+static volatile LONG leaving;   /* ETA Metas that ended in the middle of a change: they may still be putting files back */
+static DWORD WINAPI left(void *process)
+{
+    WaitForSingleObject(process, INFINITE);
+    CloseHandle(process);
+    InterlockedDecrement(&leaving);
+    library_look(LOOK_CHANGED);   /* only now the songs are where they stay */
+    return 0;
+}
 static void engine_stop(void)
 {
     engine *e = eng;
     eng = NULL;
-    engine_end(e);
+    HANDLE p = engine_end(e), t = NULL;
+    if (p && wait_for && (is == DOING || is == UNDOING)) {
+        InterlockedIncrement(&leaving);
+        if ((t = CreateThread(NULL, 0, left, p, 0, NULL))) { CloseHandle(t); p = NULL; } else InterlockedDecrement(&leaving);
+    }
+    if (p) CloseHandle(p);
     MSG m;
     while (PeekMessageW(&m, tidy_win, WM_ANSWER, WM_ANSWER, PM_REMOVE)) answer_free((answer *)m.lParam);
     wait_for = 0;
@@ -148,7 +163,7 @@ static void finish(const wchar_t *title, const wchar_t *more)
     items_free();
     wcscpy(head, title); lstrcpynW(count, more, N(count));
     enter(IDLE);
-    if (moved_any) library_look(LOOK_CHANGED);   /* the library has to know where its songs are now */
+    if (moved_any && !leaving) library_look(LOOK_CHANGED);   /* the library has to know where its songs are now */
     moved_any = false;
 }
 static bool step_online(int i) { return i == FIX || i == COVERS; }
@@ -173,11 +188,14 @@ static void next_step(bool skip)
     enter(LOOKING);
 }
 static HANDLE looking;   /* look_in_engine, while it may still read */
+static void looked(void) { if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; } }
 static void addon_off(const wchar_t *why);
 static engine *start_engine(bool own)   /* own: the player's, if it has one */
 {
     wchar_t p[LONG_PATH];
-    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); looking = NULL; }
+    for (int i = 0; leaving && i < 20; i++) Sleep(50);
+    if (leaving) { wcscpy(note, L"ETA Meta is still finishing the last change. Try again in a moment."); return NULL; }   /* two would move the same files */
+    looked();
     addon_runs = use_addon && addon_there() && !(own && is_file(own_exe()));
     greeted = false;
     engine *e = engine_start(addon_runs ? addon_exe(p) : own_exe(), hears, NULL);
@@ -246,6 +264,7 @@ static void start(void)
 {
     if (eng) return;
     bool any = false;
+    looked();
     for (int i = 0; i < STEPS; i++) { any |= on[i] && step_there(i); result[i][0] = 0; }
     note[0] = 0;
     if (!folder[0]) { wcscpy(head, L"First, choose a folder"); again(); return; }
@@ -360,7 +379,7 @@ static void choices_free(void)
 }
 static void art_free(void)
 {
-    if (!page && !edits[0]) return;
+    if (!page && !edits[FIND] && !edits[ARTIST]) return;
     page = NO_ART;
     choices_free(); arts_free(&arts, &narts); arts_free(&coming, &ncoming);
     free(row);
@@ -437,7 +456,7 @@ static void to_grid(void)
 static void to_album(int i)
 {
     char n[16];
-    if (i < 0 || i >= narts || is == DOING || loading) return;
+    if (i < 0 || i >= narts || is == DOING || loading || unfinished) return;
     if (page == GRID) grid_at = scrolled;
     art_stop();
     other = wait_for;
@@ -452,11 +471,12 @@ static void to_album(int i)
     wcscpy(count, L"Looking on this computer");
     enter(LOOKING);
 }
+static bool can_search(void) { return (local_there || is == IDLE) && is != DOING && !loading && !unfinished; }   /* IDLE: a cover was used before all of this computer's were there */
 static void search_online(void)
 {
     wchar_t w[300];
     char a[900], t[900], n[16];
-    if (page != ALBUM || is == DOING || loading || !local_there || !tidy_online()) return;
+    if (page != ALBUM || !can_search() || !tidy_online()) return;
     GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
     GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
     if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
@@ -531,7 +551,7 @@ static void own_picture(const wchar_t *path)
 {
     own_file *o = page == ALBUM && is != DOING && !loading ? calloc(1, sizeof *o) : NULL;
     if (!o) return;
-    o->to = tidy_win; o->turn = album_turn;
+    o->to = tidy_win; o->turn = ++album_turn;   /* the last file counts, not the one that is read last */
     lstrcpynW(o->path, path, N(o->path));
     HANDLE t = CreateThread(NULL, 0, read_own, o, 0, NULL);
     if (t) CloseHandle(t); else free(o);
@@ -800,8 +820,6 @@ static void art_open(void)
 
 /* When each album first came out. ETA Meta is asked for one album after the other, so that it can be stopped anywhere and go on from there. What it found is kept in dates.txt
  * until its date is in the songs. */
-typedef struct { char *key; char year[8], date[12], by[16], look[80], says[2][16], link[200]; long long at; wchar_t name[160], artist[150], title[150]; bool on, saved; } first_out;   /* year: the one in the tags then. date "": nothing was found. by: whose date it is; says: MusicBrainz' and Discogs'. at: when, in seconds since 1970. artist, title: what was asked for. link: the page at Discogs */
-typedef struct { int number; char *folder, *key, *plain; wchar_t year[8], artist[150], title[150], says[400]; float long_; first_out *got; bool untitled, busy, saved, trouble; } dated;   /* says: below its name; long_: in one line */
 typedef struct { char *key; wchar_t title[150]; } undoable;
 enum { D_NONE, D_SEARCH, D_ONE, D_SAVE, D_UNDO, BUSY_MOST = 5, NOT_FOUND_FOR = 30 * 86400, DISCOGS_FOR = 5 * 3600 };   /* seconds */
 static const struct { const char *word; const wchar_t *text; } MARK[] = { { "sources", L"The two sources disagree" }, { "compilation", L"Compilation" }, { "live", L"Live album" }, { "match", L"Not a sure match" },
@@ -972,9 +990,7 @@ static void answers_age(void)   /* after some hours only what MusicBrainz said i
         if (!g || g->saved || (!is_date(g->says[1]) && !g->link[0]) || (now_ - g->at < DISCOGS_FOR && g->at < now_ + 60)) continue;
         strcpy(g->says[1], "old"); g->link[0] = 0;
         if (strcmp(g->by, "discogs")) continue;
-        for (int k = 0; k < nds; k++) if (ds[k].got == g) ds[k].got = NULL;
-        free(g);
-        answers.v[i] = NULL;
+        answer_drop(&answers.v[i], ds, nds);
     }
 }
 
@@ -1038,7 +1054,6 @@ static const wchar_t *lasts(double s)
     return n < 90 ? F(L"%d second%ls", n, n == 1 ? L"" : L"s") : m < 90 ? F(L"%d minutes", m) : F(L"%d hour%ls %d minute%ls", m / 60, m < 120 ? L"" : L"s", m % 60, m % 60 == 1 ? L"" : L"s");
 }
 static const wchar_t *d_name(const dated *a) { const char *cut = strrchr(a->folder, '/'); return a->title[0] ? a->title : W(cut ? cut + 1 : a->folder); }
-static bool can_save(const dated *a) { return a->got && a->got->date[0] && !a->saved; }
 static bool to_search(const dated *a)   /* what wasn't found is asked for again after a while: the services learn */
 {
     long long now_ = (long long)time(NULL);
@@ -1149,7 +1164,7 @@ static void d_search_one(void)   /* the open one, with what is typed there */
 {
     wchar_t w[300];
     char a[900], t[900], n[16];
-    if (is != IDLE || d_open < 0) return;
+    if (is != IDLE || d_open < 0 || !can_ask(&ds[d_open])) return;
     GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
     GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
     if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
@@ -1309,7 +1324,7 @@ static void dates_hear(answer *a)
         snprintf(u, sizeof u, "%.2200s\x1f%.800s\x1f%.800s", f[7], f[6], f[5]);
         void **v = map_at(&answers, u, false);
         first_out *g = v ? *v : NULL;
-        if (g && !g->saved && (has || strcmp(g->year, f[2]))) { free(g); *v = g = NULL; answers_new = true; }   /* it has a date from elsewhere, or is another edition now */
+        if (g && !g->saved && (has || strcmp(g->year, f[2]))) { answer_drop(v, ds, nds); g = NULL; answers_new = true; }   /* it has a date from elsewhere, or is another edition now */
         if (!none) { have += has; cannot += !has; cut_have |= has && cut_key && !strcmp(cut_key, u); return; }
         if (g) g->saved = false;   /* it was, but isn't any more */
         if (nds_coming % 256 == 0) { dated *p = realloc(ds_coming, (size_t)(nds_coming + 256) * sizeof *p); if (!p) return; ds_coming = p; }
@@ -1663,8 +1678,8 @@ static void key_draw(view *v, box b)
     button(v, at(x, y + 110, 150, 28), T_KEY_WEB, L"Open discogs.com", false);
     text(v, at(x, y + 156, w, 20), L"2.  Copy the token and paste it here.", 13, MEDIUM, LEFT, fg(1));
     edit_draw(v, at(x, y + 182, w, 34), T_KEY_FIELD, L"Discogs token", key_edit);
-    button(v, at(x, y + 230, 90, 32), T_KEY_SAVE, L"Save", true);
-    if (key_there) button(v, at(x + 100, y + 230, 110, 32), T_KEY_REMOVE, L"Remove Key", false);
+    button_if(v, at(x, y + 230, 90, 32), T_KEY_SAVE, L"Save", true, key_is != K_ASKING);
+    if (key_there) button_if(v, at(x + 100, y + 230, 110, 32), T_KEY_REMOVE, L"Remove Key", false, key_is != K_ASKING);
     button(v, at(x + w - 80, y + 230, 80, 32), T_KEY_BACK, L"Back", false);
     text(v, at(x, y + 276, w, 20), SAYS[key_is], 13, MEDIUM, LEFT, bad ? warn() : fg(1));
     para(v, x, y + 304, w, L"Windows saves the key with your other passwords. ETA sends it only to Discogs.", 12, REGULAR, LEFT, 2, fg(0.6f));
@@ -1811,7 +1826,7 @@ static void album_draw(view *v, box b)
         text(v, at(x + (f + 8) * (float)i, low, f, 16), i ? L"Album title" : L"Artist", 11, MEDIUM, LEFT, fg(0.7f));
         edit_draw(v, at(x + (f + 8) * (float)i, low + 18, f, 32), T_ARTIST + i, i ? L"Album title" : L"Artist", edits[ARTIST + i]);
     }
-    button_if(v, at(x + w - 118, low + 18, 118, 32), T_SEARCH, L"Search Online", false, local_there && !busy);
+    button_if(v, at(x + w - 118, low + 18, 118, 32), T_SEARCH, L"Search Online", false, can_search());
     para(v, x, low + 58, w, L"Sends this artist and album title to MusicBrainz. Never a file.", 12, REGULAR, LEFT, 2, fg(0.65f));
 }
 static const wchar_t *art_count(void)
@@ -1927,7 +1942,7 @@ static void d_details(view *v, box l, box r)
     float half = (r.w - 8) / 2;
     d_field(v, l, at(r.x, y + 20, half, 30), ARTIST, L"Artist"); d_field(v, l, at(r.x + half + 8, y + 20, half, 30), TITLE, L"Album");
     y += 58;
-    button_if(v, at(r.x, y, 112, 28), T_DASK, g ? L"Search Again" : L"Search", false, is == IDLE);
+    button_if(v, at(r.x, y, 112, 28), T_DASK, g ? L"Search Again" : L"Search", false, is == IDLE && can_ask(a));
     para(v, r.x + 122, y - 1, r.w - 122, D_SENDS, 12, REGULAR, LEFT, 0, fg(0.65f));
 }
 static void dates_draw(view *v, box b)
@@ -2255,7 +2270,7 @@ void tidy_show(void)   /* starts nothing but the window */
     BOOL black = dark;
     DwmSetWindowAttribute(tidy_win, 20, &black, sizeof black);
     T.h = tidy_win;
-    if (looking) { WaitForSingleObject(looking, INFINITE); CloseHandle(looking); }
+    looked();
     looking = CreateThread(NULL, 0, look_in_engine, tidy_win, 0, NULL);
     ShowWindow(tidy_win, SW_SHOW);
 }

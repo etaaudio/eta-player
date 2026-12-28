@@ -713,7 +713,7 @@ static picture *find(const char *song, double changed, bool large)
         if (npics < (int)N(pics) && (p = calloc(1, sizeof *p)) && (p->song = _strdup(song))) { p->changed = changed; p->side = side; p->nas = large; pics[npics++] = p; ReleaseSemaphore(wake[large], 1, NULL); } else { free(p); p = NULL; }
     }
     if (p) p->used = ++tick;
-    if (p && large && p->state == NONE && p->away && GetTickCount64() - p->away > 60000) { p->state = WAITING; ReleaseSemaphore(wake[1], 1, NULL); }   /* is the folder back? */
+    if (p && p->state == NONE && p->away && GetTickCount64() - p->away > 60000) { p->state = WAITING; ReleaseSemaphore(wake[1], 1, NULL); }   /* is the folder back? */
     LeaveCriticalSection(&mu);
     return p;
 }
