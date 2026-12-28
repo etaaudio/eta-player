@@ -59,10 +59,13 @@ jobs:
           path: windows/eta-player.exe
       - name: Lossy songs are marked, for four times their rate, and lossless ones aren't
         run: |
-          mark() { rm -f d.wav; windows/eta-player.exe --decode "$1" d.wav && [ -s d.wav ] && [ "$(tail -c 8 d.wav | head -c 4)" = lssy ]; }
-          for f in tests/lossy/tone.mp3 tests/lossy/tone-aac.m4a tests/tagged.wma; do mark "$f" || { echo "not marked: $f"; exit 1; }; done
-          if mark tests/lossy/tone-alac.m4a || [ ! -s d.wav ]; then echo "marked, or not decoded: ALAC"; exit 1; fi
-          rm d.wav; echo "ok   MP3, AAC, WMA; not ALAC"
+          bad=0
+          for f in lossy:tests/lossy/tone.mp3 lossy:tests/lossy/tone-aac.m4a lossy:tests/tagged.wma lossless:tests/lossy/tone-alac.m4a; do
+            rm -f d.wav; says=$(windows/eta-player.exe --decode "${f#*:}" d.wav | tr -d '\r') || says="$says, not decoded"
+            is=lossless; if [ -s d.wav ] && tail -c 8 d.wav | head -c 4 | grep -q lssy; then is=lossy; fi
+            if [ -s d.wav ] && [ $is = "${f%%:*}" ]; then echo "ok   $f ($says)"; else echo "FAIL: $f: $is ($says)"; bad=1; fi
+          done
+          rm -f d.wav; exit $bad
       - name: Our WMA decoder, to the last bit, and beside Windows' own
         run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" . && mkdir windows-own && ./wma_check.exe -keep windows-own tests/wma/*.wma >/dev/null
       - uses: actions/upload-artifact@v4   # to try it on a PC's own files

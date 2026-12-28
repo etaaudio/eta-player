@@ -83,7 +83,8 @@ static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LON
     if (SUCCEEDED(IMFSourceReader_GetNativeMediaType(r, S, 0, &t))) {
         GUID is = { 0 };
         IMFMediaType_GetGUID(t, &MF_MT_SUBTYPE, &is);
-        exact = is.Data1 == 0x6C61 || is.Data1 == 0x163 || is.Data1 == 0xF1AC || is.Data1 == 1 || is.Data1 == 3;
+        exact = is.Data1 == 0x6C61 || is.Data1 == 0x63616C61 /* "alac", as MP4 has it */ || is.Data1 == 0x163 || is.Data1 == 0xF1AC || is.Data1 == 1 || is.Data1 == 3;
+        if (!gen) printf("%08lx %s\n", (unsigned long)is.Data1, exact ? "lossless" : "lossy");   /* --decode */
         IMFMediaType_Release(t);
     }
     t = NULL;
