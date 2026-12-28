@@ -153,7 +153,7 @@ static CRITICAL_SECTION mu;
 static HANDLE wake;
 static volatile LONG stop;   /* something else is wanted: leave off, the next look goes on */
 static keep K;
-static int nmissing, said_missing;   /* folders with something that can't be listed: in the last look, and as the window has it */
+static int said_missing;   /* how many of `gone` the window knows of */
 static map again;     /* songs to read once more whatever their date says: something wrote into them. The value: NULL once that is done */
 static char **gone;   /* folders that couldn't be listed in the last look */
 static int ngone;
@@ -163,7 +163,7 @@ static bool unsaved;
 static bool anew;     /* everything is to be read again: until a look got through the files and the covers. ponytail: after another order it starts over; a mark at each song if that ever takes too long */
 static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
-void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); free(n->folders); free(n); }
+void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); for (int i = 0; i < n->nmissing; i++) free(n->missing[i]); free(n->folders); free(n->missing); free(n); }
 
 static bool is_gone(const song *s, void *arg) { (void)arg; for (int i = 0; i < ngone; i++) if (path_inside(s->path, gone[i])) return true; return false; }
 static void publish(void)
@@ -172,7 +172,9 @@ static void publish(void)
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
     n->s = shelf_make(&K, is_gone, NULL);
-    n->nmissing = said_missing = nmissing;
+    if (ngone && !(n->missing = calloc((size_t)ngone, sizeof(char *)))) abort();
+    for (int i = 0; i < ngone; i++) n->missing[n->nmissing++] = _strdup(gone[i]);
+    said_missing = ngone;
     if (!PostMessageW(win, WM_APP_SHELF, 0, (LPARAM)n)) news_free(n);
 }
 static void doing(const wchar_t *t) { wchar_t *w = _wcsdup(t); if (w && !PostMessageW(win, WM_APP_DOING, 0, (LPARAM)w)) free(w); }
@@ -313,8 +315,7 @@ static void look_through(int what)
     bool some = false;
     int read = 0;
     if (what) doing(L"Looking for music\u2026");
-    nmissing = 0;
-    for (int i = 0; i < K.nfolders && !stop; i++) { int was = all.nunread; list_folder(&all, wide(K.folders[i], w, N(w)), 0, &stop); nmissing += all.nunread > was; }
+    for (int i = 0; i < K.nfolders && !stop; i++) list_folder(&all, wide(K.folders[i], w, N(w)), 0, &stop);
     for (int i = 0; i < ngone; i++) free(gone[i]);
     free(gone);
     gone = calloc((size_t)all.nunread + 1, sizeof *gone);
@@ -354,7 +355,7 @@ static void look_through(int what)
         map_free(&h.found);
         if (K.songs.n != had) some = unsaved = true;
     }
-    if (some || nmissing || said_missing) publish();
+    if (some || ngone || said_missing) publish();
 
     shelf *s = shelf_parts(&K);
     int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */

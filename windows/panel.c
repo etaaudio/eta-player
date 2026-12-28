@@ -482,7 +482,7 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (to != is) word_to(M[i].w, to);
     }
 }
-/* The sound modes and crossfeed are in the menu of the three dots: the switch, and a glass window over the player. */
+/* The headphones in the bar: a click opens crossfeed's window below them, a double-click switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
@@ -495,91 +495,130 @@ static void feed_send(bool all)
     unsent = false; sent_at = now_s();
     if (crossed()) run("%s", out_feed_words());
 }
-static const struct { const wchar_t *name; int id, from, to, step; glyph kind; } KNOB[5] = { { L"Amount", R_AMOUNT, 10, 150, 5, G_AMOUNT }, { L"Cutoff", R_CUTOFF, 300, 2000, 10, G_CUTOFF }, { L"Delay", R_DELAY, 100, 700, 10, G_DELAY },
-    { L"Resistor", R_RESISTOR, 0, 6, 1, G_RESISTOR }, { L"Source", R_SOURCE, -1, 3, 1, G_SOURCE } };   /* as out_feed_value has them */
-static box knobs[5];
-static void knob_set(int i, int to)   /* moving a preset's slider makes it Custom */
+enum { KNOBS = 5 };
+static const struct { const wchar_t *name; int id, from, to, step; glyph kind; } KNOB[KNOBS] = {   /* as out_feed_value; amount: more to the right */
+    { L"Amount", R_AMOUNT, 150, 10, -5, G_AMOUNT }, { L"Cutoff", R_CUTOFF, 300, 2000, 10, G_CUTOFF }, { L"Delay", R_DELAY, 100, 700, 10, G_DELAY },
+    { L"Resistor", R_RESISTOR, 0, 6, 1, G_RESISTOR }, { L"Source", R_SOURCE, -1, 3, 1, G_SOURCE } };
+static box knobs[KNOBS];
+static void knob_set(int i, int to)
 {
-    int s = KNOB[i].step;
+    int s = abs(KNOB[i].step), lo = KNOB[i].from < KNOB[i].to ? KNOB[i].from : KNOB[i].to, hi = KNOB[i].from + KNOB[i].to - lo;
     to = (int)lround((double)to / s) * s;
-    to = to < KNOB[i].from ? KNOB[i].from : to > KNOB[i].to ? KNOB[i].to : to;
+    to = to < lo ? lo : to > hi ? hi : to;
     if (to == out_feed_value(i)) return;
     out_set_feed_value(i, to);
     unsent = true;
 }
+static float kinds_x, kinds_w;
+static const struct { const wchar_t *name; glyph kind; } FEEDS[] = { { L"Off", G_OFF }, { L"Low", G_LOW }, { L"Medium", G_MEDIUM }, { L"Strong", G_STRONG }, { L"Custom", G_CUSTOM }, { L"Resistor", G_RESISTOR } };
+static int kind_shown(void) { return crossed() ? abs(out_feed()) : 0; }
+/* Off keeps the mode for the next time; any other turns crossfeed on. */
+static void kind_set(int kind) { cross_set(kind ? kind : -abs(out_feed())); }
 static void sound_drag(pane *p, int id, float x)
 {
     (void)p;
-    for (int i = 0; i < 5; i++) {
-        if (id != KNOB[i].id) continue;
-        int by = (int)lroundf((x - knobs[i].x - 9) / (knobs[i].w - 18) * (float)(KNOB[i].to - KNOB[i].from));
-        knob_set(i, i ? KNOB[i].from + by : KNOB[i].to - by);   /* Amount: more to the right */
+    for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) knob_set(i, KNOB[i].from + (int)lroundf((x - knobs[i].x - 10) / (knobs[i].w - 20) * (float)(KNOB[i].to - KNOB[i].from)));
+    if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w); k = (int)FEEDS[k < 0 ? 0 : k > 5 ? 5 : k].kind; if (k != kind_shown()) kind_set(k); }
+}
+/* The Mac's (mac/App/Crossfeed.swift): soft lights in the album's colour, frosted panes on them, and clear glass on those. */
+static void lights(view *v)
+{
+    static const struct { float x, y, turn; } L[] = { { 0.12f, 0.3f, 0 }, { 0.95f, 0.42f, 28 }, { 0.3f, 0.98f, -24 } };
+    enum { STOPS = 12 };
+    float r = 0.31f * v->w, soft = 55, all = r + 2 * soft;
+    for (int i = 0; i < 3; i++) {
+        D2D1_GRADIENT_STOP s[STOPS];
+        ink c = calm(L[i].turn);
+        for (int k = 0; k < STOPS; k++) { float d = (float)k / (STOPS - 1); s[k] = (D2D1_GRADIENT_STOP){ d, fade(c, k == STOPS - 1 ? 0 : 0.33f * 0.5f * (float)erfc((d * all - r) / (soft * 1.414))) }; }
+        glow(v, L[i].x * v->w, L[i].y * v->h_, all, all, s, STOPS);
     }
 }
-static float sound_draw(pane *p)   /* as on the Mac: the modes, the drawing with the mode's name below it, and what can be set */
+static void well(view *v, box b)
 {
-    static const struct { const wchar_t *name; glyph kind; } FEEDS[] = { { L"Off", G_OFF }, { L"Low", G_LOW }, { L"Medium", G_MEDIUM }, { L"Strong", G_STRONG }, { L"Custom", G_CUSTOM }, { L"Resistor", G_RESISTOR } };
+    round_down(v, b, 14, grey(1, dark ? 0.12f : 0.45f), grey(1, dark ? 0.04f : 0.15f));
+    edge_light(v, b, 14, dark ? 0.45f : 1);
+}
+static void lens(view *v, float x, float y, float r)   /* clear in the middle, thick at the rim, with the light gathered below */
+{
+    shadow(v, at(x - r, y - r, 2 * r, 2 * r), r, 4, 2, dark ? 0.12f : 0.06f);
+    glow(v, x, y, r, r, (D2D1_GRADIENT_STOP[]){ { 0, grey(1, dark ? 0.1f : 0.25f) }, { 0.5f, grey(1, dark ? 0.13f : 0.35f) }, { 1, grey(1, dark ? 0.3f : 0.8f) } }, 3);
+    glow(v, x, y + 0.62f * r, 0.6f * r, 0.26f * r, (D2D1_GRADIENT_STOP[]){ { 0, grey(1, dark ? 0.3f : 0.9f) }, { 1, grey(1, 0) } }, 2);
+    edge_light(v, at(x - r, y - r, 2 * r, 2 * r), r, dark ? 0.8f : 1);
+}
+static float knob_row(view *v, float x, float y, float w, int i, ink tint)
+{
     static const wchar_t *const OHMS[] = { L"0.1 \u03a9", L"1 \u03a9", L"10 \u03a9", L"100 \u03a9", L"1 k\u03a9", L"10 k\u03a9", L"100 k\u03a9", L"1 M\u03a9" };
+    int is = out_feed_value(i), n = is + 1;
+    const wchar_t *says = i > 2 ? OHMS[n < 0 ? 0 : n > 7 ? 7 : n] : i == 0 ? F(L"\u2212%g dB", is / 10.0) : F(i == 1 ? L"%d Hz" : L"%d \u00b5s", is);
+    lens(v, x + 17, y + 20, 17);
+    glyph_draw(v, x + 17, y + 20, 21, KNOB[i].kind, fg(1));
+    box l = knobs[i] = at(x + 44, y + 20, w - 44, 20);
+    text(v, at(l.x, y, l.w, 20), KNOB[i].name, 14, REGULAR, LEFT, fg(1));
+    text(v, at(l.x, y, l.w, 20), says, 14, SEMIBOLD, RIGHT, fg(1));
+    float kx = l.x + 10 + (l.w - 20) * fminf(fmaxf((float)(is - KNOB[i].from) / (float)(KNOB[i].to - KNOB[i].from), 0), 1), m = l.y + 10;
+    spot_add(v, l, KNOB[i].id, 0, ROLE_SLIDER, F(L"%ls: %ls", KNOB[i].name, says));
+    round_box(v, at(l.x, m - 3, l.w, 6), 3, fg(0.16f));
+    round_box(v, at(l.x, m - 3, kx - l.x, 6), 3, i == 2 && is > 630 ? orange() : tint);   /* later than any head makes it */
+    shadow(v, at(kx - 10, m - 8, 20, 16), 8, 3, 1, 0.2f);
+    round_box(v, at(kx - 10, m - 8, 20, 16), 8, grey(1, 1));
+    return y + 50;
+}
+static float sound_draw(pane *p)
+{
     view *v = &p->v;
-    bool can = sound_can(), on = can && crossed(), dithers = !out_here && up && jfind(status_j, "dither");
-    float in = v->w - 28, x = 14, y = 14;
+    static glide_x lens_at;
+    bool on = sound_can() && crossed();
+    int kind = abs(out_feed()), shown = 0;
+    float x = 14, in = v->w - 28, y = 14;
+    ink tint = calm(0);
+    for (int i = 0; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == kind_shown()) shown = i;
     feed_send(false);
-    if (!can) y += para(v, x + 6, y + 4, in - 12, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 16;
-    else {
-        int kind = abs(out_feed());
-        float each = (in - 6) / N(FEEDS);
-        const wchar_t *name = L"";
-        round_box(v, at(x, y, in, 36), 18, fg(0.09f));
-        for (int i = 0; i < (int)N(FEEDS); i++) {
-            box g = at(x + 3 + each * (float)i, y + 3, each, 30);
-            int m = (int)FEEDS[i].kind;
-            bool is = m == (on ? kind : 0);
-            if (is) name = FEEDS[i].name;
-            spot_add(v, g, R_CROSSKIND, m, ROLE_RADIO, FEEDS[i].name)->on = is;
-            if (is) round_box(v, g, 15, grey(1, dark ? 0.24f : 1)); else if (is_hot(v, R_CROSSKIND, m)) round_box(v, g, 15, fg(0.06f));
-            glyph_draw(v, g.x + g.w / 2, g.y + 15, is ? 42 : 36, FEEDS[i].kind, is && on ? kind_ink(READY) : fg(1));
-        }
-        y += 48;
-        box st = at(x + 12, y + 12, in - 24, (in - 24) / 2);
-        round_box(v, at(x, y, in, st.h + 54), 14, fg(0.05f));
-        round_line(v, at(x, y, in, st.h + 54), 14, 1, fg(0.1f));
-        if (kind == 6) resistor_draw(v, st, out_feed_below(), on); else stage_draw(v, st, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on);
-        text(v, at(x, st.y + st.h + 8, in, 22), name, 14, SEMIBOLD, CENTRE, fg(1));
-        y += st.h + 66;
-        if (on) {   /* off, there is nothing to set */
-            int from = kind == 6 ? 3 : 0, to = kind == 6 ? 5 : 3;
-            box all = at(x, y, in, (float)(to - from) * 48 + 16);
-            round_box(v, all, 14, fg(0.05f));
-            round_line(v, all, 14, 1, fg(0.1f));
-            y += 10;
-            for (int i = from; i < to; i++, y += 48) {
-                int is = out_feed_value(i);
-                float left = x + 56, w = in - 70;
-                const wchar_t *says = i == 0 ? F(L"\u2212%g dB", is / 10.0) : i > 2 ? OHMS[is < -1 ? 0 : is > 6 ? 7 : is + 1] : F(i == 1 ? L"%d Hz" : L"%d \u00b5s", is);
-                circle(v, x + 29, y + 22, 17, fg(0.1f));
-                glyph_draw(v, x + 29, y + 22, 21, KNOB[i].kind, fg(1));
-                text(v, at(left, y, w, 20), KNOB[i].name, 14, REGULAR, LEFT, fg(1));
-                text(v, at(left, y, w, 20), says, 14, SEMIBOLD, RIGHT, fg(1));
-                box l = knobs[i] = at(left, y + 20, w, 24);
-                float kx = l.x + 9 + (l.w - 18) * (float)(is - KNOB[i].from) / (float)(KNOB[i].to - KNOB[i].from);
-                if (i == 0) kx = 2 * l.x + l.w - kx;   /* more to the right */
-                spot_add(v, l, KNOB[i].id, 0, ROLE_SLIDER, F(L"%ls: %ls", KNOB[i].name, says));
-                round_box(v, at(l.x, l.y + 10, l.w, 4), 2, fg(0.2f));
-                round_box(v, at(l.x, l.y + 10, kx - l.x, 4), 2, i == 2 && is > 630 ? orange() : kind_ink(READY));   /* later than any head makes it */
-                circle(v, kx, l.y + 12, 9, grey(1, 1));
-                ring(v, kx, l.y + 12, 9, 1, grey(0, 0.25f));
-            }
-            y += 18;
-        }
+    lights(v);
+    if (!sound_can()) {
+        text(v, at(x, y, in, 20), L"Crossfeed", 15, SEMIBOLD, LEFT, fg(1));
+        y += 26;
+        return y + para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.7f)) + 14;
     }
-    if (dithers) y = setting_row(v, x + 6, y, in - 12, 0xE9E9, L"Dither", DITHER_NAMES[word_of(&dither)], R_DITHER);
-    return y + 2;
+
+    float w = kinds_w = (in - 6) / N(FEEDS), wide_ = fminf(36, w - 12);
+    box all = at(x, y, in, 36);
+    kinds_x = x + 3;
+    round_box(v, all, 18, fg(0.09f));
+    edge_light(v, all, 18, dark ? 0.35f : 0.8f);
+    box g = at(x + 3 + w * glide_place(&lens_at, (float)shown, 0.2), y + 3, w, 30);
+    round_box(v, g, 15, grey(1, dark ? 0.2f : 0.9f));
+    edge_light(v, g, 15, dark ? 0.5f : 1);
+    for (int i = 0; i < (int)N(FEEDS); i++) {
+        box b = at(x + 3 + w * (float)i, y + 3, w, 30);
+        int m = (int)FEEDS[i].kind;
+        bool is = shown == i;
+        spot_add(v, b, R_CROSSKIND, m, ROLE_RADIO, FEEDS[i].name)->on = is;
+        if (!is && is_hot(v, R_CROSSKIND, m)) round_box(v, b, 15, fg(0.06f));
+        glyph_draw(v, b.x + w / 2, b.y + 15, is ? 1.2f * wide_ : wide_, FEEDS[i].kind, is && on ? mix(tint, grey(1, 1), dark ? 0.35f : 0) : fg(1));   /* the glass is a lens */
+    }
+    y += 48;
+    box room = at(x + 12, y + 12, in - 24, (in - 24) / 2), st = at(x, y, in, room.h + 24 + 28);
+    well(v, st);
+    if (kind == 6) resistor_draw(v, room, out_feed_below(), on, tint); else stage_draw(v, room, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on, tint);
+    text(v, at(x, room.y + room.h + 8, in, 20), FEEDS[shown].name, 15, SEMIBOLD, CENTRE, fg(1));
+    y += st.h;
+    if (on) {   /* off, there is nothing to set */
+        int from = kind == 6 ? 3 : 0, n = kind == 6 ? 2 : 3;
+        y += 12;
+        well(v, at(x, y, in, 24 + 50 * (float)n - 10));
+        for (int i = 0; i < n; i++) knob_row(v, x + 12, y + 12 + 50 * (float)i, in - 24, from + i, tint);
+        y += 24 + 50 * (float)n - 10;
+    }
+    return y + 14;
 }
 static void sound_press(pane *p, int id, int arg) { panel_click(&p->v, id, arg); }
 static void sound_key(pane *p, WPARAM k) { tab_key(&p->v, k); }
-void sound_show(void)
+void sound_show(float right, float top, float room)
 {
-    pane p = { .owner = win, .middle = true, .lives = true, .name = L"Crossfeed", .w = 460, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
+    float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 310) + 52));   /* the drawing grows with it, and all of it stays above the player; 310: all but the drawing */
+    POINT to = { (LONG)((right - wide_) * k), (LONG)(top * k) };
+    ClientToScreen(win, &to);
+    pane p = { .owner = win, .at = to, .floor = true, .lives = true, .name = L"Crossfeed", .w = wide_, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
     panel_show(false);
     pane_run(&p);
     feed_send(true);
@@ -623,6 +662,7 @@ static float expert(view *v, float x, float y, float w)
     reading(v, at(x + 2 * tw + 16, y, tw, 88), 0xE950, L"Buffer", level > 0 ? F(L"%.1f ms", level) : L"\u2014", level > 0 ? u : L"Nothing is playing", READY);
     y += 98;
     y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of(&dsd)], up && jfind(status_j, "dsd") ? R_DSD : 0);
+    if (up && jfind(status_j, "dither")) y = setting_row(v, x, y, w, 0xE9E9, L"Dither", DITHER_NAMES[word_of(&dither)], R_DITHER);
     if (jstr(status_j, "interface", u, N(u))[0]) {
         bool any = jfind(status_j, "ahead");   /* an eta-send that can change it */
         y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
@@ -1047,7 +1087,7 @@ void panel_click(view *v, int id, int arg)
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
-    case R_CROSSKIND: cross_set(arg ? arg : -abs(out_feed())); break;   /* off keeps the mode for the next time */
+    case R_CROSSKIND: kind_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
@@ -1110,7 +1150,7 @@ bool panel_wheel(float x, float y, float notches) { if (!panel_open || !in_box(w
 bool panel_key(view *v, int id, int arg, int by)
 {
     (void)v; (void)arg;
-    for (int i = 0; i < 5; i++) if (id == KNOB[i].id) { knob_set(i, out_feed_value(i) + (i ? by : -by) * KNOB[i].step); return true; }
+    for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) { knob_set(i, out_feed_value(i) + by * KNOB[i].step); return true; }
     if (id == R_VOLUME) { set_volume(setting(L"volume", 100) + 5 * by); redraw(); return true; }
     if (id != R_SIZE || nsizes < 2) return false;
     int k = pop_pick;

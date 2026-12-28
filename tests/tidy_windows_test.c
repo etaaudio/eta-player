@@ -179,7 +179,7 @@ static void look(const wchar_t *file)   /* the library finds this one, new */
     snprintf(u, sizeof u, "%ls", file);
     snprintf(n, sizeof n, "Music\\%s", u); CreateDirectoryA(n, NULL);
     snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); put(n, wav, sizeof wav);
-    press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
     snprintf(n, sizeof n, "%s.wav", u); UNTIL(library_has(n));
 }
 
@@ -214,11 +214,11 @@ static void lost(void)   /* the mouse is taken away in the middle of a drag, as 
 }
 static void moves(void)
 {
-    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
+    press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
     press(TIDY, L"Start"); press(TIDY, L"Move"); UNTIL(there(TIDY, L"Stop"));
     PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(box()); answer(IDOK);
     UNTIL(!FindWindowW(TIDY, NULL));
-    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library"); press(TIDY, L"Start");
+    press(MAIN, L"More"); press(MENU, L"Tidy Up Library"); press(TIDY, L"Start");
     Sleep(1500); put("go", "", 0);
     check(UNTIL(library_has("back.wav")), "the library looks once the files are back, after the window was closed in the middle of a move");
     check(access("two", 0), "nothing else begins before they are");
@@ -287,7 +287,7 @@ int main(int argc, char **argv)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    #define OPEN UNTIL(there(MAIN, L"Music folders"))
+    #define OPEN UNTIL(there(MAIN, L"More: music folders"))
     if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
