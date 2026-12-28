@@ -192,6 +192,44 @@ int main(int argc, char **argv)
     command("play stop", r, sizeof r);
     puts("ok   output: a song as DSD, as DoP without a gap");
 
+    /* DSD for a device without DoP, such as a Mac's own speakers: as PCM, and that in a rate it has. Silence stays silence, and a full tone's level is kept */
+    snprintf(cmd, sizeof cmd, "%s/d.dsf", dir);
+    enum { DSD_BLOCKS = 60 };
+    FILE *df = fopen(cmd, "wb");
+    fwrite("DSD ", 1, 4, df); le(df, 28, 8); le(df, 92 + DSD_BLOCKS * 8192, 8); le(df, 0, 8);
+    fwrite("fmt ", 1, 4, df); le(df, 52, 8); le(df, 1, 4); le(df, 0, 4); le(df, 2, 4); le(df, 2, 4); le(df, 2822400, 4); le(df, 1, 4); le(df, DSD_BLOCKS * 32768, 8); le(df, 4096, 4); le(df, 0, 4);
+    fwrite("data", 1, 4, df); le(df, 12 + DSD_BLOCKS * 8192, 8);
+    for (int i = 0; i < DSD_BLOCKS * 8192; i++) fputc(i / 4096 % 2 ? 0x69 : 0x77, df);   /* left: a steady half, right: silence */
+    fclose(df);
+    convert = true;
+    assert(!goes_dop(176400));   /* nobody chose it */
+    only = 64; assert(goes_dop(176400)); only = 0;
+    by_dop = true; no_dop = 176400;
+    assert(!goes_dop(176400) && !goes_dop(352800) && dsd_pcm(88200) == 88200 && dsd_pcm(96000) == 96000 && dsd_pcm(176400) == 88200 && !dsd_pcm(44100));
+    no_dop = 0;
+    assert(goes_dop(176400));
+    loud = 50; assert(!goes_dop(176400)); loud = 100;
+    only = 48000; assert(!goes_dop(176400)); convert = false; assert(goes_dop(176400)); by_dop = false; assert(!goes_dop(176400)); convert = true; only = 0;
+    start(cmd);
+    free(R.b);
+    player_dop();
+    assert(is_dop() && player_dsd_anew());   /* refused */
+    eta_phys dp; uint32_t dr;
+    for (int t = 0; !player_want(&dp, &dr); t++) { rest(10); assert(t < 500); }
+    assert(dp == ETA_PHYS_DSD32 && dr == 88200 && player_pcm(ETA_PHYS_S24_3, dsd_pcm(dr), true) && player_want(&dp, &dr) && dp == ETA_PHYS_S24_3 && dr == 88200 && !is_dop());
+    assert(begin_as(dp, dr, ETA_PHYS_S24_3, 48000, false) && ring_open());
+    uint32_t loud_ones = 0;
+    for (int k = 0; !over() && k < 1000000; k++) {
+        float x[1024];
+        while (feed()) {}
+        for (uint32_t i = 0, n = take(A_FLOAT, (uint8_t *)x, 8, 4, 512); i < n; i++) { loud_ones += fabsf(x[2 * i] - 0.5f) < 0.001f; assert(fabsf(x[2 * i + 1]) < 0.0001f); }
+    }
+    assert(loud_ones > DSD_BLOCKS * 32768 / 2822400.0 * 48000 - 200);   /* all of it, but for the filter's ends */
+    conv_close(&C); free(R.b);
+    convert = false;
+    command("play stop", r, sizeof r);
+    puts("ok   output: DSD as PCM in a rate the device has");
+
     /* a device that is only to get 48 kHz: what plays ends, and no other rate is asked for */
     assert(!barred(44100));
     start(a);

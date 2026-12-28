@@ -46,6 +46,7 @@ extern _Atomic bool out_exact;   /* the song that plays is bit-perfect */
 
 eta_dec *out_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate, uint64_t *frames, const char **err);
 void out_dec_set_dop(eta_dec *d);
+bool out_dec_set_pcm(eta_dec *d, eta_phys phys, uint32_t rate, bool dither);
 uint32_t out_dec_read(eta_dec *d, uint8_t *out, uint32_t frames);
 int out_dec_seek(eta_dec *d, uint64_t frame);
 void out_dec_close(eta_dec *d);
@@ -66,6 +67,7 @@ eta_dec *out_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate,
     return (eta_dec *)d;
 }
 void out_dec_set_dop(eta_dec *d) { dec_set_dop((dec *)d); }
+bool out_dec_set_pcm(eta_dec *d, eta_phys phys, uint32_t rate, bool dither) { return dec_set_pcm((dec *)d, phys, rate, dither); }
 uint32_t out_dec_read(eta_dec *d, uint8_t *out, uint32_t frames) { out_exact = dec_exact((dec *)d); return dec_read((dec *)d, out, frames); }
 int out_dec_seek(eta_dec *d, uint64_t frame) { return dec_seek((dec *)d, frame); }
 void out_dec_close(eta_dec *d) { dec_close((dec *)d); }

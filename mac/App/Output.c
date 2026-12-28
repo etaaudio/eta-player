@@ -103,6 +103,16 @@ static bool begin_as(eta_phys p, uint32_t rate, eta_phys q, uint32_t out, bool d
     return true;
 }
 static bool turned(void) { return convert && loud < 100; }
+static uint32_t no_dop;        /* the lowest rate at which the device refused DoP; 0: none yet */
+static _Atomic bool by_dop;    /* the user says that the device knows DoP */
+/* DSD as DoP at this rate: only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
+static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
+/* What eta_dec_set_pcm makes of DSD at this word rate: 88.2 or 96 kHz; 0: nothing. */
+static uint32_t dsd_pcm(uint32_t word)
+{
+    uint32_t to = word % 48000 ? 88200 : 96000;
+    return word >= to && word % to == 0 ? to : 0;
+}
 static bool altered(void) { return turned() || (convert && (fed || conv_is_dsd(only))); }
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
@@ -417,7 +427,7 @@ static void *answers(void *arg)
             pthread_mutex_lock(&turn);
             player_json(j, sizeof j);
             snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%llu,\"volume\":%.3f,\"exact\":%s,\"player\":%s%s}", now_ms() > beat + 15000 ? "true" : "false",
-                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !floats && !changed() ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
+                     trouble, trouble[0] ? (unsigned long long)trouble_at : 0ull, (double)volume, out_exact && !floats && !changed() && !strstr(j, "\"bit_perfect\":false") ? "true" : "false", with_form(j), j[0] == '{' ? j + 1 : j);
             pthread_mutex_unlock(&turn);
         } else if (!strncmp(line, "play convert ", 13)) {
             bool on = !strcmp(line + 13, "on");
@@ -426,9 +436,11 @@ static void *answers(void *arg)
                 if (strstr(r, "\"ok\":true")) say("Paused: with Convert When Needed off, music plays at full volume. Turn your amplifier down, then press play.");
             }
             convert = on;
+            player_dsd_changed();
             strcpy(r, "{\"ok\":true}");
-        } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); loud = v < 0 ? 0 : v > 100 ? 100 : v; strcpy(r, "{\"ok\":true}"); }
-        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
+        } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); v = v < 0 ? 0 : v > 100 ? 100 : v; if ((v < 100) != (loud < 100)) player_dsd_changed(); loud = v; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); player_dsd_changed(); strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play dsd ", 9)) { by_dop = !strcmp(line + 9, "dop"); player_dsd_changed(); strcpy(r, "{\"ok\":true}"); }   /* else auto. From the next song */
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
             eta_feed f;
@@ -472,16 +484,29 @@ int out_process(const char *uid)
         beat = now_ms();
         if (atomic_exchange(&freed, false)) give_back();
         pthread_mutex_lock(&turn);
-        bool due = player_want(&p, &r);
+        bool due = player_want(&p, &r), no_way = false;
         if (player_take_started()) trouble[0] = 0;
-        if (due && p == ETA_PHYS_DSD32) { player_dop(); due = player_want(&p, &r); }   /* Core Audio has no DSD */
+        if (due && p == ETA_PHYS_DSD32) {   /* Core Audio has no DSD */
+            if (goes_dop(2 * r)) player_dop();
+            else if (!convert || !dsd_pcm(r) || !player_pcm(ETA_PHYS_S24_3, dsd_pcm(r), true)) { player_unplayable("DSD that can't be converted"); no_way = true; }
+            due = player_want(&p, &r);
+            if (due && p == ETA_PHYS_DSD32) due = false;   /* the next song, meanwhile: from the start */
+        }
         pthread_mutex_unlock(&turn);
+        if (no_way) say("%s", convert ? "ETA Player couldn't convert this DSD song. It was skipped." : "This DSD song was skipped. To play it, turn on Convert When Needed under Play To, or choose DoP if your DAC supports it.");
         if (!due) { if (++idle == 50) give_back(); rest(20); continue; }   /* the next song may still be on its way from the disk */
         idle = 0;
         bool dop = is_dop(), full = dop ? !turned() : !altered(), by_c = convert && !dop;
         if (by_c && song_bits(p) <= 24 && converted(p, r)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
         if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (play()) continue; }
         if (by_c && song_bits(p) > 24 && converted(p, r)) continue;
+        if (dop && convert && dsd_pcm(r / 2)) {   /* once more, as PCM */
+            if (full && !barred(r) && (!no_dop || r < no_dop)) no_dop = r;
+            pthread_mutex_lock(&turn);
+            if (player_want(&p2, &r2) && p2 == p && r2 == r) player_dsd_anew();
+            pthread_mutex_unlock(&turn);
+            continue;
+        }
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
         else if (dop) snprintf(why, sizeof why, "%s can't play DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
