@@ -447,7 +447,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
             if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
-        .overlay { if !folded { CrossfeedOver(p: p, receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
+        .overlay { CrossfeedOver(p: p, receiver: folded ? nil : CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -469,7 +469,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
-                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.sent(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10).onAppear { Crossfeed.shared.load("receiver") } }
+                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.of(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10) }
                 } else { HereCard(p: p).onAppear { scrollBar = 0 } }
                 PlayTo(p: p)
             }
@@ -505,6 +505,7 @@ struct ContentView: View {
                 SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
             }
         }
+        ToolbarItem(placement: .primaryAction) { CrossfeedButton(p: p) }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
             if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
@@ -533,7 +534,7 @@ struct ContentView: View {
             else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver's settings") }
         }
         else {
-            Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
+            Button { Crossfeed.shared.open = false; show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
                 .buttonStyle(.plain).modifier(Round()).help("Close the settings").accessibilityLabel("Close Settings").padding(.trailing, 20 + scrollBar)
                 .modifier(Room(room: room, icons: Group { if let d = p.here { HerePill(name: d.name) } else { EtaPanel(p: p, pill: {}) } }))
         }

@@ -257,5 +257,29 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(r.quality == "Crossfeed · Dithered to 24-bit / 44.1 kHz", "crossfeed on its way to a receiver: \(r.quality ?? "-")")
         r.status = ["player": ["format": "24-bit packed", "rate": 88_200, "track": "d.dsf", "dsd_rate": 11_289_600, "dop": false, "bit_perfect": false]]
         check(r.quality == "DSD256 · Converted to PCM, 24-bit / 88.2 kHz", "DSD for a DAC that takes none: \(r.quality ?? "-")")
+
+        // The crossfeed switch: what it is set to shows at once, for a receiver and for an output of this Mac, and each has its own.
+        for k in ["convert", "crossfeed x", "crossfeed receiver"] { UserDefaults.standard.removeObject(forKey: k) }
+        let away = Player(); var said: [String] = []
+        away.ask = { if $0.hasPrefix("play feed") { said.append($0) }; return ["ok": true, "crossfeed": "off"] }
+        away.status = ["crossfeed": "off"]
+        let there = Crossfeed.shared.of(away)
+        check(!there.wrappedValue.on, "off at first")
+        there.wrappedValue.on = true
+        check(there.wrappedValue.on, "on before the service answers")
+        try await Task.sleep(for: .milliseconds(500))
+        check(said == ["play feed 6.000 700 280"], "a receiver's is said to the service, once: \(said)")
+        try await Task.sleep(for: .milliseconds(2200))
+        check(!there.wrappedValue.on, "and then what the service says counts")
+        UserDefaults.standard.set(false, forKey: "convert"); Here.shared.choose(.init(id: "x", name: "My DAC"))
+        let ours = Player(); ours.ask = { _ in ["ok": true] }
+        let own = Crossfeed.shared.of(ours)
+        check(ours.here?.id == "x" && !own.wrappedValue.on, "an output's own is off")
+        own.wrappedValue.on = true
+        check(own.wrappedValue.on && Feed.of("x").on && UserDefaults.standard.bool(forKey: "convert"), "its first click counts, and turns on Convert When Needed")
+        own.wrappedValue.on = false
+        check(!own.wrappedValue.on && !Feed.of("x").on, "and off again")
+        Here.shared.choose(nil)
+        for k in ["convert", "crossfeed x", "crossfeed receiver"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }
