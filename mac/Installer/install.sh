@@ -24,13 +24,8 @@ app=${src%/Contents/Resources/Install}
 [ "$app" = "$src" ] || codesign --verify "$app" 2>/dev/null || { echo "ETA Player is damaged or was changed, so nothing was installed. Download ETA again." >&2; exit 1; }
 
 if [ -z "$D" ]; then
-# 1. Stop etad (and the old name's), and wait: bootout returns before the job is gone.
-launchctl bootout system/com.etaaudio.etad 2>/dev/null || true
-launchctl bootout system/com.wavefield.wftd 2>/dev/null || true
-for i in 1 2 3 4 5 6 7 8 9 10; do launchctl print system/com.etaaudio.etad >/dev/null 2>&1 || break; sleep 0.5; done
-
-# 2. The _eta user and group: a free system id below 500.
-if ! dscl . -read /Users/_eta >/dev/null 2>&1; then
+# 1. The _eta user and group: a free system id below 500. Its real name is what it gets last: without that it isn't complete.
+if ! dscl . -read /Users/_eta RealName 2>/dev/null | grep -q "ETA daemon"; then
     id=300
     while dscl . -search /Users UniqueID "$id" | grep -q . || dscl . -search /Groups PrimaryGroupID "$id" | grep -q .; do
         id=$((id + 1))
@@ -47,7 +42,7 @@ if ! dscl . -read /Users/_eta >/dev/null 2>&1; then
 fi
 fi
 
-# 3. The parts. Config and state (pairing, DEVICE_ID) stay: kept across updates.
+# 2. The parts. Config and state (pairing, DEVICE_ID) stay: kept across updates. The old etad still runs, and goes on if this fails.
 install -d $own -m 0755 "$SUPPORT"
 mkdir -p "$BIN" "${PLIST%/*}" "${DRIVER%/*}"   # ponytail: mkdir, not install -d: Homebrew on Intel owns /usr/local/bin
 install $own -m 0755 "$src/etad" "$SUPPORT/etad"
@@ -64,7 +59,8 @@ done
 # that use sound stall while they reconnect (seen at 64% CPU for over 2 minutes on macOS 27), and
 # macOS allows no gentler restart than killing it (launchctl kickstart is refused under SIP).
 restart=1
-[ -d "$DRIVER" ] && diff -rq "$src/ETA.driver" "$DRIVER" >/dev/null 2>&1 && restart=0
+[ ! -e "$SUPPORT/restart" ] && [ -d "$DRIVER" ] && diff -rq "$src/ETA.driver" "$DRIVER" >/dev/null 2>&1 && restart=0
+[ -n "$D" ] || [ "$restart" = 0 ] || : > "$SUPPORT/restart"   # there until Core Audio has restarted: a run that breaks off before leaves it to the next one
 rm -rf "$DRIVER"
 cp -R "$src/ETA.driver" "$DRIVER"
 [ -n "$D" ] || chown -R root:wheel "$DRIVER"
@@ -79,6 +75,13 @@ for f in "$SUPPORT/etad" "$SUPPORT/uninstall.sh" "$SUPPORT/etad.conf.default" "$
     [ ! -e "$f" ] || xattr -dr com.apple.quarantine "$f"
 done
 [ -z "$D" ] || exit 0
+
+# 3. Stop etad (and the old name's), and wait: bootout returns before the job is gone. If what follows breaks off, etad starts all the same.
+trap 'launchctl bootstrap system "$PLIST" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
+launchctl bootout system/com.etaaudio.etad 2>/dev/null || true
+launchctl bootout system/com.wavefield.wftd 2>/dev/null || true
+for i in 1 2 3 4 5 6 7 8 9 10; do launchctl print system/com.etaaudio.etad >/dev/null 2>&1 || break; sleep 0.5; done
 
 # 4. From before the rename (WaveField / wftd): keep its state (pairing, device ID), remove the rest.
 OLD_SUPPORT="/Library/Application Support/WaveField"
@@ -104,10 +107,12 @@ chown -R _eta "$SUPPORT/state"
 #    The same driver: the running one reattaches to the new etad, as after any etad restart.
 if [ "$restart" = 1 ]; then
     killall coreaudiod 2>/dev/null || true
+    rm -f "$SUPPORT/restart"
     echo "ok: new ETA driver: Core Audio restarted, so sound cut out for a moment"
 else
     echo "ok: ETA driver unchanged: Core Audio not restarted"
 fi
+trap - EXIT
 launchctl bootstrap system "$PLIST" || {
     echo "ETA's files are in place, but macOS didn't start its background service. Restart the Mac. If ETA Player still doesn't find it, install the .pkg from github.com/etaaudio/ETA/releases." >&2; exit 1; }
 killall PlayerWidget 2>/dev/null || true   # an old widget still running keeps macOS from starting the new one

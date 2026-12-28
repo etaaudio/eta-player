@@ -73,7 +73,7 @@ engine *engine_start(const wchar_t *exe, engine_hears *hears, void *with)
     if (out) CloseHandle(out);   /* else its end would never be heard */
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (ok) { CloseHandle(p.hThread); e->process = p.hProcess; e->thread = CreateThread(NULL, 0, listen_to, e, 0, NULL); }
-    if (!e->thread) { engine_end(e); return NULL; }
+    if (!e->thread) { HANDLE h = engine_end(e); if (h) CloseHandle(h); return NULL; }
     return e;
 }
 bool engine_send(engine *e, ...)
@@ -98,12 +98,13 @@ bool engine_send(engine *e, ...)
     SecureZeroMemory(l, n);   /* it may have been a key */
     return ok;
 }
-void engine_end(engine *e)
+void *engine_end(engine *e)
 {
-    if (!e) return;
+    if (!e) return NULL;
     if (e->to) CloseHandle(e->to);   /* it stops then, and ends by itself; it isn't killed, as it may be moving a file */
     if (e->thread) { while (WaitForSingleObject(e->thread, 50) == WAIT_TIMEOUT) CancelSynchronousIo(e->thread); CloseHandle(e->thread); }
     if (e->from) CloseHandle(e->from);
-    if (e->process) CloseHandle(e->process);
+    HANDLE p = e->process;
     free(e);
+    return p;
 }

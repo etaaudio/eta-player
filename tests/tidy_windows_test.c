@@ -1,0 +1,298 @@
+/* The library and Tidy Up of the real ETA Player on Windows, in a folder of its own, for what only shows with their windows. It presses what a screen reader finds, and is ETA Meta's
+ * stand-in itself: nothing goes to the internet. It waits for what should happen, up to 8 s each. SPDX-License-Identifier: MIT
+ *     x86_64-w64-mingw32-gcc -std=gnu11 -Wall -Wextra tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static
+ *     tidy_windows_test.exe <eta-player.exe>, while no other ETA Player runs */
+#define COBJMACROS
+#include <windows.h>
+#include <oleacc.h>
+#include <fcntl.h>
+#include <io.h>
+#include <locale.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAIN L"ETAPlayer"
+#define MENU L"EtaGlass"
+#define TIDY L"EtaTidy"
+#define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
+static char dir[MAX_PATH];
+static PROCESS_INFORMATION it;
+static int bad;
+
+static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
+
+/* A move, and the look for covers on this computer, go on until they are stopped. If it is told to end in the middle of a move, it puts a song back first, which takes until the test says so. */
+static int eta_meta(void)
+{
+    char l[4000], was[20] = "";
+    int asked = 0, saved = 0;
+    bool cut = false;   /* an undo that didn't work */
+    CreateMutexW(NULL, FALSE, L"eta-meta's stand-in");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) put("two", "", 0);
+    _setmode(_fileno(stdout), _O_BINARY);
+    for (printf("eta-meta\t1\n"); fflush(stdout), fgets(l, sizeof l, stdin); snprintf(was, sizeof was, "%.19s", l)) {
+        int n = strchr(l, '\t') ? atoi(strchr(l, '\t') + 1) : 0;
+        l[strcspn(l, "\t\r\n")] = 0;
+        if (!strcmp(l, "move") || !strcmp(l, "options")) continue;
+        if (!strcmp(l, "stop")) { printf("failed\t%s\tstopped\n", was); continue; }
+        if (!strcmp(l, "undo")) { cut = true; printf("failed\tundo\tnot-moved\n"); continue; }
+        if (!strcmp(l, "open") && cut) { printf("failed\topen\tunfinished\n"); continue; }
+        if (!strcmp(l, "try")) Sleep(1500);
+        if (!strcmp(l, "dupes")) printf("twice\t1\t3\t9000000\t/B\t/A\n");
+        if (!strcmp(l, "arts")) printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\n");
+        if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tMiles\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
+        if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
+        if (!strcmp(l, "write-released")) saved |= n;
+        printf("done\t%s\n", strcmp(l, "options-online") ? l : "options-online");   /* the player looks for this word in the file */
+    }
+    if (!strcmp(was, "move")) { for (int i = 0; access("go", 0) && i < 400; i++) Sleep(50); rename("Music\\away.txt", "Music\\back.wav"); }
+    return 0;
+}
+
+/* ---- the window ---- */
+
+typedef struct { IAccessible *a; VARIANT c; HWND h; wchar_t name[200]; } thing;
+static bool see(const wchar_t *in, const wchar_t *name, thing *t)
+{
+    LONG n = 0;
+    t->h = FindWindowW(in, NULL);
+    if (!t->h || !IsWindowVisible(t->h) || FAILED(AccessibleObjectFromWindow(t->h, (DWORD)OBJID_CLIENT, &IID_IAccessible, (void **)&t->a))) return false;
+    IAccessible_get_accChildCount(t->a, &n);
+    for (t->c.vt = VT_I4; n > 0; n--) {
+        BSTR s = NULL;
+        t->c.lVal = n;
+        IAccessible_get_accName(t->a, t->c, &s);
+        lstrcpynW(t->name, s ? s : L"", 200);
+        SysFreeString(s);
+        if (t->name[0] && !wcsncmp(t->name, name, wcslen(name))) return true;
+    }
+    IAccessible_Release(t->a);
+    return false;
+}
+static bool there(const wchar_t *in, const wchar_t *name) { thing t; bool is = see(in, name, &t); if (is) IAccessible_Release(t.a); return is; }
+#define can(name) lets(TIDY, name)
+static bool lets(const wchar_t *in, const wchar_t *name)   /* it can be pressed */
+{
+    thing t;
+    VARIANT v = { .lVal = STATE_SYSTEM_UNAVAILABLE };
+    if (!see(in, name, &t)) return false;
+    IAccessible_get_accState(t.a, t.c, &v);
+    IAccessible_Release(t.a);
+    return !(v.lVal & STATE_SYSTEM_UNAVAILABLE);
+}
+static bool check(bool ok, const char *what)
+{
+    thing t;
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    for (int i = 0; !ok && i < 2; i++) if (see(i ? TIDY : MAIN, L"", &t)) {
+        for (LONG n = t.c.lVal; n > 0; n--) { BSTR s = NULL; t.c.lVal = n; IAccessible_get_accName(t.a, t.c, &s); printf("       %s: %ls\n", i ? "Tidy Up" : "the player", s ? s : L""); SysFreeString(s); }
+        IAccessible_Release(t.a);
+    }
+    bad += !ok;
+    fflush(stdout);
+    return ok;
+}
+static bool press(const wchar_t *in, const wchar_t *name)
+{
+    thing t;
+    if (!UNTIL(lets(in, name)) || !see(in, name, &t)) { printf("     no \"%ls\" in %ls\n", name, in); return check(false, "the window has what the test presses"); }
+    IAccessible_accDoDefaultAction(t.a, t.c);
+    IAccessible_Release(t.a);
+    return true;
+}
+static LONG place(const wchar_t *name, UINT msg, double along)   /* of something in the large window: where its middle is, on the screen. msg: the mouse goes there first, or 0 */
+{
+    thing t;
+    LONG x = 0, y = 0, w = 0, h = 0;
+    if (!UNTIL(see(MAIN, name, &t))) return -1;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + (LONG)(w * along), y + h / 2 };
+    ScreenToClient(t.h, &p);
+    if (msg) PostMessageW(t.h, msg, 0, MAKELPARAM(p.x, p.y));
+    return x + w / 2;
+}
+static unsigned long picture(void)   /* of all that the large window shows: the same number, the same picture */
+{
+    HWND h = FindWindowW(MAIN, NULL);
+    RECT r;
+    GetClientRect(h, &r);
+    HDC from = GetDC(h), to = CreateCompatibleDC(from);
+    BITMAPINFO i = { .bmiHeader = { sizeof i.bmiHeader, r.right, r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0 } };
+    DWORD *px, sum = 5381;
+    HBITMAP b = CreateDIBSection(to, &i, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    HGDIOBJ was = SelectObject(to, b);
+    BitBlt(to, 0, 0, r.right, r.bottom, from, 0, 0, SRCCOPY);
+    GdiFlush();
+    for (LONG k = 0; k < r.right * r.bottom; k++) sum = sum * 33 ^ (px[k] & 0xFFFFFF);
+    SelectObject(to, was); DeleteObject(b); DeleteDC(to); ReleaseDC(h, from);
+    return sum;
+}
+static unsigned long still(void) { unsigned long a, b = picture(); do { a = b; Sleep(300); b = picture(); } while (a != b); return a; }   /* once nothing moves */
+static HWND box(void)   /* the player's message box, or Windows' dialog for files */
+{
+    DWORD of;
+    for (HWND h = NULL; (h = FindWindowExW(NULL, h, L"#32770", NULL));) if (GetWindowThreadProcessId(h, &of) && of == it.dwProcessId && IsWindowVisible(h)) return h;
+    return NULL;
+}
+static void answer(int id) { HWND h = box(); PostMessageW(h, WM_COMMAND, (WPARAM)id, 0); UNTIL(box() != h); }
+static BOOL CALLBACK field(HWND h, LPARAM out)   /* where Windows' dialog for files has the name typed in; Windows and Wine have it at different depths */
+{
+    char c[20] = "";
+    int id = GetDlgCtrlID(h);
+    GetClassNameA(h, c, sizeof c);
+    if (strcmp(c, "Edit") || (id != 0x47C && id != 0x480)) return TRUE;
+    *(HWND *)out = h;
+    return FALSE;
+}
+static bool typed(const char *text)
+{
+    HWND h = NULL;
+    char got[MAX_PATH + 20] = "";
+    EnumChildWindows(box(), field, (LPARAM)&h);
+    SendMessageA(h, WM_SETTEXT, 0, (LPARAM)text);
+    SendMessageA(h, WM_GETTEXT, sizeof got, (LPARAM)got);
+    return h && !strcmp(got, text);
+}
+static BOOL CALLBACK in_dialog(HWND h, LPARAM a)
+{
+    char c[40] = "", t[200] = "";
+    (void)a;
+    GetClassNameA(h, c, sizeof c); SendMessageA(h, WM_GETTEXT, sizeof t, (LPARAM)t);
+    if (IsWindowVisible(h)) printf("       the dialog: %s %d \"%s\"\n", c, GetDlgCtrlID(h), t);
+    return TRUE;
+}
+static bool library_has(const char *name)
+{
+    static char all[100000];
+    FILE *f = fopen("ETA\\library.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return strstr(all, name) != NULL;
+}
+static void look(const wchar_t *file)   /* the library finds this one, new */
+{
+    char n[MAX_PATH], u[40];
+    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
+    snprintf(u, sizeof u, "%ls", file);
+    snprintf(n, sizeof n, "Music\\%s", u); CreateDirectoryA(n, NULL);
+    snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); put(n, wav, sizeof wav);
+    press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files");
+    snprintf(n, sizeof n, "%s.wav", u); UNTIL(library_has(n));
+}
+
+/* ---- what is tried ---- */
+
+static void covers(void)
+{
+    wchar_t n[] = L"Album 1";
+    for (int i = 1; i <= 8; i++) { n[6] = (wchar_t)('0' + i); look(n); }
+    check(UNTIL(there(MAIN, L"All albums: 1 of 8")), "the library shows its albums");
+    #define SLAB L"All albums"
+    place(SLAB, WM_LBUTTONDOWN, 0.5); place(SLAB, WM_MOUSEMOVE, 0.7); place(SLAB, WM_MOUSEMOVE, 0.9); place(SLAB, WM_LBUTTONUP, 0.9);
+    check(UNTIL(there(MAIN, L"Show all albums")), "a stretch is chosen on the slab");
+    look(L"Another");
+    Sleep(1000);
+    check(there(MAIN, L"Show all albums"), "it stays when the library has something new");
+    press(MAIN, L"Show all albums");
+}
+static void lost(void)   /* the mouse is taken away in the middle of a drag, as by Alt+Tab */
+{
+    #define KEY(k) PostMessageW(FindWindowW(MAIN, NULL), WM_KEYDOWN, k, 0)
+    #define LOST() do { Sleep(200); PostMessageW(FindWindowW(MAIN, NULL), WM_CAPTURECHANGED, 0, 0); PostMessageW(FindWindowW(MAIN, NULL), WM_MOUSELEAVE, 0, 0); KEY(VK_END); KEY(VK_HOME); } while (0)
+    LOST();
+    unsigned long was = still();
+    KEY(VK_END);
+    check(still() != was, "the picture of the window changes with the album");
+    KEY(VK_HOME); check(still() == was, "and is the same again");
+    place(SLAB, WM_LBUTTONDOWN, 0.5); place(SLAB, WM_MOUSEMOVE, 0.7); place(SLAB, WM_MOUSEMOVE, 0.9); LOST();
+    check(UNTIL(still() == was), "the bubble on the slab isn't held any more");
+    place(L"Sort by Tempo", WM_LBUTTONDOWN, 0.5); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.2); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.6); LOST();
+    check(UNTIL(still() == was), "nor the switch for the order");
+}
+static void moves(void)
+{
+    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
+    press(TIDY, L"Start"); press(TIDY, L"Move"); UNTIL(there(TIDY, L"Stop"));
+    PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(box()); answer(IDOK);
+    UNTIL(!FindWindowW(TIDY, NULL));
+    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library"); press(TIDY, L"Start");
+    Sleep(1500); put("go", "", 0);
+    check(UNTIL(library_has("back.wav")), "the library looks once the files are back, after the window was closed in the middle of a move");
+    check(access("two", 0), "nothing else begins before they are");
+    if (there(TIDY, L"Start")) press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Move")), "and then it does");
+    press(TIDY, L"Stop"); UNTIL(there(TIDY, L"Start"));
+}
+static void release_dates(void)
+{
+    press(TIDY, L"Open Release Dates"); press(TIDY, L"Search Online"); press(TIDY, L"Save 2 Dates");
+    check(UNTIL(there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved")), "the date of an album is saved");
+    UNTIL(can(L"Done"));
+    press(TIDY, L"Album 1");
+    if (UNTIL(there(TIDY, L"Search Again")) && can(L"Search Again")) { press(TIDY, L"Search Again"); UNTIL(!there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved")); }
+    check(there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved"), "what is saved stays as it is in the files");
+    press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
+}
+static BOOL CALLBACK type(HWND h, LPARAM text) { return !IsWindowVisible(h) || !SendMessageW(h, WM_SETTEXT, 0, text); }
+static void key(void)
+{
+    press(TIDY, L"Discogs Key"); UNTIL(can(L"Save"));
+    EnumChildWindows(FindWindowW(TIDY, NULL), type, (LPARAM)L"a key");
+    press(TIDY, L"Save");
+    check(UNTIL(there(TIDY, L"Save") && !can(L"Save")), "Save is off while the key is checked");
+    check(UNTIL(can(L"Save")), "and on again after it");
+    press(TIDY, L"Back");
+}
+static void album_art(void)
+{
+    char p[MAX_PATH + 20];
+    press(TIDY, L"Open Album Art"); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
+    snprintf(p, sizeof p, "%s\\cover.png", dir);
+    UNTIL(box()); Sleep(500);
+    bool is = UNTIL(typed(p));
+    answer(IDOK);
+    if (box()) { PostMessageW(GetDlgItem(box(), IDOK), BM_CLICK, 0, 0); UNTIL(!box()); }
+    if (!check(is && !box(), "Windows' dialog takes the picture's name")) { EnumChildWindows(box(), in_dialog, 0); return; }
+    UNTIL(can(L"Use This Cover")); press(TIDY, L"Use This Cover");
+    check(UNTIL(there(TIDY, L"Undo")), "the user's own picture is used while the player still looks for others");
+    check(UNTIL(can(L"Search Online")), "and then a search is still possible");
+    press(TIDY, L"Undo"); UNTIL(!can(L"Undo")); UNTIL(can(L"Undo"));   /* it doesn't work, and the folder can't be opened before it does */
+    press(TIDY, L"Back"); press(TIDY, L"Blue, Miles"); Sleep(500);
+    check(there(TIDY, L"Blue, Miles") && !there(TIDY, L"Back"), "no album opens before the last change is undone");
+    press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
+}
+
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+int main(int argc, char **argv)
+{
+    char self[MAX_PATH], exe[MAX_PATH], t[MAX_PATH + 40];
+    if (argc > 1 && !strcmp(argv[1], "player")) return eta_meta();
+    GetModuleFileNameA(NULL, self, sizeof self);
+    if (argc < 2 || !GetFullPathNameA(argv[1], sizeof exe, exe, NULL) || FindWindowW(MAIN, NULL)) { puts("tidy_windows_test.exe <eta-player.exe>, while no ETA Player runs"); return 2; }
+    GetTempPathA(sizeof dir, dir);
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "eta%llu", GetTickCount64());
+    CreateDirectoryA(dir, NULL); SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("Music", NULL);
+    SetEnvironmentVariableA("LOCALAPPDATA", dir);   /* its settings and its library */
+    if (!CopyFileA(exe, "eta-player.exe", FALSE) || !CopyFileA(self, "eta-meta.exe", FALSE)) { puts("can't copy the player"); return 2; }
+    static const unsigned char png[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0, 247, 3, 65, 67, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 };   /* one red pixel */
+    put("cover.png", png, sizeof png);
+    put("Music\\away.txt", "", 0);
+    snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
+    put("ETA\\library.txt", t, strlen(t));
+    put("ETA\\player.ini", "[player]\nlibrary=1\norder=0\n", 27);   /* by colour: the bubble is small */
+    setlocale(LC_ALL, "");
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    CreateThread(NULL, 0, limit, NULL, 0, NULL);
+    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    #define OPEN UNTIL(there(MAIN, L"Music folders"))
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); }
+    TerminateProcess(it.hProcess, 0);
+    WaitForSingleObject(it.hProcess, 5000);
+    SetCurrentDirectoryA("..");
+    snprintf(t, sizeof t, "rmdir /s /q \"%s\"", dir); system(t);
+    printf("%s\n", bad ? "FAILED" : "ok   the library and Tidy Up on Windows");
+    return bad ? 1 : 0;
+}

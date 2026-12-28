@@ -56,6 +56,16 @@ static void queued_path(const wchar_t *src, wchar_t *out)
     else swprintf(out, LONG_PATH, L"%ls", src);
 }
 
+bool plays_as(const char *path, const char *name)   /* whether eta-send, which names a song by its file, means this one */
+{
+    wchar_t w[LONG_PATH];
+    char u[24];
+    const char *f = path;
+    for (const char *c = path; *c; c++) if (*c == '/' || *c == '\\') f = c + 1;
+    if (is_mf(path)) snprintf(u, sizeof u, "%016llx.wav", (unsigned long long)fnv(wide(path, w, N(w))));
+    return !strcmp(is_mf(path) ? u : f, name);
+}
+
 /* src to dst, a 24-bit stereo WAV (mono doubled; ponytail: more channels keep the first two). */
 static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LONG *gen, LONG at)
 {
@@ -228,6 +238,14 @@ void decode_start(void)
     InitializeCriticalSection(&dec_mu);
     InitializeCriticalSection(&dec_one);
     dec_wake = CreateEventW(NULL, FALSE, TRUE, NULL);   /* set: it clears what an earlier run left */
+    wchar_t d[LONG_PATH], p[2 * LONG_PATH];
+    WIN32_FIND_DATAW fd;
+    swprintf(p, N(p), L"%ls\\*.tmp", decoded_dir(d));   /* and here what it was in the middle of, while no thread writes one */
+    HANDLE h = FindFirstFileW(p, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do { swprintf(p, N(p), L"%ls\\%ls", d, fd.cFileName); DeleteFileW(p); } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     HANDLE t = CreateThread(NULL, 0, decoder, NULL, 0, NULL);
     if (t) CloseHandle(t);

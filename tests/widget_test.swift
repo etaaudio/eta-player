@@ -28,5 +28,19 @@ import Foundation
         check(!now(status("b.flac", at: 10, "paused", of: 200), 70).follows(a[1]), "a pause")
         check(!now(status("b.flac", at: 10, of: 200, link: "FAULT"), 70).follows(a[1]), "a receiver that is gone")
         check(!now(status("c.flac", at: 0, of: 50), 70).follows(a[1]), "another song")
+
+        // This Mac's own output: etad says that nothing plays, so what ETA Player has written counts.
+        var o = c; o.own = .init("My DAC", status("a.flac", at: 40)["player"] as? [String: Any]); o.own?.date = t
+        o = try! JSONDecoder().decode(Coming.self, from: JSONEncoder().encode(o))
+        let own = Moment.all(status(nil, link: "FAULT"), o, now: t + 10)
+        check(own.map { $0.song?.title } == ["A", "B", "C"] && own[0].own && own[0].playing && own[0].start == t - 40, "an output of this Mac: its song, where it is by now")
+        check(own[0].receiver == "My DAC" && own[0].tell.kind == .good && !own[0].tell.lost, "with its name, whatever the receiver does")
+        check(Moment.all(status(nil), o, now: t + 70).map { $0.song?.title } == ["B", "C"], "read a while later: the song that has come since")
+        o.own?.playing = false
+        check(Moment.all(status(nil), o, now: t + 900).first?.song?.title == "A", "paused, it stays")
+        o.own = .init("Room", status("a.flac", at: 40)["player"] as? [String: Any]); o.own?.date = t
+        check(!Moment.all(status(nil), o, now: t)[0].follows(a[0]), "the same song through a receiver of that name isn't the same: it has buttons")
+        check(Coming.Own("My DAC", nil) == nil, "nothing plays there: etad is asked")
+        check((try? JSONDecoder().decode(Coming.self, from: Data(#"{"songs":[],"covers":[]}"#.utf8)))?.own == nil, "a file of an older ETA Player")
     }
 }

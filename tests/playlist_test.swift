@@ -146,7 +146,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false
             func ask(_ c: String) -> [String: Any] {
                 if c == "play stop" { let d = l.withLock { stops.isEmpty ? 0 : stops.removeFirst() }; usleep(UInt32(d * 1e6)); l.withLock { log.append("stop"); at = -1 } }
-                return l.withLock { c == "status" && at >= 0 ? ["ok": true, "player": ["state": "playing", "index": at + 1, "position_s": 1.0, "duration_s": 99.0]] : ["ok": true] }
+                return l.withLock { c == "status" && at >= 0 ? ["ok": true, "live": true, "player": ["state": "playing", "index": at + 1, "position_s": 1.0, "duration_s": 99.0]] : ["ok": true, "live": true] }
             }
             func send(_ f: [(name: String, fd: Int32)], _ i: Int) -> String? { f.forEach { close($0.fd) }; usleep(UInt32(sending * 1e6)); return l.withLock { if fails { return "no" }; log.append("start \(i)"); at = i; return nil } }
         }
@@ -170,6 +170,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(s.log == ["start 2"] && p.playing?.id == p.tracks[2].id, "a double or triple click starts a song once: \(s.log)") }
         do { let (p, _) = try await clicked(), n = p.tracks.count, two = [a, c].map { URL(fileURLWithPath: $0) }; p.play(album: two, from: 1); p.play(album: two, from: 1)
             try await wait("both clicks' albums are read") { p.loading == 0 }; check(p.tracks.count == n + 2, "an album clicked twice joins the playlist once") }
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); p.playTo(nil); await p.moving?.value
+            check(s.log == ["start 2", "stop"] && !p.busy && p.next(0) == 2, "Play To another output stops the song, and Play starts it again there: \(s.log)") }
         do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }
         UserDefaults.standard.removeObject(forKey: "playlist")
 
@@ -235,6 +237,21 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         UserDefaults.standard.removeObject(forKey: "crossfeed x")
         check(Here.dsd([44100, 96000]) == [] && Here.dsd([176400]) == [64] && Here.dsd([192000, 384000]) == [64, 128], "DSD where DoP fits")
         h.choose(nil)
+
+        // The output goes away: its message says "press play", which has to start the same song.
+        let says = dir.appendingPathComponent("says"), ends = dir.appendingPathComponent("ends")
+        func say(_ trouble: Int, _ player: String) throws { try #"{"ok":true,"stuck":false,"trouble":"\#(trouble > 0 ? "My DAC isn't connected." : "")","trouble_at":\#(trouble),"volume":0.5,"exact":true,"player":\#(player)}"#.appending("\n").write(to: says, atomically: true, encoding: .utf8) }
+        try "#!/bin/sh\nwhile IFS= read -r l; do case \"$l\" in status) cat '\(says.path)';; *) echo '{\"ok\":true}';; esac; done\n".write(to: ends, atomically: true, encoding: .utf8)
+        chmod(ends.path, 0o755)
+        let ourOwn = Here.shared.program
+        Here.shared.program = ends; Here.shared.choose(.init(id: "x", name: "My DAC"))
+        do { let (p, _) = try await clicked(); try say(0, #"{"state":"playing","track":"a.wav","index":2,"count":4,"format":"S16","rate":44100,"position_s":1.0,"duration_s":9.0}"#); p.play(row: 2)
+            try await wait("a song plays on this Mac's output") { p.playing?.id == p.tracks[2].id && p.starting == nil }
+            try say(5, "null"); await p.poll()?.value
+            check(p.message == "My DAC isn't connected." && !p.busy && p.next(nil) == 2 && p.next(0) == 2, "the output is gone: Play starts the same song again")
+            p.message = nil; try say(6, "null"); p.play(row: 1); try await wait("it is still gone") { p.message != nil && !p.busy }
+            check(p.next(nil) == 1, "also a song that never began") }
+        Here.shared.choose(nil); Here.shared.program = ourOwn
         print("this Mac's outputs:", Here.all().map { ($0.name, Here.rates($0.id)) })
 
         // What isn't bit-perfect plays too, and is called what it is.
@@ -321,6 +338,50 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         air.status = ["ok": true, "live": true]; air.playPause(selected: nil)
         check(air.starting?.station == other && air.busy, "and Play connects again")
         air.stop(); check(!air.busy, "Stop while it connects")
+        air.picked = true   // the window has taken the mark off a row that was selected long ago
+        air.playPause(selected: nil); check(air.starting?.station == other, "a mark that went is no choice: Play connects again"); air.stop()
+
+        // A station's news counts while it is on, also when an album that can't be played was asked for, and no longer.
+        func tuned(_ p: Player, _ s: Slow) async -> Int {   // as after `.ready`, but without the directory and the pipe: its news comes from here
+            p.play(other); p.radio?.stream.stop(); p.radio?.ready = true; p.queue = [Track(other)]; p.starting = nil; s.l.withLock { s.at = 0 }; await p.poll()?.value
+            check(p.playing?.station == other, "a station plays"); return p.asked
+        }
+        let bad = [URL(fileURLWithPath: c)]   // an empty file
+        do { let (p, s) = try await clicked(), mine = await tuned(p, s); p.play(album: bad, from: 0)
+            try await wait("an album whose song can't be played") { p.message?.hasPrefix("c: ") == true }
+            p.radio(other, mine, .title("Blue")); p.radio(other, mine, .lost)
+            check(p.playing?.title == "Blue" && p.waiting && s.log.isEmpty, "the station plays on, with its titles")
+            p.radio(other, mine, .over("gone")); check(p.message == "AC/DC: gone" && p.player == nil && p.stopped?.station == other, "and says why it ends")
+            p.radio(other, mine, .lost); check(!p.waiting, "nothing is heard of it after that") }
+        do { let (p, _) = try await clicked(); p.play(other); p.play(album: bad, from: 0); check(p.radio?.stream == nil, "a station that still connects gives way to an album at once")
+            try await wait("which can't be played") { p.message != nil }; check(!p.busy, "and nothing goes on without a Stop button") }
+        do { let (p, s) = try await clicked(), mine = await tuned(p, s), pipe = dir.appendingPathComponent("later.wav"); mkfifo(pipe.path, 0o600); p.play(album: [pipe], from: 0)
+            p.radio(other, mine, .over("gone")); check(p.opening == p.asked, "a station that ends while an album is read doesn't keep it from playing")
+            await Task.detached { release(pipe.path) }.value; try await wait("it is read") { p.loading == 0 } }
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); p.play(other); p.radio(other, p.asked, .over("gone"))
+            check(p.message == "AC/DC: gone" && p.starting == nil && p.playing?.id == p.tracks[2].id && s.log == ["start 2"], "a station that isn't there leaves the song before it alone: \(s.log)")
+            p.stop(); p.play(other); p.radio(other, p.asked, .over("gone")); check(!p.busy && p.stopped?.station == other, "with nothing before it, it is what Play tries again")
+            p.starting = p.tracks[1]; check(p.named(other, "MP3 44.1").station == other, "a station that is handed over late isn't called like the song asked for since") }
+
+        // Paused, a station has no player, but the media keys are still its. Paused by the widget or `eta`, the player still has it.
+        do { let (p, s) = try await clicked(); _ = await tuned(p, s)
+            p.run("play pause"); check(p.player == nil && p.quiet?.station == other, "a paused station is still there for the media keys")
+            p.run("play pause"); check(!p.busy, "pausing it twice changes nothing")
+            p.run("play toggle"); check(p.starting?.station == other && p.quiet?.station == other, "the same key connects again")
+            p.run("play toggle"); check(!p.busy && p.quiet?.station == other, "and pauses it on its way")
+            p.run("play resume"); check(p.starting?.station == other, "Play connects too")
+            p.stop(); check(p.quiet == nil && p.stopped?.station == other, "after Stop the keys are others'") }
+        // Its pipe to this Mac's own output goes with it, also when nobody has opened it yet: the second process would wait for it.
+        func pipes() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? []).filter { $0.hasPrefix("eta-radio-") }.count }
+        Here.shared.program = ends; Here.shared.choose(.init(id: "x", name: "My DAC")); try say(0, "null")
+        do { let (p, _) = try await clicked(), were = pipes(); p.play(other); p.radio?.stream.stop(); p.radio(other, p.asked, .ready("MP3 44.1"))
+            try await wait("a station is handed over") { pipes() == were + 1 && p.starting == nil }
+            p.stop(); check(pipes() == were, "stopped before its sound comes, a station leaves no pipe") }
+        Here.shared.choose(nil); Here.shared.program = ourOwn
+        for press in ["toggle", "resume", "Play in the window"] { let (p, s) = try await clicked(); _ = await tuned(p, s); p.status["player"] = ["state": "paused", "index": 1]
+            p.run("play pause"); check(p.paused, "paused from outside, it stays paused")
+            if press.count > 6 { p.playPause(selected: nil) } else { p.run("play \(press)") }
+            check(p.starting?.station == other, "and plays again: \(press)"); p.stop() }
         UserDefaults.standard.removeObject(forKey: "stations")
 
         UserDefaults.standard.set(false, forKey: "convert"); Here.shared.choose(.init(id: "x", name: "My DAC"))

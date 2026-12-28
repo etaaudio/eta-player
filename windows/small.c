@@ -116,12 +116,12 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         S.down_id = 0;
         ReleaseCapture();
         s = spot_at(&S, x, y);
-        if (was == S_SEEK) { for (int i = 0; i < S.nspots; i++) if (S.spots[i].id == S_SEEK) { seek_drag(RELEASE, S.spots[i].b, x); break; } }
+        if (was == S_SEEK) { int i = S.nspots; while (i-- && S.spots[i].id != S_SEEK) {} if (i >= 0) seek_drag(RELEASE, S.spots[i].b, x); else seek_free(); }   /* folded meanwhile, it isn't always there */
         else if (was && s && s->id == was) small_press(was);
         small_redraw();
         return 0;
     }
-    case WM_CAPTURECHANGED: if (S.down_id) { S.down_id = 0; small_redraw(); } return 0;
+    case WM_CAPTURECHANGED: if (S.down_id) { S.down_id = 0; seek_free(); } return 0;
     case WM_KEYDOWN:
         if ((wp == VK_RETURN || wp == VK_SPACE) && lp & 1 << 30) return 0;
         if (wp == 'M' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0) { small_show(false); return 0; }
@@ -138,6 +138,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 void small_show(bool on)
 {
     if (on == !!small_win) return;
+    ReleaseCapture();   /* with the keys, while the position line is held */
     if (!on) {   /* the large window is there again */
         RECT r;
         GetWindowRect(small_win, &r);

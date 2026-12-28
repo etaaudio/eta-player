@@ -22,6 +22,39 @@ static int reach(mode m, int buffer, int cycle, int ahead, int min, bool wifi)
     return n;
 }
 
+/* Receivers or DACs a b c d, of which eta-send says that these are on; the click at `now` on one of them. */
+static chosen says_on(const char *ids) { chosen c = { 0 }; for (; *ids; ids++) { char id[2] = { *ids, 0 }, sel[3] = { 'r', *ids, 0 }; chosen_add(&c, id, sel); } return c; }
+static const char *click(chosen *c, char which, bool on, bool only, double now)
+{
+    static char l[100];
+    char id[2] = { which, 0 }, sel[3] = { 'r', which, 0 };
+    return chosen_switch(c, id, sel, on, only, now, ",", l, sizeof l) ? l : "";
+}
+static void switches(void)
+{
+    chosen c = { 0 }, a = says_on("a"), ab = says_on("ab"), abc = says_on("abc"), now = says_on("cab");
+    chosen_hear(&c, &a, 0);
+    assert(!strcmp(click(&c, 'b', true, false, 1), "ra,rb") && !strcmp(click(&c, 'c', true, false, 1.3), "ra,rb,rc"));   /* before eta-send says anything of the first */
+    chosen_hear(&c, &a, 2); chosen_hear(&c, &ab, 3); assert(c.n == 3 && chosen_at(&c, "c", "") == 2);   /* one from before them, and one from between them */
+    chosen_hear(&c, &now, 4); assert(c.n == 3 && !c.until && !strcmp(c.on[0].id, "c"));   /* it has all of them, in its own order */
+    chosen_hear(&c, &a, 4.5); assert(c.n == 1);   /* and what it says counts again */
+    chosen_hear(&c, &abc, 5);
+    assert(!strcmp(click(&c, 'a', false, false, 5), "rb,rc") && !strcmp(click(&c, 'b', false, false, 5.2), "rc") && !click(&c, 'c', false, false, 5.4)[0] && c.n == 1);   /* one stays on */
+    assert(!strcmp(click(&c, 'a', true, false, 5.6), "rc,ra") && !strcmp(click(&c, 'b', true, true, 5.8), "rb"));
+    chosen_hear(&c, &abc, 9.7); assert(c.n == 1); chosen_hear(&c, &abc, 9.9); assert(c.n == 3 && !c.until);   /* it never did it */
+    chosen_hear(&c, &a, 10); click(&c, 'b', true, false, 10); snprintf(ab.on[1].id, sizeof ab.on[1].id, "its own number"); chosen_hear(&c, &ab, 11); assert(!c.until);
+
+    /* The sound modes on, and off again before eta-send says so: dither goes off, and stays chosen. */
+    asked d = { 0 };
+    int kept = 1, status = 0, to = asked_switch(true, asked_now(&d, status, 0), &kept, 3, 1);
+    assert(to == 1); d = (asked){ to, 2 };
+    int is = asked_now(&d, status, 0.5); to = asked_switch(false, is, &kept, 3, 1);
+    assert(is == 1 && to == 0 && kept == 1); d = (asked){ to, 2.5 };
+    assert(asked_now(&d, 1, 1) == 0 && asked_now(&d, 0, 1.5) == 0 && asked_now(&d, 1, 1.6) == 1);
+    d = (asked){ 1, 2 }; assert(asked_now(&d, 0, 1.9) == 1 && asked_now(&d, 0, 2) == 0);   /* 2 s at most */
+    kept = 7; assert(asked_switch(true, 0, &kept, 3, 1) == 1 && asked_switch(false, 2, &kept, 3, 1) == 0 && kept == 2 && asked_switch(true, 0, &kept, 3, 1) == 2);
+}
+
 int main(void)
 {
     char t[200];
@@ -32,6 +65,15 @@ int main(void)
     want w = want_mode(QUICK, 1500, false, -1, 0);
     assert(want_next(&w, 20000, 500, -1, 0, t, sizeof t) && !strcmp(t, "rx buffer 5") && !want_next(&w, 20000, 500, -1, 1, t, sizeof t) && w.on);   /* once */
     assert(!want_next(&w, 20000, 500, -1, 9, t, sizeof t) && !w.on);   /* the receiver never took it */
+    w = want_mode(SMOOTH, 1500, false, -1, 0);
+    assert(want_next(&w, 50000, 1000, -1, 1, t, sizeof t) && !want_next(&w, 50000, 1000, -1, 2, t, sizeof t) && want_on(&w, 8) && !want_on(&w, 8.1));   /* its buffer got lost, and no other status comes */
+    switches();
+    assert(queue_over(true, 11, 200, 202) && queue_over(true, 10, 200, 202) && !queue_over(true, 11, 90, 202) && !queue_over(false, 11, 202, 202) && !queue_over(true, -1, 0, 0));   /* 10: the last song can't be opened */
+    skip sk = { 0 };
+    assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped a", 2) && skip_shows(&sk, "skipped a", 2) && !skip_shows(&sk, "skipped a", 3) && skip_shows(&sk, "skipped b", 5));
+    assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped b", 1));   /* another queue */
+    char longest[600]; memset(longest, 'x', 599); longest[599] = 0;
+    assert(skip_shows(&sk, longest, 1) && !skip_shows(&sk, longest, 2));   /* as long as the window takes */
 
     dropouts d = { 0 };
     drops_update(&d, "a", true, 5, 0); drops_update(&d, "a", true, 7, 4); assert(drops_recent(&d, 4) == -1);   /* the start doesn't count */
@@ -53,5 +95,5 @@ int main(void)
     assert(fit_near(6000, 4000, 1000, 1) == 8000 && !fit_near(6000, 4000, 1000, -1) && fit_near(11000, 250, 1000, 1) == 12000 && fit_near(10000, 250, 1000, -1) == 9750 && !fit_near(500000, 500, 1000, 1));
     assert(!fit_card(20000, 500, 1500, t, sizeof t)[0] && strstr(fit_card(21000, 4000, 1500, t, sizeof t), "20 or 24 ms") && strstr(fit_card(5000, 4000, 1500, t, sizeof t), "8 ms or more"));
     assert(fit_samples(20000, 44100) == 882 && fit_samples(500000, 768000) == 384000);
-    puts("ok   modes: every mode is reached, dropouts, and sizes that fit");
+    puts("ok   modes: every mode is reached, dropouts, sizes that fit, and quick clicks");
 }

@@ -130,6 +130,7 @@ LONG turn_take(void) { return InterlockedIncrement(&asked); }
 void turn_done(LONG n) { for (LONG was; (was = done) < n && InterlockedCompareExchange(&done, n, was) != was;) ; }
 bool on_its_way(void) { return done != asked; }
 bool outdated(void) { return mine && mine != asked; }
+bool still_so(LONG n) { return n == asked; }
 
 void run_now(char *cmd)
 {
@@ -199,7 +200,8 @@ static DWORD WINAPI poller(void *arg)
         }
         if (out_here) {
             char *h = malloc(8192);
-            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, 0, (LPARAM)h)) free(h); }
+            LONG n = asked;
+            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, (WPARAM)n, (LPARAM)h)) free(h); }
         }
         Sleep(1000);   /* each status redraws the window: once a second is enough */
     }
@@ -213,7 +215,7 @@ double jnum_or(const char *j, const char *key, double otherwise) { double v = jn
 /* A string value as it is in the JSON (ids: hex, MACs, udp:[fe80::...]); "" if absent or null. */
 char *jraw(const char *j, const char *key, char *out, size_t cap)
 {
-    char v[128];
+    char v[512];   /* a file's name may be long */
     jsub(j, key, v, sizeof v);
     size_t n = v[0] == '"' && strlen(v) >= 2 ? strlen(v) - 2 : 0;
     snprintf(out, cap, "%.*s", (int)n, v + 1);

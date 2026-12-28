@@ -91,6 +91,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 // MARK: - Model
 
 @MainActor final class Player: ObservableObject {
+    static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
     @Published var tracks: [Track] = []
     @Published var status: [String: Any] = [:]
     @Published var peers: [String: Any] = [:]
@@ -104,11 +105,12 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
     var asked = 0   // songs asked for so far
-    var radio: RadioStream?
+    var radio: (stream: RadioStream, asked: Int, ready: Bool, dir: URL?)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player. dir: where the pipe is that an output of this Mac opens
     @Published var waiting = false   // for a station that was lost
     @Published var starting: Track?   // the last one, on its way to etad
-    var stopped: Track?   // Stop was pressed during this song: Play starts it again,
+    var stopped: Track? { didSet { rests = false } }   // the music ended during this song: Play starts it again,
     var picked = false            // unless another row was selected since a song was started
+    private(set) var rests = false   // it is a station that was paused, not stopped: the media keys are still its
     var send = Etad.play, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
@@ -124,7 +126,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     var player: [String: Any]? { status["player"] as? [String: Any] }
-    @Published private var opening = -1   // the album whose songs are being read, by `asked`
+    @Published private(set) var opening = -1   // the album whose songs are being read, by `asked`
     var busy: Bool { player != nil || starting != nil || opening == asked }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
@@ -180,7 +182,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 guard self.here == out, self.asked == mine, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
-                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble } }
+                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil { self.remember() } } }
                 }
                 // redraw only on a change: an idle status is the same poll after poll
                 let was = self.player
@@ -290,7 +292,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
         let songs = rows.map { tracks[$0] }
         func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; status["player"] = pl } }   // until then the old song plays, from the old queue
-        asked += 1; starting = tracks[row]; stopped = nil; picked = false; radio?.stop()
+        asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
         let mine = asked, send = send, here = here, moving = moving
         Task.detached {
             await moving?.value
@@ -325,6 +327,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func play(album: [URL], from: Int) {
         func there() -> Int? { tracks.indices.first { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) } }
         if let at = there() { return play(row: at + from) }
+        if starting?.station != nil { hush() }   // one that plays goes on until the album does
         loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
@@ -341,25 +344,28 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// The music stops first: the next output may be much louder.
     func playTo(_ d: Here.Device?) {
         let before = here
-        here = d; hereVolume = -1; status["player"] = nil; asked += 1; starting = nil; radio?.stop()
+        here = d; hereVolume = -1; end()
         let last = moving
-        moving = Task.detached {
+        moving = Task.detached { [ask] in
             await last?.value
-            if before == nil { _ = Etad.ask("play stop") }
+            if before == nil { _ = ask("play stop") }
             Here.shared.choose(d)
-            await MainActor.run { self.poll() }
+            await self.poll()
         }
     }
 
-    /// An output of this Mac is other programs' again. A song on its way doesn't start.
-    func stop() {
-        stopped = starting ?? playing ?? stopped
-        status["player"] = nil; asked += 1; starting = nil; radio?.stop()
+    /// An output of this Mac is other programs' again. A song on its way doesn't start. `rest`: a station's Pause.
+    func stop(rest: Bool = false) {
+        end(); rests = rest
         moving = sent("play stop", after: moving)   // the next song waits for it
     }
+    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush() }
+    private func remember() { if let t = starting ?? playing { stopped = t } }
+    /// The station is over, if one is on. A second process that still waits for its sound sees the pipe go.
+    func hush() { radio?.stream.stop(); radio?.dir.map { try? FileManager.default.removeItem(at: $0) }; radio = nil; waiting = false }
 
     func playPause(selected: Int?) {
-        if player != nil { run("play toggle") } else if !busy, let s = stopped?.station, !picked { play(s) } else if !busy { play(row: next(selected)) }
+        if player != nil { run("play toggle") } else if !busy, let s = stopped?.station, selected == nil || !picked { play(s) } else if !busy { play(row: next(selected)) }
     }
     /// What Play starts when nothing plays. The selected row may be the one a double-click began with, songs ago.
     func next(_ selected: Int?) -> Int {
@@ -378,6 +384,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @MainActor static func main() {
         let a = CommandLine.arguments
         if a.count == 3, a[1] == "--play-here" { exit(out_process(a[2])) }
+        NSWindow.allowsAutomaticWindowTabbing = false   // one window: the + of its tabs would make another
         ETAPlayerApp.main()
     }
 }
@@ -392,6 +399,9 @@ struct ETAPlayerApp: App {
         WindowGroup("ETA Player") { ContentView(parts: parts) }.defaultSize(width: 1240, height: 760)
             .windowToolbarStyle(.unified(showsTitle: false))
             .commands {
+                CommandGroup(replacing: .newItem) {   // one window. When it was closed, macOS opens it again, as after a click in the Dock
+                    Button("Show Window") { if SmallPlayer.shared.shown { SmallPlayer.shared.back() } else { NSWorkspace.shared.open(Bundle.main.bundleURL) } }.keyboardShortcut("n")
+                }
                 CommandGroup(before: .toolbar) {
                     Toggle("Show Album Art", isOn: $art)
                     Button("Small Player") { SmallPlayer.shared.shown ? SmallPlayer.shared.back() : SmallPlayer.shared.show() }.keyboardShortcut("m", modifiers: [.command, .shift])
@@ -406,7 +416,7 @@ struct ETAPlayerApp: App {
 
 struct ContentView: View {
     @ObservedObject var parts: SystemParts
-    @StateObject private var p = Player()
+    @ObservedObject private var p = Player.shared
     @State private var sel = Set<Track.ID>()
     @State private var dropping = false
     @State private var updating = false     // the receiver's update window (UpdateReceiver.swift)
@@ -451,7 +461,7 @@ struct ContentView: View {
     /// The playing album and the songs on its colour, the player and the receiver floating over them.
     var beside: some View {
         VStack(spacing: 0) {
-            if parts.state != .ok { InstallBanner(parts: parts) }
+            if parts.shows { InstallBanner(parts: parts) }
             Group { if browsing { covers } else if radio { stations } else { playlist } }
                 .scrollIndicators(folded ? .automatic : .never)   // one scroll bar at a time: the receiver's own
                 .overlay(alignment: .topTrailing) { if !folded { receiver } }
@@ -500,7 +510,7 @@ struct ContentView: View {
             }
                 .modifier(OnFloor(floor: floor))
         }
-        .frame(width: 350 + 40).padding(.top, parts.state == .ok ? -44 : 8).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
+        .frame(width: 350 + 40).padding(.top, parts.shows ? 8 : -44).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
     }
 
     /// The bar goes along: its other buttons glide as the receiver grows and shrinks.
@@ -717,6 +727,7 @@ struct InstallBanner: View {
 
     var body: some View {
         let (title, text): (String, String) = switch parts.state {
+        case .ok: ("Something went wrong", parts.error ?? "")   // all files are there, and still
         case .notInApplications: ("Move ETA Player to Applications",
                                   "Drag ETA Player from the disk image to the Applications folder. Then open it from there.")
         case .newerInstalled: ("This copy of ETA Player is too old",
@@ -731,9 +742,10 @@ struct InstallBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let e = parts.error { Text(e).font(.caption).foregroundStyle(.red) }
+                if parts.state != .ok, let e = parts.error { Text(e).font(.caption).foregroundStyle(.red) }
             }
             Spacer()
+            if parts.state == .ok { Button("OK") { parts.error = nil } }
             if parts.state == .missing || parts.state == .outdated {
                 if parts.busy { ProgressView().controlSize(.small) }
                 Button(parts.state == .outdated ? "Update" : "Install") { parts.install() }
@@ -996,7 +1008,7 @@ struct NowPlaying: View {
                     scrub = s
                     if done {
                         p.run("play seek \(s)")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { scrub = nil }   // until the new position arrives
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if scrub == s { scrub = nil } }   // until the new position arrives
                     }
                 }.disabled(pl == nil || dur <= 0)
             }

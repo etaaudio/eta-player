@@ -1,4 +1,4 @@
-// mac/App/CheckUpdate.swift: which release is offered. make -C mac test-app. With "live" it also asks GitHub itself.
+// mac/App/CheckUpdate.swift: which release is offered. And whether an error of Install.swift can be read. make -C mac test-app. With "live" it also asks GitHub itself.
 // SPDX-License-Identifier: MIT
 import AppKit
 import SwiftUI
@@ -74,6 +74,35 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         row("done", up("done", "1.2.0-beta.3"), started: true, want: "βETA OS 1.2.0-beta.3 / Up to date / \(c)")
         row("went back", up("failed"), started: true, want: "βETA OS 1.2.0-beta.2 / It went back. / \(c)")
         row("an older failure", up("failed"), want: "βETA OS 1.2.0-beta.2 / Installed / \(c)")
+        // The panel is closed while the file is downloaded: the row knows of it when it is opened again.
+        let p = Player(), rx: [String: Any] = ["rx_system": "beta-os", "rx_version": b2]
+        nonisolated(unsafe) var given = 0
+        func installs(_ error: String? = nil) async -> (ReceiverUpdate, () async -> Void) {
+            let u = ReceiverUpdate(), dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)   // it is removed afterwards
+            var waits = true
+            u.look = { _, _ in new }; u.give = { _ in given += 1; return nil }
+            u.get = { _ in while waits { try? await Task.sleep(nanoseconds: 10_000_000) }; return error == nil ? (dir.appendingPathComponent("x.update"), nil) : (nil, error) }
+            p.status = rx; u.check(p)
+            for _ in 0..<100 where u.checking { try? await Task.sleep(nanoseconds: 10_000_000) }
+            u.install(p)
+            return (u, { waits = false; for _ in 0..<100 where u.getting != nil { try? await Task.sleep(nanoseconds: 10_000_000) } })
+        }
+        do { let (u, go) = await installs(); u.closed(p); u.check(p); u.install(p)
+            ck("the download still shows when the panel is opened again", u.getting == "1.2.0-beta.3" && !u.checking)
+            await go(); ck("and the receiver gets it once", given == 1 && u.started && u.error == nil)
+            ck("the rest of the status is the poll's", p.status["rx_version"] as? String == b2)
+            p.status = up("sending"); u.closed(p); ck("what is under way isn't forgotten", u.started)
+            p.status = up("failed"); u.closed(p); ck("but its end is, once it was seen", !u.started) }
+        do { let (u, go) = await installs("No internet connection."); u.closed(p); await go()
+            ck("a download that failed meanwhile is told", u.error == "No internet connection." && u.found == new)
+            u.closed(p); ck("once", u.error == nil && u.found == nil) }
+        do { let (u, go) = await installs(); given = 0; p.status["rx_version"] = "1.1.0"; await go()
+            ck("another receiver chosen meanwhile doesn't get it", given == 0 && !u.started && u.error != nil) }
+        // mac/App/Install.swift: nothing is missing here, as after an install that put all files in place but couldn't start the service.
+        let parts = SystemParts()
+        ck("nothing to say about the installed parts", !parts.shows)
+        parts.error = "Restart the Mac."; parts.refresh()
+        ck("an error stays until it was read", parts.state == .ok && parts.shows)
         let args = CommandLine.arguments
         if args.count == 2, args[1] == "live" {   // pages without an hourly limit
             for v in ["1.2.0-beta.3", "1.1.0"] { print("live, running \(v): \(await Releases.check(repo: repo, running: v))") }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /* The Windows player's tags, library, search, order and tempo: eta-library's C and windows/library.c, with the same answers as the Mac (its tests/answers.txt). */
+#include "../windows/dates.h"
 #include "../windows/library.h"
 #include "../windows/release.h"
 #include <assert.h>
@@ -410,6 +411,9 @@ static void test_release(void)
     r.started = true;
     w = rel_says(&r, "beta-os", "1.2.3", "failed", "1.3.0", 100, "It went back."); assert(w.red && !strcmp(w.note, "It went back."));
     w = rel_says(&r, "beta-os", "1.2.3", "sending", "1.3.0", 42, ""); assert(strstr(w.title, "1.3.0") && strstr(w.title, " 42%") && !w.button && w.busy);
+    r = (rel_rx){ .getting = true }; assert(rel_begins(&r, 100)); rel_got(&r, "", 100); assert(!r.getting && rel_begins(&r, 101) && !rel_begins(&r, 105));   /* until eta-send's own status says it */
+    r = (rel_rx){ .checking = true }; rel_checked(&r, REL_NEW, false, "1.3.0", "a.update", "", ""); assert(r.found == REL_NEW && !r.checking && !rel_begins(&r, 0));
+    r = (rel_rx){ .started = 100 }; rel_checked(&r, REL_NEW, false, "1.3.0", "a.update", "", ""); rel_got(&r, "wait", 101); assert(!r.found && !r.error[0]);   /* a file was dropped meanwhile */
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
     r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
@@ -450,4 +454,46 @@ static void test_unlook(void)   /* an album with another cover: its look goes, a
     printf("ok   library: an album with another cover is looked at again\n");
 }
 
-int main(void) { test_library(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+static bool not_d(const song *s, void *arg) { (void)arg; return strcmp(s->album, "D") != 0; }
+static void test_stretch(void)   /* the albums chosen on the slab are the same ones after the library has read more, wherever they stand then */
+{
+    keep k = { 0 };
+    keep_add(&k, "M:\\");
+    put(&k, "M:\\b\\1.flac", "One", "B", "B", "", 1990, 0, CD); put(&k, "M:\\d\\1.flac", "One", "D", "D", "", 1990, 0, CD); put(&k, "M:\\e\\1.flac", "One", "E", "E", "", 1990, 0, CD); put(&k, "M:\\f\\1.flac", "One", "F", "F", "", 1990, 0, CD);
+    shelf *s = shelf_make(&k, NULL, NULL), *t;
+    album **row, **now;
+    search f = search_parse("");
+    int n = search_row(&f, s, BY_ARTIST, &row), shown[] = { 1, 2 }, many = 0;   /* D and E */
+    assert(n == 4 && !strcmp(row[1]->title, "D") && !strcmp(row[2]->title, "E"));
+    put(&k, "M:\\a\\1.flac", "One", "A", "A", "", 1990, 0, CD); put(&k, "M:\\dd\\1.flac", "One", "DD", "DD", "", 1990, 0, CD);
+    t = shelf_make(&k, NULL, NULL);
+    n = search_row(&f, t, BY_ARTIST, &now);   /* A B D DD E F */
+    int *same = row_same(row, shown, 2, t, now, n, &many);
+    assert(n == 6 && many == 2 && !strcmp(now[same[0]]->title, "D") && !strcmp(now[same[1]]->title, "E") && same[0] == 2 && same[1] == 4);
+    assert(row_near(same, many, 0) == 0 && row_near(same, many, 2) == 0 && row_near(same, many, 4) == 1 && row_near(same, many, 5) == 1);   /* what the bubble goes to beside them */
+    free(same);
+    keep_filter(&k, not_d, NULL);
+    free(now); shelf_free(t);
+    t = shelf_make(&k, NULL, NULL);
+    n = search_row(&f, t, BY_ARTIST, &now);
+    same = row_same(row, shown, 2, t, now, n, &many); assert(many == 1 && !strcmp(now[same[0]]->title, "E")); free(same);   /* one is gone */
+    same = row_same(row, shown, 1, t, now, n, &many); assert(!many); free(same);   /* all are */
+    free(now); free(row); shelf_free(t); shelf_free(s); end(&k);
+    printf("ok   library: the chosen stretch stays after news\n");
+}
+
+static void test_dates(void)   /* the folder is read again while the old rows still show: an answer that goes then is in none of them any more */
+{
+    first_out *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    dated rows[] = { { .number = 1, .got = a }, { .number = 2, .got = b }, { .number = 3 } };
+    void *v = a;
+    strcpy(a->date, "1971"); strcpy(b->date, "1972");
+    assert(can_save(&rows[0]) && can_ask(&rows[0]) && can_save(&rows[1]) && !can_save(&rows[2]) && can_ask(&rows[2]));
+    answer_drop(&v, rows, 3);
+    assert(!v && !can_save(&rows[0]) && !rows[0].got && can_save(&rows[1]));
+    rows[1].saved = true; assert(!can_save(&rows[1]) && !can_ask(&rows[1]));   /* what is saved stays as it is in the files */
+    free(b);
+    printf("ok   release dates: what a row shows is there\n");
+}
+
+int main(void) { test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }

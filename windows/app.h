@@ -61,7 +61,7 @@ void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
 void show_artist(const char *name);
-enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE };
+enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */
@@ -70,6 +70,7 @@ void setting_words(const wchar_t *name, wchar_t *out, int cap);   /* L"": none *
 void set_setting_words(const wchar_t *name, const wchar_t *v);
 void seek_line(view *v, box b, int id);
 void seek_drag(int phase, box b, float x);
+void seek_free(void);                               /* the line is let go, and stays with the song */
 double shown_at(void);                               /* the position, or where the line is dragged to */
 
 bool tab_key(view *v, WPARAM key);                   /* Tab and what it leads to */
@@ -94,6 +95,7 @@ void run_turn(char *cmd, LONG n);                   /* on this thread, when it i
 void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
+bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
@@ -124,6 +126,7 @@ bool is_music(const char *path);
 bool lossy(const song *s);
 bool playable(const song *s);
 void decode_start(void);
+bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
 void play_files(const char *const *paths, int n, int start);
 int  decode_check(const wchar_t *from, const wchar_t *to);
@@ -162,6 +165,7 @@ void covers_draw(view *v, box b, float below);       /* below: how much of its e
 bool covers_order(view *v, float x, float y, float right);
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
+void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */
 bool covers_wheel(float x, float y, float notches);
 bool covers_key(WPARAM key);
 bool covers_turn(view *v, int id, int step);         /* the arrow keys on the colour wheel and the switch for the order; false: it is neither */
@@ -204,7 +208,7 @@ const wchar_t *panel_says(void);
 void panel_outs(const outs *o);                      /* the menu of outputs */
 void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
-bool panel_updating(void);                           /* the receiver gets an update */
+bool panel_updating(void);                           /* the receiver gets an update, or is about to */
 extern char status_j[16384];
 
 /* ---- small.c ---- */
@@ -219,6 +223,7 @@ bool tidy_there(void);                               /* is ETA Meta installed? *
 bool tidy_online(void);                              /* and can it ask Discogs and MusicBrainz? Its ordinary build can't: then nothing of that shows, and no such order is sent */
 void tidy_show(void);
 void tidy_end(void);                                 /* closes the window, and stops what it does */
+bool tidy_close(void);                               /* the same, but asks first while files are changed; false: they go on */
 void tidy_press(int id, int arg);
 
 /* ---- system.c ---- */
@@ -259,5 +264,6 @@ struct pane {
 int  pane_run(pane *p);                              /* until pane_close, whose result it returns; 0: a click beside it, or Esc */
 void pane_close(pane *p, int result);
 int  menu_at(HWND h, POINT p, const wchar_t *const *items, const int *ids, int n);
+bool pane_open(void);
 
 #endif

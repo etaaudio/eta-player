@@ -151,13 +151,14 @@ static CRITICAL_SECTION mu;
 static HANDLE wake;
 static volatile LONG stop;   /* something else is wanted: leave off, the next look goes on */
 static keep K;
-static int nmissing;
+static int nmissing, said_missing;   /* folders with something that can't be listed: in the last look, and as the window has it */
 static map again;     /* songs to read once more whatever their date says: something wrote into them. The value: NULL once that is done */
 static char **gone;   /* folders that couldn't be listed in the last look */
 static int ngone;
 static char near_ids[2][NEAR_MOST][2300];
 static int nnear[2];
 static bool unsaved;
+static bool anew;     /* everything is to be read again: until a look got through the files and the covers. ponytail: after another order it starts over; a mark at each song if that ever takes too long */
 static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
 void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); free(n->folders); free(n); }
@@ -169,7 +170,7 @@ static void publish(void)
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
     n->s = shelf_make(&K, is_gone, NULL);
-    n->nmissing = nmissing;
+    n->nmissing = said_missing = nmissing;
     if (!PostMessageW(win, WM_APP_SHELF, 0, (LPARAM)n)) news_free(n);
 }
 static void doing(const wchar_t *t) { wchar_t *w = _wcsdup(t); if (w && !PostMessageW(win, WM_APP_DOING, 0, (LPARAM)w)) free(w); }
@@ -204,7 +205,11 @@ static DWORD WINAPI listener(void *arg)
     (void)arg;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first */
-    for (LONG i; !stop && (i = InterlockedIncrement(&next_ear) - 1) < nears;) { listen_to(ear[i].g->path, ear[i].g->seconds, &ear[i].bpm, &ear[i].key); ear[i].done = true; }
+    wchar_t w[LONG_PATH];
+    for (LONG i; !stop && (i = InterlockedIncrement(&next_ear) - 1) < nears;) {
+        listen_to(ear[i].g->path, ear[i].g->seconds, &ear[i].bpm, &ear[i].key);
+        ear[i].done = GetFileAttributesW(wide(ear[i].g->path, w, N(w))) != INVALID_FILE_ATTRIBUTES;   /* its folder went away meanwhile: next time */
+    }
     CoUninitialize();
     return 0;
 }
@@ -257,6 +262,7 @@ static void listen_for_keys(const shelf *s)
     if (!todo) return;
     for (int i = 0; i < s->n; i++) if (unheard(&s->a[i], 0) || unheard(&s->a[i], 1) || unheard(&s->a[i], 2)) todo[i] = 1, left++;
     for (many = left; left && !stop;) {
+        if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }   /* not in every turn: the disk may be full */
         int i = -1, which = quiet() ? ON_SCREEN : IN_QUEUE;
         EnterCriticalSection(&mu);
         for (int k = 0; k < nnear[which] && i < 0; k++) { int f = shelf_find(s, near_ids[which][k]); if (f >= 0 && todo[f]) i = f; }
@@ -264,7 +270,6 @@ static void listen_for_keys(const shelf *s)
         if (i < 0 && which == ON_SCREEN) { while (!todo[at_]) at_++; i = at_; }
         if (i < 0 && !nears) {   /* music plays, and its keys are known */
             if (some) { publish(); some = false; }
-            if (unsaved) save();
             if (said) { doing(L""); said = false; }
             Sleep(500);
             continue;
@@ -279,7 +284,6 @@ static void listen_for_keys(const shelf *s)
         }
         if (nears) { hear_batch(L"Finding musical keys", many); said = some = true; }
         if (some && GetTickCount64() - shown > 5000) { publish(); shown = GetTickCount64(); some = false; }
-        if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }
     }
     nears = 0;
     if (some) publish();
@@ -315,7 +319,7 @@ static void look_through(int what)
     for (ngone = 0; gone && ngone < all.nunread; ngone++) if (!(gone[ngone] = _strdup(all.unread[ngone]))) break;
     for (int i = 0; i < all.n && !stop; i++) {
         void **v = map_at(&K.songs, all.f[i].path, false);
-        const song *had = v && ((song *)*v)->changed == all.f[i].changed && what != LOOK_EVERYTHING ? *v : NULL;
+        const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
         void **once = map_at(&again, all.f[i].path, false);
         bool more = once && *once;
         if (had && had->day != UNDATED && !more) continue;
@@ -343,7 +347,7 @@ static void look_through(int what)
         map_free(&h.found);
         if (K.songs.n != had) some = unsaved = true;
     }
-    if (some || nmissing) publish();
+    if (some || nmissing || said_missing) publish();
 
     shelf *s = shelf_parts(&K);
     int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */
@@ -364,6 +368,7 @@ static void look_through(int what)
         unsaved = some = true;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Finding cover colors, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
     }
+    if (!stop) anew = false;
     if (some) publish();
     if (unsaved) save();
     some = false;
@@ -413,6 +418,7 @@ static DWORD WINAPI library(void *arg)
     publish();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
+    if (due && !K.songs.n) library_look(LOOK_CHANGED);   /* it was closed before anything was read: at once, and it says so */
     for (;;) {
         SetEvent(rests);
         bool told = WaitForSingleObject(wake, due ? 15000 : INFINITE) == WAIT_OBJECT_0;
@@ -424,6 +430,7 @@ static DWORD WINAPI library(void *arg)
         InterlockedExchange(&stop, 0);
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
+        told = j;   /* also when the order came just as the time was over */
         while (j) {
             job *n = j->next;
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
@@ -436,6 +443,7 @@ static DWORD WINAPI library(void *arg)
             j = n;
         }
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
+        anew |= what == LOOK_EVERYTHING;
         look_through(what);
         due = stop;
     }

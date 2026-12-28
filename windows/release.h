@@ -114,7 +114,8 @@ static inline bool rel_described(const char *json, char out[65], char name[100])
 enum { REL_NONE, REL_UP_TO_DATE, REL_NEW, REL_NO_FILE, REL_FAILED };
 typedef struct {
     int found;              /* what a check found */
-    bool test, checking, getting, started;   /* started: from here; an older update's failure isn't shown */
+    bool test, checking, getting;
+    double started;         /* when, from here; 0: it wasn't, and an older update's failure isn't shown */
     char of[120], repo[40], version[40], name[100], sum[65];   /* of: the system and version it was found for */
     char error[400];
 } rel_rx;
@@ -124,6 +125,21 @@ typedef struct { char title[120], note[460]; const char *button; bool red, busy;
 static inline const char *rel_repo(const char *system) { return !strcmp(system, "beta-os") ? "etaaudio/beta-os" : NULL; }
 static inline const char *rel_system(const char *s) { return !strcmp(s, "beta-os") ? "\316\262ETA OS" : !strcmp(s, "lyte-os") ? "Lyte OS" : !strcmp(s, "ode-os") ? "ODE" : s; }
 static inline bool rel_runs(const char *state) { return state[0] && strcmp(state, "done") && strcmp(state, "failed"); }
+static inline bool rel_begins(const rel_rx *r, double now) { return r->getting || (r->started > 0 && now - r->started < 4); }   /* eta-send's update says it a moment later */
+/* What came of a check, and of a download that eta-send has now. A dropped file makes the row anew: then an answer to something older is for nobody. */
+static inline void rel_checked(rel_rx *r, int found, bool test, const char *version, const char *name, const char *sum, const char *error)
+{
+    if (!r->checking) return;
+    r->checking = false; r->found = found; r->test = test;
+    snprintf(r->version, sizeof r->version, "%s", version); snprintf(r->name, sizeof r->name, "%s", name); snprintf(r->sum, sizeof r->sum, "%s", sum); snprintf(r->error, sizeof r->error, "%s", error);
+}
+static inline void rel_got(rel_rx *r, const char *error, double now)
+{
+    if (!r->getting) return;
+    r->getting = false;
+    snprintf(r->error, sizeof r->error, "%s", error);
+    if (!error[0]) { r->started = now; r->found = REL_NONE; }
+}
 /* state, to, percent, why: eta-send's update, which can also come from a dropped file */
 static inline rel_row rel_says(const rel_rx *r, const char *system, const char *version, const char *state, const char *to, int percent, const char *why)
 {
@@ -146,8 +162,8 @@ static inline rel_row rel_says(const rel_rx *r, const char *system, const char *
     } else if (r->error[0]) { note = r->error; o.red = r->found != REL_FAILED; }
     else if (r->found == REL_UP_TO_DATE) note = "Up to date";
     else if (r->found == REL_NO_FILE) { snprintf(o.note, sizeof o.note, "%.40s is available, but you can't install it from here. Write it to the receiver's card on your computer.", r->version); note = o.note; }
-    else if (r->started && !strcmp(state, "failed")) { note = why[0] ? why : "The update failed."; o.red = true; }
-    else if (r->started && !strcmp(state, "done")) note = "Up to date";
+    else if (r->started > 0 && !strcmp(state, "failed")) { note = why[0] ? why : "The update failed."; o.red = true; }
+    else if (r->started > 0 && !strcmp(state, "done")) note = "Up to date";
     if (note != o.note) snprintf(o.note, sizeof o.note, "%s", note);
     if (o.busy) o.button = NULL;
     return o;
