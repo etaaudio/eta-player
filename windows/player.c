@@ -1162,6 +1162,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         tidy_end();
         out_close();
+        library_end();
         tray(NIM_DELETE, NULL, NULL);
         PostQuitMessage(0);
         return 0;

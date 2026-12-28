@@ -138,6 +138,7 @@ enum { ON_PLAYLIST = 1, ON_LIBRARY };
 void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
 void library_start(void);
+void library_end(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
 void library_add(const char *folder);
 void library_remove(const char *folder);
