@@ -100,7 +100,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	@mkdir -p $(OUT)
 	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -o $(OUT)/mac_output_test
 	$(OUT)/mac_output_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/CheckUpdate.swift App/UpdateReceiver.swift ../tests/check_update_test.swift -o $(OUT)/check_update_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/CheckUpdate.swift App/UpdateReceiver.swift App/Install.swift ../tests/check_update_test.swift -o $(OUT)/check_update_test
 	$(OUT)/check_update_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/Cover.swift App/CoverHue.swift $(TAGS) ../tests/cover_test.swift -o $(OUT)/cover_test
 	$(OUT)/cover_test

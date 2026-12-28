@@ -12,7 +12,8 @@ final class SystemParts: ObservableObject {
 
     @Published private(set) var state: State = .ok
     @Published private(set) var busy = false
-    @Published private(set) var error: String?
+    @Published var error: String?   // until the user has read it, or tries again: also when all files are there by now
+    var shows: Bool { state != .ok || error != nil }   // the banner
 
     private let bundled = Bundle.main.resourceURL!.appendingPathComponent("Install")
     private static let support = URL(fileURLWithPath: "/Library/Application Support/ETA")

@@ -1,4 +1,4 @@
-// mac/App/CheckUpdate.swift: which release is offered. make -C mac test-app. With "live" it also asks GitHub itself.
+// mac/App/CheckUpdate.swift: which release is offered. And whether an error of Install.swift can be read. make -C mac test-app. With "live" it also asks GitHub itself.
 // SPDX-License-Identifier: MIT
 import AppKit
 import SwiftUI
@@ -98,6 +98,11 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
             u.closed(p); ck("once", u.error == nil && u.found == nil) }
         do { let (u, go) = await installs(); given = 0; p.status["rx_version"] = "1.1.0"; await go()
             ck("another receiver chosen meanwhile doesn't get it", given == 0 && !u.started && u.error != nil) }
+        // mac/App/Install.swift: nothing is missing here, as after an install that put all files in place but couldn't start the service.
+        let parts = SystemParts()
+        ck("nothing to say about the installed parts", !parts.shows)
+        parts.error = "Restart the Mac."; parts.refresh()
+        ck("an error stays until it was read", parts.state == .ok && parts.shows)
         let args = CommandLine.arguments
         if args.count == 2, args[1] == "live" {   // pages without an hourly limit
             for v in ["1.2.0-beta.3", "1.1.0"] { print("live, running \(v): \(await Releases.check(repo: repo, running: v))") }

@@ -461,7 +461,7 @@ struct ContentView: View {
     /// The playing album and the songs on its colour, the player and the receiver floating over them.
     var beside: some View {
         VStack(spacing: 0) {
-            if parts.state != .ok { InstallBanner(parts: parts) }
+            if parts.shows { InstallBanner(parts: parts) }
             Group { if browsing { covers } else if radio { stations } else { playlist } }
                 .scrollIndicators(folded ? .automatic : .never)   // one scroll bar at a time: the receiver's own
                 .overlay(alignment: .topTrailing) { if !folded { receiver } }
@@ -510,7 +510,7 @@ struct ContentView: View {
             }
                 .modifier(OnFloor(floor: floor))
         }
-        .frame(width: 350 + 40).padding(.top, parts.state == .ok ? -44 : 8).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
+        .frame(width: 350 + 40).padding(.top, parts.shows ? 8 : -44).padding(.bottom, 92)   // 20 on each side for the shadow; up to the window's top
     }
 
     /// The bar goes along: its other buttons glide as the receiver grows and shrinks.
@@ -727,6 +727,7 @@ struct InstallBanner: View {
 
     var body: some View {
         let (title, text): (String, String) = switch parts.state {
+        case .ok: ("Something went wrong", parts.error ?? "")   // all files are there, and still
         case .notInApplications: ("Move ETA Player to Applications",
                                   "Drag ETA Player from the disk image to the Applications folder. Then open it from there.")
         case .newerInstalled: ("This copy of ETA Player is too old",
@@ -741,9 +742,10 @@ struct InstallBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if let e = parts.error { Text(e).font(.caption).foregroundStyle(.red) }
+                if parts.state != .ok, let e = parts.error { Text(e).font(.caption).foregroundStyle(.red) }
             }
             Spacer()
+            if parts.state == .ok { Button("OK") { parts.error = nil } }
             if parts.state == .missing || parts.state == .outdated {
                 if parts.busy { ProgressView().controlSize(.small) }
                 Button(parts.state == .outdated ? "Update" : "Install") { parts.install() }
