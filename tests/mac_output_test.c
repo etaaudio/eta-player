@@ -120,6 +120,23 @@ int main(int argc, char **argv)
     command("play stop", pj, sizeof pj); kill(air, SIGKILL); waitpid(air, NULL, 0); free(R.b);
     puts("ok   output: a radio station through a pipe, and silence while nothing comes");
 
+    /* one that is stopped before its sound comes: ETA Player takes its pipe away, or closes it unused. The next song doesn't wait for it */
+    for (int opened = 0; opened < 2; opened++) {
+        if (opened) assert(!mkfifo(pipe_, 0600));
+        snprintf(cmd, sizeof cmd, "play files 0\t%s", tick);
+        command(cmd, pj, sizeof pj);
+        int w = -1;
+        for (int t = 0; opened && w < 0; t++) { w = open(pipe_, O_WRONLY | O_NONBLOCK); rest(10); assert(t < 500); }
+        rest(100);
+        unlink(pipe_);
+        if (opened) close(w);
+        uint64_t since = now_ms();
+        start(a);
+        assert(now_ms() - since < 2000);
+        command("play stop", pj, sizeof pj); free(R.b);
+    }
+    puts("ok   output: a station that never came doesn't hold up the next song");
+
     /* what a device can't take: all of the song in another rate and with fewer bits, then silence */
     start(b);
     free(R.b);

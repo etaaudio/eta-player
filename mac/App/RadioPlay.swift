@@ -19,7 +19,7 @@ extension Player {
         hush()
         asked += 1; starting = Track(s); stopped = nil; picked = false
         let mine = asked, stream = RadioStream(s.url, agent: Directory.agent) { n in Task { @MainActor in self.radio(s, mine, n) } }
-        radio = (stream, mine, false)
+        radio = (stream, mine, false, nil)
         stream.start()
     }
 
@@ -47,20 +47,18 @@ extension Player {
 
     private func begin(_ s: Station, _ mine: Int, _ format: String) {
         guard let radio = radio?.stream, let t = starting else { return }
-        self.radio?.ready = true
+        let dir = here == nil ? nil : FileManager.default.temporaryDirectory.appending(path: "eta-radio-\(UUID().uuidString)")
+        self.radio?.ready = true; self.radio?.dir = dir
         let s = t.station ?? s   // with its bitrate by now
         starting = Track(s, format: format, song: t.title == s.name ? "" : t.title)
         Directory.played(s)
-        let send = send, moving = moving, here = here
+        let send = send, moving = moving
         let started = { @MainActor in self.queue = [self.named(s, format)] }
         Task.detached {
             await moving?.value
             let job: @Sendable () -> String?
-            var left: URL?   // to tidy up if nobody opens the pipe
-            if here != nil {
-                let dir = FileManager.default.temporaryDirectory.appending(path: "eta-radio-\(UUID().uuidString)"), pipe = dir.appending(path: "pipe").path
-                left = dir
-                let ticket = dir.appending(path: Track(s).url.lastPathComponent)
+            if let dir {
+                let pipe = dir.appending(path: "pipe").path, ticket = dir.appending(path: Track(s).url.lastPathComponent)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 guard mkfifo(pipe, 0o600) == 0, (try? Data("ETA-LIVE\n\(pipe)".utf8).write(to: ticket)) != nil else { return await self.done(mine, "ETA Player couldn't start the radio.", started) }
                 radio.write { let f = open(pipe, O_WRONLY | O_NONBLOCK | O_CLOEXEC); if f >= 0 { try? FileManager.default.removeItem(at: dir) }; return f < 0 ? nil : f }   // once the player has opened its end
@@ -73,9 +71,9 @@ extension Player {
                 radio.write { to }
                 job = { send([(s.name, from)], 0) }   // it closes this end
             }
-            guard let r = await self.sending(mine, job) else { left.map { try? FileManager.default.removeItem(at: $0) }; return radio.stop() }
+            guard let r = await self.sending(mine, job) else { dir.map { try? FileManager.default.removeItem(at: $0) }; return radio.stop() }
             let e = await r.value
-            if e != nil { radio.stop(); left.map { try? FileManager.default.removeItem(at: $0) } }
+            if e != nil { radio.stop(); dir.map { try? FileManager.default.removeItem(at: $0) } }
             await self.done(mine, e, started)
         }
     }
