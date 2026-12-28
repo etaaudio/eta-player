@@ -21,7 +21,7 @@ static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks MusicBrainz for missing covers", L"tidyCovers" } };
 typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
 typedef struct { char **f; int n; uint8_t *body; size_t size; bool own; double changed; picture *big, *tiny; int w, h; } answer;   /* own: from a thread of this window's */
-typedef enum { IDLE, LOOKING, REVIEW, DOING } state;
+typedef enum { IDLE, LOOKING, REVIEW, DOING, UNDOING } state;   /* UNDOING: the last move; the other pages' undo is DOING */
 
 HWND tidy_win;
 static view T;
@@ -51,7 +51,7 @@ static WNDPROC key_was;
 enum { BIG = 700, TINY = 96 };   /* pictures to choose from: the one on show, and in the list */
 static float all_high;   /* the list as a whole */
 static void again(void) { if (tidy_win) InvalidateRect(tidy_win, NULL, FALSE); }
-static bool turns(void) { return is == LOOKING || is == DOING; }
+static bool turns(void) { return is == LOOKING || is == DOING || is == UNDOING; }
 static void enter(state s)
 {
     bool was = turns();
@@ -144,6 +144,7 @@ static void finish(const wchar_t *title, const wchar_t *more)
     art_free();
     if (key_page) key_is = K_FAILED;
     opened = stopping = false; step = -1;
+    if (is == UNDOING) { moved_any = true; if (!moved_last) all_anew(); moved_last = false; }   /* however it ended: some files may be back */
     items_free();
     wcscpy(head, title); lstrcpynW(count, more, N(count));
     enter(IDLE);
@@ -294,13 +295,13 @@ static void ended(char **f, int n)   /* an order did */
     if (!strcmp(o, "unpack") || (!strcmp(o, "write") && ok)) opened = false;
     if (!ok && strcmp(why, "not-all") && strcmp(why, "stopped") && strcmp(why, "not-open") && !(note[0] && !strcmp(why, "not-moved"))) lstrcpynW(note, reason(why), N(note));
     if (wait_for) return;
+    if (is == UNDOING) { finish(ok ? L"Undone" : stopping ? L"Stopped" : L"Couldn't undo", ok ? count : stopping ? L"Some files may not be back yet. To go on, press Undo Last Move" : L""); return; }
     if (stopping) {
         const wchar_t *more = is == DOING && step != COVERS && step != UNPACK && !ok ? L"All moved files are back in their place" : is == DOING ? L"Earlier changes stay" : L"Nothing was changed in this step";
         wcscpy(result[step], L"Stopped");
         finish(L"Stopped", more);
         return;
     }
-    if (!strcmp(o, "undo")) { moved_any = ok || moved_last; if (!moved_last) all_anew(); moved_last = false; finish(ok ? L"Undone" : L"Couldn't undo", ok ? count : L""); return; }
     if (is == DOING) {
         if (!ok && step != COVERS && step != UNPACK) { enter(REVIEW); return; }   /* all is back; the note says why */
         next_step(false);
@@ -2134,7 +2135,7 @@ void tidy_press(int id, int arg)
         note[0] = 0; wait_for = 0; step = -1;
         wcscpy(head, L"Undo"); wcscpy(count, L"Putting files back");
         ORDER("undo", utf8(folder, f, sizeof f));
-        enter(DOING);
+        enter(UNDOING);
         break;
     }
     again();
@@ -2222,7 +2223,8 @@ void tidy_end(void)
 bool tidy_close(void)
 {
     static bool asks;
-    const wchar_t *q = is != DOING ? NULL : page == DATES ? L"Your songs are still being changed. Close anyway?\n\nIf an album is only partly changed, open Release Dates again and press Undo."
+    const wchar_t *q = is == UNDOING ? L"Files are being moved back. Stop?\n\nSome files may not be back yet. To go on later, open this window again and press Undo Last Move."
+                     : is != DOING ? NULL : page == DATES ? L"Your songs are still being changed. Close anyway?\n\nIf an album is only partly changed, open Release Dates again and press Undo."
                      : page ? L"The cover isn't saved yet. Close anyway?\n\nIf your songs are only partly changed, open Album Art again and press Undo." : L"Files are being moved. Stop, and put them back?";
     if (asks) return false;   /* the main window can be closed too while the question is there */
     if (q) {
