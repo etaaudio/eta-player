@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
-       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, B_FIELD, C_NAME };
+       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME };
 
 news *lib;
 const wchar_t *lib_doing;
@@ -29,9 +29,10 @@ static box strip_box, flow_box, songs_box, page_box;
 static int gripped;      /* 1 the bubble, 2 beside it */
 static double mark = -1;
 static float side_now = 300;
-static float field_x = 1e9f;    /* where the search field over the covers begins */
-/* The orders whose section stands large above the covers, and whose sections have their names along the bar. */
+static float field_x = 1e9f;    /* where the search's results over the covers begin; far off: none are open */
+/* The orders whose sections have their names along the bar. */
 static bool named(void) { return sort_by == BY_GENRE || sort_by == BY_BOTH || sort_by == BY_FORMAT || sort_by == BY_ARTIST || sort_by == BY_DATE; }
+static bool titled(void) { return named() || sort_by == BY_TEMPO || sort_by == BY_KEY; }   /* what the album is sorted by stands large above the covers: by tempo and by key the album's own */
 enum { CELLS = 200 };   /* no bar has room for more names */
 static struct { int section; float w[2]; } names[CELLS + 1];   /* the sections that may show theirs, how wide each is, and in bold; 0: not measured yet. The last place is for the one you are in */
 static int nnames;
@@ -388,7 +389,7 @@ static void facts_line(view *v, const album *a, box b, float size, int weight, i
     if ((sort_by == BY_TEMPO || sort_by == BY_KEY) && a->key >= 0) { p[n].drop = true; p[n].c = tinted(eta_key_tint(a->key)); swprintf(p[n++].t, 300, L"\u2248 %ls \u00b7", W(eta_key_name(a->key, k))); }
     if (rate || rated) {   /* by format all of it */
         p[n].drop = rate; if (rate) p[n].c = tinted(rate);
-        bool kind = rated && a->kind[0] && strcmp(a->section, "Other");
+        bool kind = rated && a->kind[0] && strcmp(a->section, a->kind);
         swprintf(p[n++].t, 300, L"%ls%ls%ls \u00b7", W(!rated ? a->section : a->format[0] ? a->format : "No format"), kind ? L" \u00b7 " : L"", kind ? W(a->kind) : L"");
     }
     p[n].drop = a->l.known && a->l.hue >= 0; p[n].c = glass(a->l); facts(a, p[n++].t, 300);
@@ -423,11 +424,15 @@ static const wchar_t *section_name(int k, order o)
     if (spelt) a.genre = row[spelt[section_of(k)]]->genre;
     return W(shelf_name(o, &a, n, sizeof n));
 }
-static void title_draw(view *v, box b, float shows)   /* the section you are in, large, beside what floats there */
+static void title_draw(view *v, box b, float shows)   /* the section you are in, or the album's tempo or key, large, beside what floats there */
 {
     static wchar_t t[700];
-    if (named()) swprintf(t, N(t), L"%ls", section_name(shown[middle()], sort_by));   /* else the last one, while it goes */
-    float l = b.x + (lib_doing ? text_width(lib_doing, 13, REGULAR) + 46 : 0), r = query[0] || finding ? fminf(b.x + b.w, field_x - 16) : b.x + b.w;
+    const album *a = here();
+    char k[4];
+    if (named()) swprintf(t, N(t), L"%ls", section_name(shown[middle()], sort_by));   /* by colour the last one, while it goes */
+    else if (sort_by == BY_KEY) swprintf(t, N(t), L"%ls", a->key < 0 ? L"No key" : W(eta_key_name(a->key, k)));
+    else if (sort_by == BY_TEMPO) { if (a->bpm > 0) swprintf(t, N(t), L"%d BPM", (int)(a->bpm + 0.5)); else wcscpy(t, L"No tempo"); }
+    float l = b.x + (lib_doing ? text_width(lib_doing, 13, REGULAR) + 46 : 0), r = fminf(b.x + b.w, field_x - 16);
     float w = fminf(text_width(t, 28, SEMIBOLD) + 4, r - l);
     if (w > 0) text(v, at(fmaxf(fminf(b.x + (b.w - w) / 2, r - w), l), b.y, w, b.h), t, 28, SEMIBOLD, CENTRE, fg(shows));
 }
@@ -614,13 +619,21 @@ static void page(view *v, const album *a, box b, float below)
     clip_pop(v);
 }
 
+static const wchar_t *plain_query(void)   /* without the = of artist:"=Name" */
+{
+    char q[400];
+    int k = 0;
+    for (int i = 0; query[i]; i++) if (!(query[i] == '=' && i > 1 && query[i - 1] == '"' && query[i - 2] == ':')) q[k++] = query[i];
+    q[k] = 0;
+    return W(q);
+}
 static void empty(view *v, box b, float below)
 {
     float y = b.y + (b.h - below) / 2 - 80;
     bool none = lib && !lib->nfolders;
     if (!lib || (!none && !query[0] && lib_doing)) { text(v, at(0, y + 40, b.w, 30), lib_doing ? lib_doing : L"", 16, REGULAR, CENTRE, fg(0.6f)); return; }
-    icon(v, b.w / 2, y + 20, query[0] && !none ? 0xE721 : 0xE93C, 42, fg(0.5f));
-    text(v, at(0, y + 56, b.w, 34), none ? L"No music yet" : query[0] ? F(L"No results for \u201c%ls\u201d", W(query)) : L"No music found", 22, BOLD, CENTRE, fg(1));
+    icon(v, b.w / 2, y + 20, 0xE93C, 42, fg(0.5f));
+    text(v, at(0, y + 56, b.w, 34), none ? L"No music yet" : query[0] ? F(L"No results for \u201c%ls\u201d", plain_query()) : L"No music found", 22, BOLD, CENTRE, fg(1));
     text(v, at(0, y + 92, b.w, 22), none ? L"Add the folder your music is in, on this PC or on a NAS." : query[0] ? L"Check the spelling or try something else." : L"The library can show FLAC, Apple Lossless, WAV, AIFF, DSF, DFF, MP3, AAC and WMA files.", 14, REGULAR, CENTRE, fg(0.6f));
     if (none || query[0]) {
         box a = at(b.w / 2 - 75, y + 130, 150, 34);
@@ -633,8 +646,8 @@ static void empty(view *v, box b, float below)
 void covers_draw(view *v, box b, float below)
 {
     glide_row();
-    static glide_x named_;
-    float shows = glide_place(&named_, named(), 0.3), top = 38 * shows, tags_ = 18 * shows;
+    static glide_x titled_, named_;
+    float shows = glide_place(&titled_, titled(), 0.3), top = 38 * shows, names_ = glide_place(&named_, named(), 0.3), tags_ = 18 * names_;
     static char near_id[2300];
     const album *o = opened();
     if (nshown && where == target && strcmp(near_id, here()->id)) {   /* the covers on screen, from the middle out */
@@ -649,7 +662,7 @@ void covers_draw(view *v, box b, float below)
     if (!a) { empty(v, b, below); return; }
     float songs = fminf(fmaxf((b.h - below) * 0.26f, 72), 190);
     songs = fmaxf(songs - tags_, 72);   /* the names take theirs from the songs, what is above the covers from those */
-    float flow = b.h - below - songs - 8 - 78 - 48 - top - tags_;
+    float flow = b.h - below - songs - 8 - 56 - 48 - top - tags_;
     flow_box = at(0, b.y, b.w, top + flow);
     side_now = fminf(flow / 1.3f, b.w * 0.4f);
     ink fl = covers_floor();
@@ -673,16 +686,17 @@ void covers_draw(view *v, box b, float below)
         icon(v, x - 18, y + 16, paused ? 0xE769 : 0xE767, 17, fg(1));
         text(v, at(x, y, b.w - 28 - x, 30), t, 21, BOLD, LEFT, fg(1));
     } else text(v, at(28, y, b.w - 56, 30), W(a->title), 21, BOLD, CENTRE, fg(1));
-    artist_name(v, a, at(28, y + 29, b.w - 56, 24), 17, CENTRE);
-    facts_line(v, a, at(28, y + 54, b.w - 56, 20), 13, REGULAR, CENTRE);
+    float beside = 28;   /* what stands to the left of the artist */
     if (lo >= 0) {
         const wchar_t *t = F(L"%d of %d albums", nshown, nrow);
         float w = text_width(t, 13, REGULAR);
-        text(v, at(28, y + 54, w + 4, 20), t, 13, REGULAR, LEFT, fg(0.6f));
-        click_button(v, at(34 + w, y + 52, 24, 24), C_CLEAR, 0, L"Show all albums");
-        icon(v, 46 + w, y + 64, 0xE711, 9, fg(0.7f));
+        text(v, at(28, y + 31, w + 4, 20), t, 13, REGULAR, LEFT, fg(0.6f));
+        click_button(v, at(34 + w, y + 29, 24, 24), C_CLEAR, 0, L"Show all albums");
+        icon(v, 46 + w, y + 41, 0xE711, 9, fg(0.7f));
+        beside = w + 70;
     }
-    y += 78 + 8;
+    artist_name(v, a, at(beside, y + 29, b.w - 2 * beside, 24), 17, CENTRE);
+    y += 56 + 8;
     box st = at(28, y, b.w - 56, 34);
     y += 40 + tags_;
     songs_box = at(0, y, b.w, songs);
@@ -694,7 +708,7 @@ void covers_draw(view *v, box b, float below)
     for (int i = 0; i < a->n; i++) { float ry = y + 30 * (float)i + heads(a, i, HEAD_SMALL) - songs_at; head(v, a, i, 42, ry, b.w - 84, HEAD_SMALL); if (ry + 30 > y && ry < y + songs) song_row(v, a, i, at(42, ry, b.w - 84, 30), &s, any); }
     scroll_bar(v, at(b.w - 14, y, 14, songs), &songs_at, songs_tall, C_SCROLL);
     clip_pop(v);
-    if (named()) names_draw(v, at(st.x, st.y + 32, st.w, 20), shows);
+    if (named()) names_draw(v, at(st.x, st.y + 32, st.w, 20), names_);
     strip_draw(v, st, tags_);
     if (lib_doing) {
         float w = text_width(lib_doing, 13, REGULAR) + 30;
@@ -714,6 +728,7 @@ static int nhits, boxed;
 static float bub_at, bub_tall;
 static box bub_box, bub_list;
 static bool setting_text;
+static double hangs_since = -9;   /* the results, below the glass */
 static WNDPROC edit_was;
 
 /* "color:" with nothing after it shows a wheel: what is found follows the drop on it. The colour is in the search once it is kept. */
@@ -865,6 +880,7 @@ void search_open(bool on)
 {
     if (on == finding) { if (on) SetFocus(edit); return; }
     finding = on;
+    if (on) hangs_since = now_s();
     if (on && !edit) {
         edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, win, NULL, GetModuleHandleW(NULL), NULL);
         edit_was = (WNDPROC)SetWindowLongPtrW(edit, GWLP_WNDPROC, (LONG_PTR)search_proc);
@@ -993,83 +1009,153 @@ static void foot_draw(view *v, float x, float y, float w)   /* how much was foun
     text(v, at(b.x, b.y, b.w - 10, b.h), say, 14, SEMIBOLD, RIGHT, fg(all_added ? 0.5f : 1));
 }
 
-static int field_draw(view *v, box f, float *left, float *right)   /* the glass, the filters in boxes and the cross; the rest of the search goes between left and right */
-{
-    round_box(v, f, 20, mix(solid(dark ? 0.1f : 0.12f), fg(1), 0.08f));
-    icon(v, f.x + 22, f.y + 20, 0xE721, 17, fg(1));
-    float fx = f.x + 42, fr = f.x + f.w - 14;
-    char bx[8][120];
-    int n = boxes_of(bx);
-    for (int i = 0; i < n; i++) {
-        const hint *c = box_hue(bx[i]);
-        const wchar_t *name = W(c ? c->label : bx[i]);
-        float dot = c ? 18 : 0, bw = fminf(text_width(name, 14, REGULAR), 130) + 16 + dot;
-        if (fx + bw > f.x + f.w - 90) { if (i < n - 1) continue; bw = fmaxf(f.x + f.w - 90 - fx, 40); }
-        wcscpy(spot_add(v, at(fx, f.y + 7, bw, 26), B_BOX, i, ROLE_BUTTON, F(L"Remove %ls", W(bx[i])))->tip, L"Remove");
-        round_box(v, at(fx, f.y + 7, bw, 26), 7, fg(is_hot(v, B_BOX, i) ? 0.24f : 0.14f));
-        if (c) circle(v, fx + 14, f.y + 20, 6, look_ink(c->l));
-        text(v, at(fx + 8 + dot, f.y + 7, bw - 14 - dot, 26), name, 14, REGULAR, LEFT, fg(1));
-        fx += bw + 6;
-    }
-    if (query[0]) { fr -= 24; click_button(v, at(fr, f.y + 8, 24, 24), B_CLEAR, 0, L"Clear Search"); icon(v, fr + 12, f.y + 20, 0xE711, 11, fg(0.7f)); fr -= 4; }
-    *left = fx; *right = fr;
-    return n;
-}
+/* The search is one piece of glass in the bar. Without a search it is only the icon; else it grows out of it to the left, as wide as what is searched for, or into the whole field
+ * while the results hang below it. Its right end stays where it is. */
+enum { GLASS = 36, FIELD = 420, CLOSED = 300 };   /* its height, which is also the icon's width; the field's width; the most without the results */
+static float glass_w = GLASS, glass_to = GLASS;   /* how wide it is, and will be */
+static double grows_since = -9;
+static bool grows(void) { return fabsf(glass_w - glass_to) > 0.5f; }
+static float eased(double since_) { float t = still ? 1 : (float)fmin((now_s() - since_) / 0.28, 1); return t * t * (3 - 2 * t); }   /* as the receiver's settings */
+ink search_ink(void) { ink floor_ = browsing ? covers_floor() : wash(); return mix(floor_, grey(1, 1), dark ? 0.15f : 0.6f); }   /* opaque: the text field in it has the same */
+static float box_width(const char *b) { const hint *c = box_hue(b); return fminf(text_width(W(c ? c->label : b), 14, REGULAR), 130) + 16 + (c ? 18 : 0); }
 
-void search_draw(view *v, float right, float top)
+static void edit_place(view *v, box b)
 {
-    float field = fmaxf(right - 420, 8);
-    if (field != field_x) { field_x = field; go_on(); }
-    if (!finding) {   /* only its field, which stays while something is searched for; a click opens the rest */
-        box f = at(fmaxf(right - 420, 8) + 16, top + 4, 388, 40);
-        float fx, fr;
-        place_edit();
-        shadow(v, f, 20, 10, 3, 0.3f);
-        spot_add(v, f, B_FIELD, 0, ROLE_BUTTON, F(L"Search: %ls", W(query)));
-        field_draw(v, f, &fx, &fr);
-        text(v, at(fx, f.y, fr - fx, 40), W(query + boxed), 16, REGULAR, LEFT, fg(1));
-        return;
-    }
-    float w = 420, x = fmaxf(right - w, 8), y = top + 4, wh = wheeled ? 304 : 0, foot = nhits && (!npicks || hue_at >= 0) ? 44 : 0;
-    float most = fmaxf(fminf(v->h_ - y - 110 - wh - foot, wheeled ? 240 : 460), 80);
-    bub_list = at(x + 12, y + 68 + wh, w - 24, 1e5f);
-    bub_tall = bubble_rows(v, x + 12, 0, w - 24, false);
-    const wchar_t *say = bub_tall > 0 || wheeled ? NULL : lib && !lib->nfolders ? L"First, add your music folder in the Library." : query[0] ? L"Nothing found" : NULL;
-    float lh = fminf(bub_tall, most), h = 72 + wh + (lh > 0 ? lh + 12 : say ? 34 : 0) + foot;
-    box b = at(x, y, w, h);
-    bub_box = b;
-    shadow(v, b, 18, 16, 6, 0.4f);
-    round_box(v, b, 18, solid(dark ? 0.1f : 0.12f));
-    if (nhints && hints[0].l.known) round_box(v, b, 18, fade(look_ink(hints[hue_at < 0 ? 0 : hue_at].l), 0.25f));
-    round_line(v, b, 18, 1, grey(1, dark ? 0.16f : 0.6f));
-    spot_add(v, b, B_NOTHING, 0, ROLE_AREA, L"");
-    box f = at(x + 16, y + 16, w - 32, 40);
-    float fx, fr;
-    int n = field_draw(v, f, &fx, &fr);
-    float k = v->dpi / 96;
     static HFONT font;
     static float font_k;
+    static ink had;
+    float k = v->dpi / 96;
+    ink c = search_ink();
     if (font_k != k) {
         if (font) DeleteObject(font);
         font = CreateFontW(-(int)(16 * k + 0.5f), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         font_k = k;
         SendMessageW(edit, WM_SETFONT, (WPARAM)font, FALSE);
     }
-    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)(n ? L"" : L"Songs, artists, colors\u2026"));
-    RECT was, want = { (LONG)(fx * k), (LONG)((f.y + 9) * k), (LONG)(fr * k), (LONG)((f.y + 32) * k) };
+    RECT was, want = { (LONG)(b.x * k), (LONG)(b.y * k), (LONG)((b.x + b.w) * k), (LONG)((b.y + b.h) * k) };
     GetWindowRect(edit, &was);
     MapWindowPoints(NULL, win, (POINT *)&was, 2);
     if (memcmp(&was, &want, sizeof was)) SetWindowPos(edit, HWND_TOP, want.left, want.top, want.right - want.left, want.bottom - want.top, SWP_NOACTIVATE);
-    if (say) text(v, at(x + 26, y + 64, w - 40, 26), say, 14, REGULAR, LEFT, fg(0.6f));
-    if (wheeled) wheel_draw(v, x + 16, y + 68, w - 32);
-    if (foot) foot_draw(v, x + 16, y + h - foot, w - 32);
-    if (lh <= 0) return;
-    bub_list = at(x + 12, y + 68 + wh, w - 24, lh);
-    clip_push(v, bub_list);
-    bub_at = fminf(fmaxf(bub_at, 0), bub_tall - lh);
-    bubble_rows(v, x + 12, bub_list.y - bub_at, w - 24, true);
+    if (memcmp(&had, &c, sizeof c)) { had = c; InvalidateRect(edit, NULL, TRUE); }   /* the glass changes its colour with the music */
+}
+
+float search_place(float right, float edge)   /* edge: what stands to the left of it ends there; only the open field may cover that */
+{
+    static char had[400];
+    static bool was_open, was_there, set;
+    static float from;
+    bool there = finding || (browsing && query[0]);
+    if (!finding) place_edit();
+    float to = GLASS;
+    if (finding) to = fmaxf(fminf(FIELD, right - 198), GLASS);   /* 198: the switch between playlist and library stays */
+    else if (there) {
+        char bx[8][120];
+        int n = boxes_of(bx);
+        to = 76;
+        for (int i = 0; i < n; i++) to += box_width(bx[i]) + 6;
+        if (query[boxed]) to += text_width(W(query + boxed), 16, REGULAR) + 4;
+        to = fminf(fminf(to, CLOSED), right - edge - 8);
+        if (to < 110) to = GLASS;   /* no room: the icon, marked */
+    }
+    if (set && (was_open != finding || was_there != there || (there && strcmp(had, query)))) { from = glass_w; grows_since = now_s(); }
+    if (!set) { from = to; set = true; }
+    was_open = finding; was_there = there;
+    snprintf(had, sizeof had, "%s", query);
+    float k = eased(grows_since);
+    glass_to = to;
+    glass_w = from + (to - from) * k;
+    if (k < 1) go_on();
+    return right - glass_w;
+}
+
+void search_draw(view *v, float right, float top, int id)
+{
+    box f = at(right - glass_w, top, glass_w, GLASS);
+    bool any = query[0] && (finding || browsing), wide_ = glass_to > GLASS;
+    float out = fminf((glass_w - GLASS) / 60, 1);   /* 0: only the icon */
+    if (!any && !finding && out <= 0) { click_button(v, f, id, 0, L"Search your music (Ctrl+F)"); icon(v, f.x + 18, f.y + 18, 0xE721, 17, fg(1)); return; }
+    glass_box(v, f, 18, search_ink(), dark, any ? 1 : finding ? fmaxf(out, 0.4f) : out);
+    if (finding) spot_add(v, f, B_NOTHING, 0, ROLE_AREA, L"");
+    spot *s = spot_add(v, finding ? at(f.x, f.y, GLASS, GLASS) : f, id, 0, ROLE_BUTTON, any ? F(L"Search: %ls", plain_query()) : L"Search your music (Ctrl+F)");
+    wcscpy(s->tip, finding ? L"Close the results (Esc)" : any ? L"Show the results (Ctrl+F)" : s->name);
+    if (!finding && is_hot(v, id, 0)) round_box(v, f, 18, fg(0.06f));
+    icon(v, f.x + 18, f.y + 18, 0xE721, 17, fg(1));
+    if (any && !wide_ && !grows()) circle(v, f.x + 27, f.y + 9, 4, rgba(0.35f, 0.65f, 1, 1));
+    /* What is in it has its place at once, as if the glass were all there, and shows as far as the glass goes. */
+    float fx = f.x + 38, fr = right - 12, all = f.x + fmaxf(glass_to, glass_w);
+    if (any && glass_w > 100) {
+        fr -= 24;
+        click_button(v, at(fr, f.y + 6, 24, 24), B_CLEAR, 0, L"Clear Search");
+        icon(v, fr + 12, f.y + 18, 0xE711, 11, fg(0.7f * out));
+        fr -= 4;
+    }
+    if (fr <= fx) { if (finding) edit_place(v, at(-3000, f.y, FIELD, 23)); return; }
+    clip_push(v, at(fx, f.y, fr - fx, GLASS));
+    char bx[8][120];
+    int n = any ? boxes_of(bx) : 0;
+    float last = all - (finding ? 90 : 40);   /* the filters end there: room to type, or only for the cross */
+    for (int i = 0; i < n; i++) {
+        const hint *c = box_hue(bx[i]);
+        float dot = c ? 18 : 0, bw = box_width(bx[i]);
+        float ends = last - (i < n - 1 ? 28 : 0);
+        if (fx + bw > ends && i) { fx += text(v, at(fx, f.y, 40, GLASS), F(L"+%d", n - i), 14, REGULAR, LEFT, fg(0.7f)) + 6; break; }   /* the others: only how many */
+        bw = fminf(bw, ends - fx);
+        if (bw < 30) break;
+        box b = at(fx, f.y + 5, bw, 26);
+        if (finding) wcscpy(spot_add(v, b, B_BOX, i, ROLE_BUTTON, F(L"Remove %ls", W(bx[i])))->tip, L"Remove");   /* closed, a click anywhere but on the cross opens the results */
+        round_box(v, b, 13, fg(finding && is_hot(v, B_BOX, i) ? 0.24f : 0.12f));
+        if (c) circle(v, fx + 14, f.y + 18, 6, look_ink(c->l));
+        text(v, at(fx + 8 + dot, b.y, bw - 14 - dot, 26), W(c ? c->label : bx[i]), 14, REGULAR, LEFT, fg(1));
+        fx += bw + 6;
+    }
+    const wchar_t *cue = n ? L"" : L"Songs, artists, colors\u2026";
+    float end = all - 12 - (any ? 28 : 0);
+    bool typed = finding && !grows();
+    const wchar_t *rest = query[0] ? W(query + boxed) : finding ? cue : L"";
+    if (rest[0] && end - fx < 40 && text_width(rest, 16, REGULAR) > end - fx) rest = L"\u2026";
+    if (!typed) text(v, at(fx, f.y, end - fx, GLASS), rest, 16, REGULAR, LEFT, fg(query[0] ? 1 : 0.5f));
     clip_pop(v);
-    scroll_bar(v, at(x + w - 13, bub_list.y, 12, lh), &bub_at, bub_tall, B_SCROLL);
+    if (!finding) return;
+    SendMessageW(edit, EM_SETCUEBANNER, TRUE, (LPARAM)cue);
+    edit_place(v, at(typed ? fx : -3000, f.y + 7, fmaxf(end - fx, 20), 23));   /* it has the keyboard from the start, and comes into view when the glass is there */
+}
+
+void results_draw(view *v, float right, float top)
+{
+    float w = FIELD, x = fmaxf(right - w, 8), y = top + 4, wh = wheeled ? 304 : 0, foot = nhits && (!npicks || hue_at >= 0) ? 44 : 0;
+    float begins = finding ? x : 1e9f;
+    if (begins != field_x) { field_x = begins; go_on(); }
+    bub_box = at(0, 0, 0, 0);
+    if (!finding) return;
+    float most = fmaxf(fminf(v->h_ - y - 70 - wh - foot, wheeled ? 240 : 500), 80);
+    bub_list = at(x + 12, y + 12 + wh, w - 24, 1e5f);
+    bub_tall = bubble_rows(v, x + 12, 0, w - 24, false);
+    const wchar_t *say = bub_tall > 0 || wheeled ? NULL : lib && !lib->nfolders ? L"First, add your music folder in the Library." : query[0] ? L"Nothing found" : NULL;
+    float lh = fminf(bub_tall, most), h = 12 + wh + (lh > 0 ? lh + 12 : say ? 34 : 0) + foot;
+    if (h <= 12) return;
+    box b = at(x, y, w, h);
+    float hangs = eased(hangs_since);
+    if (hangs < 1) { b.h *= hangs; go_on(); }   /* it comes down from the glass */
+    if (b.h < 1) return;
+    bub_box = b;
+    shadow(v, b, 18, 16, 6, 0.4f);
+    round_box(v, b, 18, solid(dark ? 0.1f : 0.12f));
+    if (nhints && hints[0].l.known) round_box(v, b, 18, fade(look_ink(hints[hue_at < 0 ? 0 : hue_at].l), 0.25f));
+    round_line(v, b, 18, 1, grey(1, dark ? 0.16f : 0.6f));
+    spot_add(v, b, B_NOTHING, 0, ROLE_AREA, L"");
+    clip_push(v, b);
+    if (say) text(v, at(x + 26, y + 10, w - 40, 26), say, 14, REGULAR, LEFT, fg(0.6f));
+    if (wheeled) wheel_draw(v, x + 16, y + 16, w - 32);
+    if (foot) foot_draw(v, x + 16, y + h - foot, w - 32);
+    if (lh > 0) {
+        bub_list = at(x + 12, y + 12 + wh, w - 24, lh);
+        clip_push(v, bub_list);
+        bub_at = fminf(fmaxf(bub_at, 0), bub_tall - lh);
+        bubble_rows(v, x + 12, bub_list.y - bub_at, w - 24, true);
+        clip_pop(v);
+        scroll_bar(v, at(x + w - 13, bub_list.y, 12, lh), &bub_at, bub_tall, B_SCROLL);
+    }
+    clip_pop(v);
 }
 
 /* ---- clicks ---- */
@@ -1115,7 +1201,6 @@ void covers_click(view *v, int id, int arg, bool twice)
     case C_BACK: if (!twice) covers_open(NULL); break;
     case C_ADD: { char **p = NULL; int n = pick_paths(true, &p); for (int i = 0; i < n; i++) { library_add(p[i]); free(p[i]); } free(p); break; }
     case C_QUERY: set_query(""); break;
-    case B_FIELD: search_open(true); break;
     case B_BOX: unbox(arg); break;
     case B_CLEAR: set_query(""); break;
     case B_HINT: if (arg < nhints) { char q[420]; strcpy(q, hints[arg].query); set_query(q); } break;

@@ -170,7 +170,10 @@ void covers_show_playing(void);                      /* its album by itself, wit
 void covers_sort(void);
 ink covers_floor(void);
 void search_open(bool on);
-void search_draw(view *v, float right, float top);
+float search_place(float right, float edge);        /* how far its glass goes to the left now; edge: what stands there ends there */
+void search_draw(view *v, float right, float top, int id);   /* that glass, or only its icon */
+void results_draw(view *v, float right, float top);  /* what hangs below it while it is open */
+ink search_ink(void);                               /* the glass, behind the text field */
 void search_text(void);                              /* the text field changed */
 LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 

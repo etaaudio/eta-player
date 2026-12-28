@@ -404,7 +404,9 @@ struct ContentView: View {
     @State private var dropping = false
     @State private var updating = false     // the receiver's update window (UpdateReceiver.swift)
     @State private var updateFile: URL?
-    @State private var finding = false      // the search bubble (eta-library)
+    @State private var finding = false      // what the search finds, below its field in the bar (eta-library)
+    @State private var fieldEnd: CGFloat = 0   // from there to the window's right edge
+    @State private var width: CGFloat = 0   // the window's
     @State private var phone = false        // the iPhone remote (Remote.swift)
     @Environment(\.colorScheme) private var scheme
     @State private var panel = false
@@ -423,7 +425,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1040, minHeight: 560)
+        .frame(minWidth: 1124, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -447,6 +449,9 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {   // what they stand for, below the bar
             if over, !panel, p.here == nil { EtaPanel(p: p, tag: true).padding(.top, 6).padding(.trailing, 8).allowsHitTesting(false).transition(.opacity) }
         }
+        .overlay(alignment: .topTrailing) { if finding { finds } }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: browsing) { finding = false }
         .overlay { CrossfeedOver(p: p, receiver: folded ? nil : CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
@@ -456,9 +461,19 @@ struct ContentView: View {
         .toolbarBackground(.hidden, for: .windowToolbar)
     }
 
+    /// What the search finds. A click beside it closes it; the filter stays in the bar.
+    var finds: some View {
+        let there = Set(p.tracks.map(\.url.path)), shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return ZStack(alignment: .topTrailing) {
+            Color.clear.contentShape(Rectangle()).onTapGesture { finding = false }.accessibilityHidden(true)
+            SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
+                .background(Color(nsColor: .windowBackgroundColor).opacity(0.35)).clipShape(shape).modifier(Floating(shape: shape)).padding(.trailing, fieldEnd).padding(.top, 6)
+        }.transition(.opacity)
+    }
+
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
-        LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, search: finding ? nil : { finding = true })
+        LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
             .modifier(Edges(player: NowPlaying(p: p, track: current, selected: nil, show: toPlaying)))
     }
 
@@ -483,7 +498,7 @@ struct ContentView: View {
 
     /// The bar goes along: its other buttons glide as the receiver grows and shrinks.
     func show(_ on: Bool) {
-        panel = on; if on { folded = false }
+        panel = on; if on { folded = false; finding = false }
         withAnimation(still ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: growTime)) { room = on ? 1 : 0 }
     }
 
@@ -499,12 +514,11 @@ struct ContentView: View {
             if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
-        ToolbarItem(placement: .primaryAction) {   // by itself: in the group, the wheel that comes and goes would close the bubble
-            Button { finding.toggle() } label: { Label("Search", systemImage: "magnifyingglass") }.keyboardShortcut("f").help("Search your music (⌘F)").popover(isPresented: $finding, arrowEdge: .bottom) {
-                let there = Set(p.tracks.map(\.url.path))
-                SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
-            }
+        ToolbarItem(placement: .primaryAction) {   // by itself: its glass grows into the field
+            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 724 : 364) - (panel ? 440 : 220))
+                .background { End(open: finding) { fieldEnd = $0 } }
         }
+        if #available(macOS 26, *), !panel || width > 1184 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
         ToolbarItem(placement: .primaryAction) { CrossfeedButton(p: p) }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
@@ -782,6 +796,18 @@ struct Room<Icons: View>: ViewModifier, Animatable {
 /// Glass like that of the bar around its buttons, for icons that aren't there yet.
 struct Pill: ViewModifier {
     func body(content: Content) -> some View { if #available(macOS 26, *) { content.frame(height: 36).glassEffect(.regular, in: .capsule) } else { content } }
+}
+
+/// Says how far its right end is from the window's when `open` changes. In full screen the bar is a window of its own, as wide.
+struct End: NSViewRepresentable {
+    let open: Bool, says: (CGFloat) -> Void
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        guard open else { return }
+        DispatchQueue.main.async { if let w = v.window { let d = w.frame.width - v.convert(v.bounds, to: nil).maxX; if abs(d - context.coordinator.at) > 0.5 { context.coordinator.at = d; says(d) } } }
+    }
+    func makeCoordinator() -> At { At() }
+    final class At { var at: CGFloat = -1 }
 }
 
 /// Glass like that of the bar's other buttons.
