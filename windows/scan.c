@@ -322,7 +322,7 @@ static void look_through(int what)
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
         void **once = map_at(&again, all.f[i].path, false);
         bool more = once && *once;
-        if (had && had->day != UNDATED && !more) continue;
+        if (had && !song_lacks(had) && !more) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
         if (more && s->changed >= 0) {
             *once = NULL;
@@ -331,7 +331,7 @@ static void look_through(int what)
             had = NULL;
         }
         if (had && s->changed < 0) { song_drop(s); continue; }   /* it can't be read now: next time */
-        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates */
+        if (had) { song *t = song_filled(had, s->year, s->day, s->kbps); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates, or bitrates */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
         read++;

@@ -120,7 +120,7 @@ static song *make(const char *path, double changed, const char *const v[6], cons
     if (!s) abort();
     char *p = (char *)(s + 1), **to[] = { &s->path, &s->title, &s->artist, &s->album, &s->album_artist, &s->genre, &s->composer, &s->text };
     for (size_t i = 0; i < NEL(in); i++) { size_t l = strlen(in[i]) + 1; *to[i] = memcpy(p, in[i], l); p += l; }
-    s->changed = changed; s->seconds = t->seconds; s->bpm = t->bpm; s->year = t->year; s->day = t->day; s->track = t->track; s->heard = heard; s->key = key; s->f = t->f; s->refs = 1;
+    s->changed = changed; s->seconds = t->seconds; s->bpm = t->bpm; s->year = t->year; s->day = t->day; s->track = t->track; s->kbps = t->kbps; s->heard = heard; s->key = key; s->f = t->f; s->refs = 1;
     return s;
 }
 song *song_new(const char *path, double changed, const tags *all, bool heard)
@@ -133,12 +133,13 @@ song *song_new(const char *path, double changed, const tags *all, bool heard)
 }
 song *song_heard(const song *s, double bpm, int key)
 {
-    tags t = { .year = s->year, .day = s->day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm ? s->bpm : bpm, .f = s->f };
+    tags t = { .year = s->year, .day = s->day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm ? s->bpm : bpm, .kbps = s->kbps, .f = s->f };
     return make(s->path, s->changed, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard || !s->bpm, key);
 }
-song *song_dated(const song *s, int year, int day)
+bool song_lacks(const song *s) { return s->day == UNDATED || (s->f.kind[0] && !s->f.bits && s->kbps == UNREAD); }
+song *song_filled(const song *s, int year, int day, int kbps)
 {
-    tags t = { .year = year ? year : s->year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .f = s->f };
+    tags t = { .year = year ? year : s->year, .day = day, .track = s->track, .seconds = s->seconds, .bpm = s->bpm, .kbps = kbps, .f = s->f };
     return make(s->path, s->changed, (const char *const[]){ s->title, s->artist, s->album, s->album_artist, s->genre, s->composer }, &t, s->heard, s->key);
 }
 song *song_ref(song *s) { __atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED); return s; }
@@ -214,8 +215,8 @@ bool keep_save(const keep *k, FILE *f)
     for (int i = 0; i < k->nfolders; i++) fprintf(f, "F\t%s\n", k->folders[i]);
     for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i]) {
         const song *s = k->songs.v[i];
-        fprintf(f, "S\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\t%.3f\t%g\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\n", s->path, s->title, s->artist, s->album, s->album_artist, s->genre, s->composer,
-                s->changed, s->seconds, s->bpm, s->year, s->track, s->heard, s->f.kind, s->f.rate, s->f.bits, s->f.channels, s->key, s->day);
+        fprintf(f, "S\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\t%.3f\t%g\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n", s->path, s->title, s->artist, s->album, s->album_artist, s->genre, s->composer,
+                s->changed, s->seconds, s->bpm, s->year, s->track, s->heard, s->f.kind, s->f.rate, s->f.bits, s->f.channels, s->key, s->day, s->kbps);
     }
     for (size_t i = 0; i < k->looks.cap; i++) if (k->looks.k[i] && k->looks.v[i]) {   /* the album's name has a line of its own: its key has a line break */
         const sight *l = k->looks.v[i];
@@ -247,15 +248,15 @@ static bool unhex(const char *s, uint8_t out[THUMB])
 bool keep_load(keep *k, FILE *f)
 {
     static const size_t CAP = 16384;
-    char *l = malloc(CAP), *v[21], id[2300];
+    char *l = malloc(CAP), *v[22], id[2300];
     bool whole = false;
     if (!l) abort();
     if (!fgets(l, (int)CAP, f) || strncmp(l, FIRST, strlen(FIRST))) { free(l); return false; }
     while (fgets(l, (int)CAP, f)) {
         int n = cut_line(l, v, NEL(v));
         if (n == 2 && *v[0] == 'F') keep_add(k, v[1]);
-        else if (n >= 18 && n <= 20 && *v[0] == 'S') {   /* 18 and 19, and 6 below: from before the keys, the days and the small covers */
-            tags t = { .seconds = atof(v[9]), .bpm = atof(v[10]), .year = atoi(v[11]), .day = n == 20 ? day_kept(atoi(v[19])) : UNDATED, .track = atoi(v[12]), .f = { .rate = atoi(v[15]), .bits = atoi(v[16]), .channels = atoi(v[17]) } };
+        else if (n >= 18 && n <= 21 && *v[0] == 'S') {   /* 18 to 20, and 6 below: from before the keys, the days, the bitrates and the small covers */
+            tags t = { .seconds = atof(v[9]), .bpm = atof(v[10]), .year = atoi(v[11]), .day = n >= 20 ? day_kept(atoi(v[19])) : UNDATED, .kbps = n == 21 && atoi(v[20]) >= 0 ? atoi(v[20]) : UNREAD, .track = atoi(v[12]), .f = { .rate = atoi(v[15]), .bits = atoi(v[16]), .channels = atoi(v[17]) } };
             snprintf(t.f.kind, sizeof t.f.kind, "%s", v[14]);
             keep_put(k, make(v[1], atof(v[8]), (const char *const *)v + 2, &t, atoi(v[13]) != 0, n >= 19 ? key_kept(atoi(v[18])) : UNHEARD));
         } else if ((n == 6 || n == 7) && *v[0] == 'L') {
@@ -518,6 +519,32 @@ static int natural(const char *a, const char *b)
     return (*a != 0) - (*b != 0);
 }
 
+static bool alike(const song *a, const song *b) { return a->f.kind[0] && !strcmp(a->f.kind, b->f.kind) && a->f.rate == b->f.rate && a->f.bits == b->f.bits && fabs(a->seconds - b->seconds) <= 2; }
+static size_t named(const song *s) { size_t n = strcspn(s->text, "\n"); return n + (s->text[n] ? 1 + strcspn(s->text + n + 1, "\n") : 0); }   /* its text begins with the title and the artist, plain */
+static bool copies(const song *a, const song *b)   /* in one folder, with the same number */
+{
+    int d = slash(a->path);
+    size_t n = named(a);
+    return a->track > 0 && a->track == b->track && d == slash(b->path) && !strncmp(a->path, b->path, (size_t)(d + 1)) && alike(a, b) && n == named(b) && !memcmp(a->text, b->text, n);
+}
+/* Of copies in the same folder the one with the most kbit/s stays; the files aren't touched. Its songs stand by folder and number, so copies are near each other. */
+static void once(album *a, struct block **m)
+{
+    int n = 0, had = a->n;
+    for (int i = 0; i < had; i++) {
+        song *s = a->songs[i];
+        int at = n - 1;
+        while (at >= 0 && a->songs[at]->track == s->track && s->track > 0 && !copies(a->songs[at], s)) at--;
+        if (at < 0 || !copies(a->songs[at], s)) { a->songs[n++] = s; continue; }
+        bool better = s->kbps > a->songs[at]->kbps;
+        song_drop(better ? a->songs[at] : s);
+        if (better) a->songs[at] = s;
+    }
+    if (n == had) return;
+    a->n = n; a->year = a->day = 0;
+    fill(a, m);
+}
+
 typedef struct { album *a; bool away; int v, from, n, disc; } part;   /* v: the version it is in; its songs in `in`; disc: its number, 0: not known, or it has several */
 static int by_best(const void *a, const void *b)   /* what can be played now, then the best format, then the most songs: "Deluxe" before the plain one */
 {
@@ -564,7 +591,7 @@ static album one(part *p, int np, struct block **m)
             for (int q = at ? (int)(uintptr_t)*at : 0; q && !twice; q = next[q - 1]) {
                 const song *o = in[q - 1];
                 int d = p[i].disc ? disc_of(o) : 0;
-                twice = q <= p[i].from && s->f.kind[0] && !strcmp(o->f.kind, s->f.kind) && o->f.rate == s->f.rate && o->f.bits == s->f.bits && fabs(o->seconds - s->seconds) <= 2
+                twice = q <= p[i].from && alike(o, s)
                         && (eta_begins(title[q - 1], own_title) || eta_begins(own_title, title[q - 1]))   /* not "(Mono)" and "(Stereo)" */
                         && (!d || d == p[i].disc);   /* nor on another disc */
             }
@@ -637,6 +664,7 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
     char w[1100], cut[1000];
     if (!root || !head || !c || !p || !a) abort();
     for (int i = 0; i < h->n; i++) {
+        once(&h->a[i], &h->mem);
         const album *b = &h->a[i];
         c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .artist = "" };
         snprintf(cut, sizeof cut, "%s", b->title); plain_text(cut, w, sizeof w); c[i].title = text_in(&tmp, w);

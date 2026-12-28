@@ -175,6 +175,51 @@ static const char *songs(const album *a) { static char out[300]; out[0] = 0; for
 #define ONE(away, ...) one((alb[]){ __VA_ARGS__ }, (int)NEL(((alb[]){ __VA_ARGS__ })), away)
 static int count_of(shelf *s) { int n = s->n; shelf_free(s); return n; }
 
+/* Copies in one folder: of two the one with the higher bitrate. */
+static const char *files(const keep *k)
+{
+    static char out[200];
+    shelf *s = shelf_make(k, NULL, NULL);
+    assert(s->n == 1);
+    out[0] = 0;
+    for (int i = 0; i < s->a->n; i++) snprintf(out + strlen(out), sizeof out - strlen(out), "%s%s", i ? "|" : "", strrchr(s->a->songs[i]->path, '/') + 1);
+    shelf_free(s);
+    return out;
+}
+static void copy(keep *k, const char *path, const char *title, int track, int kbps, double seconds, sound f)
+{
+    tags t = { .title = (char *)title, .artist = "Miles", .album = "Blue", .track = track, .kbps = kbps, .seconds = seconds, .f = f };
+    keep_put(k, song_new(path, 0, &t, false));
+}
+static void test_copies(void)
+{
+    static const sound MP3 = { "MP3", 44100, 0, 2 };
+    keep k = { 0 };
+    keep_add(&k, "/m");
+    copy(&k, "/m/f/1", "A", 1, 256, 200, MP3); copy(&k, "/m/f/1b", "\xC3\x80", 1, 320, 201, MP3); copy(&k, "/m/f/2", "B", 2, 256, 200, MP3);
+    assert(!strcmp(files(&k), "1b|2"));   /* whichever comes first */
+    copy(&k, "/m/f/1", "A", 1, 320, 200, MP3); copy(&k, "/m/f/1b", "A", 1, 256, 200, MP3); copy(&k, "/m/f/1c", "A", 1, 128, 200, MP3);
+    assert(!strcmp(files(&k), "1|2"));
+    end(&k); keep_add(&k, "/m");
+    /* not another song, length, number or format, nor without a number, nor on another disc */
+    copy(&k, "/m/f/1", "A", 1, 256, 200, MP3); copy(&k, "/m/f/1b", "B", 1, 320, 200, MP3); copy(&k, "/m/f/1c", "A", 1, 320, 260, MP3); copy(&k, "/m/f/1d", "A", 1, 0, 200, CD);
+    copy(&k, "/m/f/2", "A", 2, 320, 200, MP3); copy(&k, "/m/f/3", "C", 0, 256, 200, MP3); copy(&k, "/m/f/3b", "C", 0, 320, 200, MP3); copy(&k, "/m/f/CD 2/1", "A", 1, 320, 200, MP3);
+    assert(strlen(files(&k)) == strlen("3|3b|1|1b|1c|1d|2|1"));
+    end(&k);
+    /* an index from before the bitrates: copies are one at once, and MP3s are read once more, but nothing lossless */
+    static char OLD[] = "ETA library 1\nF\t/m\nS\t/m/a/1\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tMP3\t44100\t0\t2\t-2\t0\nS\t/m/a/1b\tT\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t1\t0\tMP3\t44100\t0\t2\t-2\t0\nS\t/m/a/2\tU\tA\tB\t\t\t\t5.000\t9.000\t120\t1999\t2\t0\tFLAC\t44100\t16\t2\t-2\t0\nend\n";
+    FILE *f = fmemopen(OLD, sizeof OLD - 1, "rb"); assert(keep_load(&k, f)); fclose(f);
+    const song *a = *map_at(&k.songs, "/m/a/1", false), *b = *map_at(&k.songs, "/m/a/1b", false), *c = *map_at(&k.songs, "/m/a/2", false);
+    assert(!strcmp(files(&k), "1|2") && song_lacks(a) && song_lacks(b) && !song_lacks(c));
+    keep_put(&k, song_filled(a, 0, 0, 256)); keep_put(&k, song_filled(b, 0, 0, 320));
+    char *text; size_t len;
+    f = open_memstream(&text, &len); assert(keep_save(&k, f)); fclose(f); end(&k);
+    f = fmemopen(text, len, "rb"); assert(keep_load(&k, f)); fclose(f); free(text);
+    b = *map_at(&k.songs, "/m/a/1b", false);
+    assert(!strcmp(files(&k), "1b|2") && b->kbps == 320 && !song_lacks(b)); end(&k);
+    printf("ok   library: of two copies in a folder the better one\n");
+}
+
 static void test_same_cover(void)
 {
     const alb plain = { "a", "Blue", "So What|Freddie", CD, .cover = 1 };
@@ -242,7 +287,7 @@ static void test_same_cover(void)
     assert(now->year == 1969 && now->day == 926 && strstr(now->text, "1969") && !strstr(now->text, "2011"));
     t.original = 20110000; song *own = song_new("/m/r/1", 5, &t, false);   /* the same year, without a day: its own says more */
     assert(own->year == 2011 && own->day == 509);
-    t.original = 0; t.day = UNDATED; song *before = song_new("/m/r/1", 5, &t, false), *filled = song_dated(before, now->year, now->day), *none = song_dated(before, 0, 0);
+    t.original = 0; t.day = UNDATED; song *before = song_new("/m/r/1", 5, &t, false), *filled = song_filled(before, now->year, now->day, 0), *none = song_filled(before, 0, 0, 0);
     assert(before->year == 2011 && before->day == UNDATED && filled->year == 1969 && filled->day == 926 && strstr(filled->text, "1969") && none->year == 2011 && none->day == 0);
     song_drop(now); song_drop(own); song_drop(before); song_drop(none);
     k = (keep){ 0 }; keep_add(&k, "/m"); keep_put(&k, filled);
@@ -522,4 +567,4 @@ static void test_dates(void)   /* the folder is read again while the old rows st
     printf("ok   release dates: what a row shows is there\n");
 }
 
-int main(void) { test_odd(); test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+int main(void) { test_odd(); test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }

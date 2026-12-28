@@ -22,13 +22,15 @@ typedef struct {
     char *path, *title, *artist, *album, *album_artist, *genre, *composer, *text;   /* never NULL; text: what a search looks through */
     double changed, seconds, bpm;   /* bpm 0: not known */
     int year, day, track, refs;     /* the date it first came out, if its file knows that, else its own. day: 817 for August 17, 800 for only August, 0: not known, UNDATED: not read for yet */
+    int kbps;                       /* of MP3 and the like, to know the better of two copies; 0: not known, or lossless; UNREAD: not read for yet */
     int key;                        /* the musical key, heard: 0 is C major, 11 B major, 12 C minor, 23 B minor; or NO_KEY, UNHEARD */
     bool heard;                     /* the tempo was listened for, not in a tag */
     sound f;
 } song;
-enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1 };
+enum { NO_KEY = -1, UNHEARD = -2, UNDATED = -1, UNREAD = -1 };
 song *song_new(const char *path, double changed, const tags *t, bool heard);
-song *song_dated(const song *s, int year, int day);      /* a copy with another date of release, as song_new found it; year 0: it keeps its own */
+bool song_lacks(const song *s);   /* read by an older ETA Player, which left something out */
+song *song_filled(const song *s, int year, int day, int kbps);   /* a copy with what that left out, as song_new found it; year 0: it keeps its own */
 song *song_heard(const song *s, double bpm, int key);   /* a copy that was listened to; a tempo from a tag stays */
 song *song_ref(song *s);
 void song_drop(song *s);
@@ -64,7 +66,7 @@ typedef struct {
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
-/* The same with those that have the same cover put together: only of the same artist or with the same title, as a shop's logo on everything must not make one
+/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that have the same cover put together: only of the same artist or with the same title, as a shop's logo on everything must not make one
  * album of it all. away: it can't be played now, so another copy goes first; may be NULL. */
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg);
 void shelf_free(shelf *s);
