@@ -22,7 +22,7 @@ struct Track: Identifiable, Hashable {
     var playable = false
     var station: Station?   // radio, not a file (RadioPlay.swift)
 
-    static let extensions: Set<String> = ["flac", "m4a", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "dsf", "dff", "mp3", "aac"]
+    static let extensions: Set<String> = ["flac", "m4a", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "dsf", "dff", "mp3", "aac", "wma"]
 
     init(url: URL, title: String, artist: String, format: String) { (self.url, self.title, self.artist, self.format, playable) = (url, title, artist, format, true) }
 
@@ -36,6 +36,13 @@ struct Track: Identifiable, Hashable {
             title = t.title.isEmpty ? named.title : SongTags.clean(t.title)
             artist = t.artist.isEmpty ? named.artist : t.artist
             album = t.album.isEmpty ? named.album : t.album
+            return
+        }
+        if url.pathExtension.lowercased() == "wma", let t = SongTags(url) {   // the same: etad's own decoder plays it, and AudioToolbox doesn't know it
+            let no = Self.wmaRefused(url), khz = t.format.rate % 1000 == 0 ? "\(t.format.rate / 1000)" : String(format: "%.1f", Double(t.format.rate) / 1000)
+            (format, seconds, playable) = (no ?? "WMA \(khz)" + (t.channels == 1 ? " mono" : ""), t.seconds, no == nil)
+            if !t.title.isEmpty { title = t.title }
+            (artist, album) = (t.artist, t.album)
             return
         }
         var af: AudioFileID?
@@ -60,6 +67,22 @@ struct Track: Identifiable, Hashable {
         let khz = d.mSampleRate.truncatingRemainder(dividingBy: 1000) == 0 ? "\(Int(d.mSampleRate / 1000))" : String(format: "%.1f", d.mSampleRate / 1000)
         playable = [0, 16, 24, 32].contains(bits) && [1, 2].contains(d.mChannelsPerFrame)
         format = d.mChannelsPerFrame > 2 ? "\(name) not stereo" : (bits > 0 ? "\(name) \(bits)/\(khz)" : pcm ? "\(name) float/\(khz)" : "\(name) \(khz)") + (d.mChannelsPerFrame == 1 ? " mono" : "")
+    }
+}
+
+extension Track {
+    /// Why a WMA file can't play here ("protected WMA", "WMA Pro"); nil: it does. Its start is enough to know.
+    static func wmaRefused(_ url: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: url), let head = try? h.read(upToCount: 24), head.count == 24 else { return "unreadable" }
+        defer { try? h.close() }
+        let size = head.suffix(8).reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }   // the head's own, with the cover in it
+        guard size < 1 << 25, (try? h.seek(toOffset: 0)) != nil, let start = try? h.read(upToCount: Int(size) + 1 << 18) else { return "unreadable" }
+        return start.withUnsafeBytes { b -> String? in
+            var why: UnsafePointer<CChar>?
+            if let w = eta_wma_open(b.bindMemory(to: UInt8.self).baseAddress, b.count, nil, &why) { eta_wma_close(w); return nil }
+            let no = why.map { String(cString: $0) } ?? ""
+            return no == "protected" ? "protected WMA" : no.hasPrefix("WMA ") ? no : "unreadable"
+        }
     }
 }
 
@@ -679,7 +702,7 @@ struct ContentView: View {
         .overlay {
             if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
                 ContentUnavailableView("Drop music here", systemImage: "music.note.list",
-                                       description: Text("Add songs or whole folders.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3 and AAC. DSF and DFF are in beta."))
+                                       description: Text("Add songs or whole folders.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3, AAC and WMA. DSF and DFF are in beta."))
             }
         }
         .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }

@@ -90,6 +90,12 @@ int main(int argc, char **argv)
     for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
     assert(!out_exact);
     puts("ok   output: AAC plays, and isn't called bit-perfect");
+    assert(realpath("../tests/tagged.wma", text));   /* run in mac/ */
+    start(text);
+    assert(S.p == ETA_PHYS_S24_4 && S.rate == 44100);
+    for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
+    assert(!out_exact);
+    puts("ok   output: WMA too");
 
     /* a radio station: a file that names a pipe (RadioPlay.swift) */
     char pipe_[80], tick[80];
