@@ -14,8 +14,13 @@ $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender
 echo "== convert"; "$OUT/test_convert"
 echo "== library"; "$OUT/test_library"
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
-echo "== a build that warns is refused"
+echo "== an app that names the computer that built it is refused, and a build that warns"
+A=$(mktemp -d "$OUT/app.XXXXXX")
 refused() { if "$@" > "$OUT/refused" 2>&1; then echo "FAIL: not refused: $*"; exit 1; fi; }
+printf 'a\0/usr/lib/x\0' > "$A/program"; sh packaging/no-paths.sh "$A"
+for p in "$PWD/mac/build/output.a(Output.o)" "$HOME/x"; do printf 'a\0%s\0' "$p" > "$A/a program"; refused sh packaging/no-paths.sh "$A"; grep -q "a program" "$OUT/refused"; done
+refused sh packaging/no-paths.sh "$A/none"
+rm -rf "$A"
 sh tests/quiet.sh echo "no warnings" > /dev/null
 refused sh tests/quiet.sh sh -c 'echo "a.swift:1:1: warning: x" >&2'; refused sh tests/quiet.sh echo "etad: replacing existing signature"
 refused sh tests/quiet.sh sh -c 'exit 3'

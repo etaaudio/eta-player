@@ -29,8 +29,8 @@ OUTSRC := App/OutputFiles.c $(SENDER)/Daemon/decode.c $(addprefix ../eta-sender/
 OUTPLAYER := ../eta-sender/linux/eta-send/player.c
 OUTNAMES := $(foreach f,open open_part ready read seek close set_dop set_pcm,-Deta_dec_$f=out_dec_$f) -DSYS_setfsuid=0 -DSYS_setfsgid=0 -Wno-deprecated-declarations -Wno-pointer-sign
 
-# Both programs are signed in the app, below: the linker needn't before.
-LINK := -Xlinker -no_adhoc_codesign
+# Both programs are signed in the app, below: the linker needn't before. With RELEASE, no path of the building computer (its user's name): there the linker names every C object file.
+LINK := -Xlinker -no_adhoc_codesign $(if $(RELEASE),-Xlinker -S)
 
 app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	rm -rf "$(APP)" && mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/Install"

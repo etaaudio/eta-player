@@ -7,8 +7,9 @@ set -eu
 cd "$(dirname "$0")/.."
 arch=${ARCH:-$( [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || echo x86_64 )}
 case $arch in arm64|x86_64) ;; *) echo "ARCH must be arm64 or x86_64" >&2; exit 1 ;; esac
-# -Wl,-S: no path of the building computer (its user's name) in the C programs, where the debug map names every object file.
+# -Wl,-S and mac/App/build.mk's LINK: no path of the building computer (its user's name) in the programs, where the debug map names every object file.
 # -g0: no debug symbols, so nothing looks for them. -no_adhoc_codesign: they are signed right after.
 make -C mac ARCH="$arch" OUT="build/$arch" TUI="${TUI:-}" TUIMAN="${TUIMAN:-}" VERSION="${VERSION:-$(cat VERSION)}" RELEASE="-g0 -Wl,-S,-no_adhoc_codesign" app >/dev/null
 app="$PWD/mac/build/$arch/ETA Player.app"
+sh packaging/no-paths.sh "$app"
 echo "$app"
