@@ -61,7 +61,7 @@ void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
 void show_artist(const char *name);
-enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE };
+enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */
@@ -94,6 +94,7 @@ void run_turn(char *cmd, LONG n);                   /* on this thread, when it i
 void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
+bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
@@ -204,7 +205,7 @@ const wchar_t *panel_says(void);
 void panel_outs(const outs *o);                      /* the menu of outputs */
 void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
-bool panel_updating(void);                           /* the receiver gets an update */
+bool panel_updating(void);                           /* the receiver gets an update, or is about to */
 extern char status_j[16384];
 
 /* ---- small.c ---- */
@@ -219,6 +220,7 @@ bool tidy_there(void);                               /* is ETA Meta installed? *
 bool tidy_online(void);                              /* and can it ask Discogs and MusicBrainz? Its ordinary build can't: then nothing of that shows, and no such order is sent */
 void tidy_show(void);
 void tidy_end(void);                                 /* closes the window, and stops what it does */
+bool tidy_close(void);                               /* the same, but asks first while files are changed; false: they go on */
 void tidy_press(int id, int arg);
 
 /* ---- system.c ---- */

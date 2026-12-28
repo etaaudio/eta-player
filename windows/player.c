@@ -4,6 +4,7 @@
  * the receiver at the right. It drives eta-send's own file player over the local status socket (eta-protocol/docs/status-socket.md): every track plays from
  * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window, the playlist and the player. */
 #include "app.h"
+#include "modes.h"
 #include <commctrl.h>
 #include <dwmapi.h>
 
@@ -352,18 +353,18 @@ static void read_here(added *a, bool last)
 
 int pick_paths(int what, char ***out)
 {
-    bool folders = what == PICK_FOLDERS;
+    bool folders = what == PICK_FOLDERS || what == PICK_TIDY;
     IFileOpenDialog *d;
     IShellItemArray *all = NULL;
     DWORD n = 0, o = 0;
     int got = 0;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) return 0;
     IFileOpenDialog_GetOptions(d, &o);
-    IFileOpenDialog_SetOptions(d, o | (what == PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    IFileOpenDialog_SetOptions(d, o | (what >= PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (what == PICK_PICTURE) IFileOpenDialog_SetFileTypes(d, 1, (&(COMDLG_FILTERSPEC){ L"Pictures", L"*.jpg;*.jpeg;*.png" }));
     else if (!folders) IFileOpenDialog_SetFileTypes(d, 2, ((COMDLG_FILTERSPEC[]){ { L"Music", L"*.flac;*.wav;*.wave;*.aif;*.aiff;*.aifc;*.dsf;*.dff;*.m4a;*.mp3;*.aac;*.wma" }, { L"All files", L"*.*" } }));
     IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : what == PICK_PICTURE ? L"Choose a cover" : L"Add music");
-    if (SUCCEEDED(IFileOpenDialog_Show(d, what == PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
+    if (SUCCEEDED(IFileOpenDialog_Show(d, what >= PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
         for (DWORD i = 0; i < n; i++) {
             IShellItem *it;
             wchar_t *p;
@@ -402,6 +403,7 @@ static void on_player(const char *j)
     static double was_at, was_long;
     static int was_index = -1;
     static bool was_playing;
+    static skip skipped;
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
@@ -441,7 +443,7 @@ static void on_player(const char *j)
     if (s) swprintf(now_more, N(now_more), L"%ls%ls%ls", W(s->artist), s->artist[0] && s->album[0] ? L" \u2014 " : L"", W(s->album));
     double dsd = jnum_or(pl, "dsd_rate", 0), rate = jnum_or(pl, "rate", 0);
     now_quality[0] = 0;
-    if (jstr(pl, "error", w, N(w))[0]) swprintf(now_quality, N(now_quality), L"%ls", w);
+    if (skip_shows(&skipped, utf8(jstr(pl, "error", w, N(w)), t, sizeof t), idx)) swprintf(now_quality, N(now_quality), L"%ls", w);
     else if (pausing) wcscpy(now_quality, L"Pausing\u2026");
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
@@ -458,7 +460,7 @@ static void on_player(const char *j)
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);
     /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
     int last = nqueue ? queue[nqueue - 1] : -1;
-    if (j && !playing && was_playing && was_index == nqueue - 1 && last >= 0 && was_long > 0 && was_at > was_long - 3)   /* not when it was stopped */
+    if (j && !playing && last >= 0 && queue_over(was_playing, was_index, was_at, was_long))
         for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
     was_at = position; was_long = duration; was_index = idx; was_playing = runs;
     keys_tell();
@@ -732,12 +734,14 @@ static void show(void)
     SetForegroundWindow(win);
 }
 
+static void leave(void) { if (tidy_close()) DestroyWindow(win); }
+
 /* Inno Setup's uninstaller when ETA came from the installer, else the zip's uninstall.ps1 next to this exe. */
 static void uninstall(void)
 {
     if (MessageBoxW(win, F(L"This removes %lsETA Player, ETA Direct, eta-send, the task that starts it, and this PC's settings. "
                            L"Your receiver keeps its list of paired computers.%ls\n\nUninstall ETA?", has_driver() ? L"Speakers (ETA), " : L"", has_driver() ? L" Test signing stays on." : L""),
-                    L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
+                    L"Uninstall ETA", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK || !tidy_close()) return;
     wchar_t p[LONG_PATH], exe[LONG_PATH], args[LONG_PATH + 80];
     const wchar_t *pd = _wgetenv(L"ProgramData");
     swprintf(p, N(p), L"%ls\\ETA Setup\\unins000.exe", pd ? pd : L"C:\\ProgramData");
@@ -766,7 +770,7 @@ static void more(void)
     case 4: set_tray(!kept); break;
     case 5: update_check(); break;
     case 6: uninstall(); break;
-    case 7: DestroyWindow(win); break;
+    case 7: leave(); break;
     case 8: sound_switch(); break;
     case 9: sound_show(); break;
     }
@@ -1114,7 +1118,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_OUTS: panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
     case WM_APP_RATES: panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:
-        if (lp && (out_here || !*(char *)lp)) {   /* it may have changed since; "": another output was chosen */
+        if (lp && (!*(char *)lp || (out_here && still_so((LONG)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
             static double told;
             wchar_t t[600];
             double at_ = jnum_or((char *)lp, "trouble_at", 0);
@@ -1137,13 +1141,13 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (LOWORD(lp) == WM_RBUTTONUP) {
             const wchar_t *const t[] = { L"Open ETA Player", playing && !paused ? L"Pause" : L"Play", L"Exit" };
             int r = menu(h, t, (const int[]){ 1, 2, 3 }, 3);
-            if (r == 1) show(); else if (r == 2) play_pause(); else if (r == 3) DestroyWindow(h);
+            if (r == 1) show(); else if (r == 2) play_pause(); else if (r == 3) leave();
         }
         return 0;
     case WM_DROPFILES: dropped((HDROP)wp); redraw(); return 0;
     case WM_CLOSE:
         if (tray_wanted()) ShowWindow(h, SW_HIDE);   /* keeps running in the notification area */
-        else DestroyWindow(h);
+        else leave();
         return 0;
     case WM_DESTROY:
         tidy_end();
