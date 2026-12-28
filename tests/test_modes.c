@@ -22,8 +22,28 @@ static int reach(mode m, int buffer, int cycle, int ahead, int min, bool wifi)
     return n;
 }
 
+/* Receivers or DACs a b c d, of which eta-send says that these are on; the click at `now` on one of them. */
+static chosen says_on(const char *ids) { chosen c = { 0 }; for (; *ids; ids++) { char id[2] = { *ids, 0 }, sel[3] = { 'r', *ids, 0 }; chosen_add(&c, id, sel); } return c; }
+static const char *click(chosen *c, char which, bool on, bool only, double now)
+{
+    static char l[100];
+    char id[2] = { which, 0 }, sel[3] = { 'r', which, 0 };
+    return chosen_switch(c, id, sel, on, only, now, ",", l, sizeof l) ? l : "";
+}
 static void switches(void)
 {
+    chosen c = { 0 }, a = says_on("a"), ab = says_on("ab"), abc = says_on("abc"), now = says_on("cab");
+    chosen_hear(&c, &a, 0);
+    assert(!strcmp(click(&c, 'b', true, false, 1), "ra,rb") && !strcmp(click(&c, 'c', true, false, 1.3), "ra,rb,rc"));   /* before eta-send says anything of the first */
+    chosen_hear(&c, &a, 2); chosen_hear(&c, &ab, 3); assert(c.n == 3 && chosen_at(&c, "c", "") == 2);   /* one from before them, and one from between them */
+    chosen_hear(&c, &now, 4); assert(c.n == 3 && !c.until && !strcmp(c.on[0].id, "c"));   /* it has all of them, in its own order */
+    chosen_hear(&c, &a, 4.5); assert(c.n == 1);   /* and what it says counts again */
+    chosen_hear(&c, &abc, 5);
+    assert(!strcmp(click(&c, 'a', false, false, 5), "rb,rc") && !strcmp(click(&c, 'b', false, false, 5.2), "rc") && !click(&c, 'c', false, false, 5.4)[0] && c.n == 1);   /* one stays on */
+    assert(!strcmp(click(&c, 'a', true, false, 5.6), "rc,ra") && !strcmp(click(&c, 'b', true, true, 5.8), "rb"));
+    chosen_hear(&c, &abc, 9.7); assert(c.n == 1); chosen_hear(&c, &abc, 9.9); assert(c.n == 3 && !c.until);   /* it never did it */
+    chosen_hear(&c, &a, 10); click(&c, 'b', true, false, 10); snprintf(ab.on[1].id, sizeof ab.on[1].id, "its own number"); chosen_hear(&c, &ab, 11); assert(!c.until);
+
     /* The sound modes on, and off again before eta-send says so: dither goes off, and stays chosen. */
     asked d = { 0 };
     int kept = 1, status = 0, to = asked_switch(true, asked_now(&d, status, 0), &kept, 3, 1);

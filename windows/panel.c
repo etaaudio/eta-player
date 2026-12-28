@@ -30,6 +30,7 @@ static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], no
 static verdict now;
 static dropouts drops;
 static want wish;
+static chosen on_rx, on_dacs;   /* the receivers and DACs that are on */
 static int pop, pop_pick = -1;   /* the open pop-up: 1 this PC, 2 the receiver, 3 the DAC; and where its slider is held */
 static double pop_since;
 static float scroll, tall = 500, knob = -1, room_from, pop_box_x;
@@ -89,7 +90,8 @@ static void receivers(const char *j)
     jraw(j, "state", state, sizeof state);
     for (const char *p = group, *e = p + strlen(p); pname[0] && jnext(&p, e, o, sizeof o);)   /* eta-send names the paired one by address in `paired`, by its own number in `group`: the same receiver */
         if (!strcmp(jraw(o, "name", id, sizeof id), pname)) { jraw(o, "id", pid, sizeof pid); break; }
-    nrx = non = 0;
+    static chosen says;
+    says.n = nrx = 0;
     const char *lists[] = { members, group, seen };
     bool together = members[0] == '[' && strchr(members, '{');
     for (int l = 0; l < 3; l++)
@@ -110,7 +112,7 @@ static void receivers(const char *j)
             if (in) jraw(s, "status", r->status, sizeof r->status); else strcpy(r->status, l < 2 ? "paired" : "");
             r->paired = !strcmp(id, pid);
             r->on = l == 0 || (!together && r->paired);
-            non += r->on;
+            if (r->on) chosen_add(&says, id, r->sel);
             if (!r->name[0]) wide(id, r->name, N(r->name));
 #define MORE(...) do { swprintf(w, N(w), __VA_ARGS__); if (w[0]) swprintf(r->about + wcslen(r->about), N(r->about) - wcslen(r->about), L"%ls%ls", r->about[0] ? L" \u00b7 " : L"", w); } while (0)
             wchar_t d[100];
@@ -126,6 +128,9 @@ static void receivers(const char *j)
             } else if (r->on && !strcmp(state, "FAULT")) MORE(L"not responding");
 #undef MORE
         }
+    chosen_hear(&on_rx, &says, now_s());
+    non = 0;
+    for (int i = 0; i < nrx; i++) non += rxs[i].on = chosen_at(&on_rx, rxs[i].id, rxs[i].sel) >= 0;
 }
 /* Lyte OS and beta OS send their counts as lines of this list too: nothing to play on. */
 static void outputs(const char *j)
@@ -134,7 +139,8 @@ static void outputs(const char *j)
     char o[512];
     wchar_t n[100];
     jsub(j, "rx_outputs", outs, sizeof outs);
-    ndac = ndacon = 0;
+    static chosen says;
+    says.n = ndac = 0;
     for (int pass = 0; pass < 3; pass++)   /* the one that leads, the others that play, the rest */
         for (const char *p = outs, *e = p + strlen(p); ndac < (int)N(dacs) && jnext(&p, e, o, sizeof o);) {
             bool leads = jbool(o, "leader"), on = leads || jbool(o, "current");
@@ -142,9 +148,12 @@ static void outputs(const char *j)
             dac *d = &dacs[ndac++];
             jraw(o, "id", d->id, sizeof d->id);
             swprintf(d->name, N(d->name), L"%ls", n[0] ? n : L"?");
-            d->on = on; d->leads = leads;
-            ndacon += on;
+            d->leads = leads;
+            if (on) chosen_add(&says, d->id, d->id);
         }
+    chosen_hear(&on_dacs, &says, now_s());
+    ndacon = 0;
+    for (int i = 0; i < ndac; i++) ndacon += dacs[i].on = chosen_at(&on_dacs, dacs[i].id, dacs[i].id) >= 0;
 }
 static int us_of(const char *j, const char *key, double otherwise) { return (int)(jnum_or(j, key, otherwise) * 1000 + 0.5); }
 
@@ -231,7 +240,7 @@ void panel_here(const char *j)
     panel_status(again);
 }
 bool panel_updating(void) { return updating; }
-void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); receivers(status_j); }
+void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
 
 const wchar_t *panel_waiting(void)
 {
@@ -899,20 +908,20 @@ void panel_draw(view *v, box b)
 
 /* ---- clicks ---- */
 
-static void switch_rx(int i, bool on)   /* `group a,b`: the first leads the clock; one stays on */
+static void switch_rx(int i, bool on, bool only)   /* `group a,b`: the first leads the clock; one stays on */
 {
-    char l[900] = "";
-    for (int k = 0; k < nrx; k++) if (rxs[k].on && (on || k != i)) snprintf(l + strlen(l), sizeof l - strlen(l), "%s%.79s", l[0] ? "," : "", rxs[k].sel);
-    if (on) snprintf(l + strlen(l), sizeof l - strlen(l), "%s%.79s", l[0] ? "," : "", rxs[i].sel);
-    if (l[0]) run("group %s", l);
+    char l[900];
+    if (!chosen_switch(&on_rx, rxs[i].id, rxs[i].sel, on, only, now_s(), ",", l, sizeof l)) return;
+    run("group %s", l);
+    on_dacs.until = 0;   /* another receiver may lead now */
+    receivers(status_j);
 }
-static void switch_dac(int i, bool on)
+static void switch_dac(int i, bool on, bool only)
 {
-    char l[900] = "";
-    int n = 0;
-    for (int k = 0; k < ndac; k++) if (dacs[k].on && (on || k != i)) { snprintf(l + strlen(l), sizeof l - strlen(l), " %.79s", dacs[k].id); n++; }
-    if (on) { snprintf(l + strlen(l), sizeof l - strlen(l), " %.79s", dacs[i].id); n++; }
-    if (n && n <= 4) run("rx output%s", l);
+    char l[900];
+    if ((on && !only && ndacon >= 4) || !chosen_switch(&on_dacs, dacs[i].id, dacs[i].id, on, only, now_s(), " ", l, sizeof l)) return;
+    run("rx output %s", l);
+    outputs(status_j);
 }
 static void choose(worded *w)
 {
@@ -1003,9 +1012,9 @@ void panel_outs(const outs *o)
     bool same = r >= 1000 ? out_here && !wcscmp(out_id, o->d[r - 1000].id) : !out_here;
     if (!same) { out_choose(r >= 1000 ? o->d[r - 1000].id : NULL); pop = 0; }
     if (r < 1000 && r <= nsel) {
-        bool on = false;
-        for (int i = 0; i < nrx; i++) on |= !strcmp(rxs[i].sel, sel[r - 1]) && rxs[i].on;
-        if (!on || (same && non > 1)) run("group %s", sel[r - 1]);
+        int i = nrx;
+        while (i-- && strcmp(rxs[i].sel, sel[r - 1])) {}
+        if (i >= 0 && (!rxs[i].on || (same && non > 1))) switch_rx(i, true, true);
     }
     if (!same) SendMessageW(win, WM_APP_HERE, 0, (LPARAM)_strdup(""));   /* what played is over */
 }
@@ -1037,11 +1046,11 @@ void panel_click(view *v, int id, int arg)
     case R_MOVE: { bool on = !moves(); ask_move = ask_for(on); run("autoswitch %s", on ? "on" : "off"); break; }
     case R_DETAILS: details = !details; pop = 0; break;
     case R_OTHER: other_dacs = !other_dacs; break;
-    case R_RX: if (arg < nrx && !(rxs[arg].on && non == 1)) switch_rx(arg, !rxs[arg].on); break;
-    case R_DAC: if (arg < ndac && !(dacs[arg].on && ndacon == 1)) switch_dac(arg, !dacs[arg].on); break;
+    case R_RX: if (arg < nrx && !(rxs[arg].on && non == 1)) switch_rx(arg, !rxs[arg].on, false); break;
+    case R_DAC: if (arg < ndac && !(dacs[arg].on && ndacon == 1)) switch_dac(arg, !dacs[arg].on, false); break;
     case R_ONLY:
-        if (pop == 2 && arg < nrx && (non > 1 || !rxs[arg].on)) run("group %s", rxs[arg].sel);
-        if (pop == 3 && arg < ndac && (ndacon > 1 || !dacs[arg].on)) run("rx output %s", dacs[arg].id);
+        if (pop == 2 && arg < nrx && (non > 1 || !rxs[arg].on)) switch_rx(arg, true, true);
+        if (pop == 3 && arg < ndac && (ndacon > 1 || !dacs[arg].on)) switch_dac(arg, true, true);
         pop = 0;
         break;
     }

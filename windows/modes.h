@@ -61,6 +61,32 @@ static inline int asked_switch(bool on, int is, int *kept, int n, int first)
     if (!on) { *kept = is; return 0; }
     return *kept >= 0 && *kept < n ? *kept : first;
 }
+/* The same for the receivers, or the DACs, that play together, the one that leads first. sel: what a command calls it. until 0: they are as eta-send says. */
+typedef struct { struct { char id[80], sel[80]; } on[24]; int n; double until; } chosen;
+static inline int chosen_at(const chosen *c, const char *id, const char *sel) { int i = c->n; while (i-- && strcmp(c->on[i].id, id) && strcmp(c->on[i].sel, sel)) {} return i; }   /* -1: off. A receiver has another id once it answers */
+static inline void chosen_add(chosen *c, const char *id, const char *sel)
+{
+    if (c->n == 24) return;
+    snprintf(c->on[c->n].id, 80, "%s", id); snprintf(c->on[c->n++].sel, 80, "%s", sel);
+}
+static inline void chosen_hear(chosen *c, const chosen *says, double now)
+{
+    bool same = c->n == says->n;
+    for (int i = 0; i < says->n; i++) same &= chosen_at(c, says->on[i].id, says->on[i].sel) >= 0;
+    if (same || now >= c->until) { *c = *says; c->until = 0; }
+}
+/* One more (only: and none of the others), or one less. list: all of them, for the command; false: none would be left. */
+static inline bool chosen_switch(chosen *c, const char *id, const char *sel, bool on, bool only, double now, const char *between, char *list, size_t cap)
+{
+    int at = chosen_at(c, id, sel);
+    size_t k = 0;
+    if (!on && c->n < 2) return false;
+    if (only) c->n = 0; else if (at >= 0) { memmove(&c->on[at], &c->on[at + 1], (size_t)(c->n - at - 1) * sizeof c->on[0]); c->n--; }
+    if (on) chosen_add(c, id, sel);   /* the new one last: the clock stays with the one that leads */
+    for (int i = 0; i < c->n && k < cap; i++) k += (size_t)snprintf(list + k, cap - k, "%s%s", i ? between : "", c->on[i].sel);
+    c->until = now + 4;
+    return true;
+}
 
 /* Dropouts of the stream that plays: warn for 30 s after the last one. The first 3 s, the start, don't count. */
 typedef struct { char key[160]; double since, last, seen; bool counting, any; } dropouts;
