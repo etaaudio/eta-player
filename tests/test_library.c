@@ -453,4 +453,32 @@ static void test_unlook(void)   /* an album with another cover: its look goes, a
     printf("ok   library: an album with another cover is looked at again\n");
 }
 
-int main(void) { test_library(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+static bool not_d(const song *s, void *arg) { (void)arg; return strcmp(s->album, "D") != 0; }
+static void test_stretch(void)   /* the albums chosen on the slab are the same ones after the library has read more, wherever they stand then */
+{
+    keep k = { 0 };
+    keep_add(&k, "M:\\");
+    put(&k, "M:\\b\\1.flac", "One", "B", "B", "", 1990, 0, CD); put(&k, "M:\\d\\1.flac", "One", "D", "D", "", 1990, 0, CD); put(&k, "M:\\e\\1.flac", "One", "E", "E", "", 1990, 0, CD); put(&k, "M:\\f\\1.flac", "One", "F", "F", "", 1990, 0, CD);
+    shelf *s = shelf_make(&k, NULL, NULL), *t;
+    album **row, **now;
+    search f = search_parse("");
+    int n = search_row(&f, s, BY_ARTIST, &row), shown[] = { 1, 2 }, many = 0;   /* D and E */
+    assert(n == 4 && !strcmp(row[1]->title, "D") && !strcmp(row[2]->title, "E"));
+    put(&k, "M:\\a\\1.flac", "One", "A", "A", "", 1990, 0, CD); put(&k, "M:\\dd\\1.flac", "One", "DD", "DD", "", 1990, 0, CD);
+    t = shelf_make(&k, NULL, NULL);
+    n = search_row(&f, t, BY_ARTIST, &now);   /* A B D DD E F */
+    int *same = row_same(row, shown, 2, t, now, n, &many);
+    assert(n == 6 && many == 2 && !strcmp(now[same[0]]->title, "D") && !strcmp(now[same[1]]->title, "E") && same[0] == 2 && same[1] == 4);
+    assert(row_near(same, many, 0) == 0 && row_near(same, many, 2) == 0 && row_near(same, many, 4) == 1 && row_near(same, many, 5) == 1);   /* what the bubble goes to beside them */
+    free(same);
+    keep_filter(&k, not_d, NULL);
+    free(now); shelf_free(t);
+    t = shelf_make(&k, NULL, NULL);
+    n = search_row(&f, t, BY_ARTIST, &now);
+    same = row_same(row, shown, 2, t, now, n, &many); assert(many == 1 && !strcmp(now[same[0]]->title, "E")); free(same);   /* one is gone */
+    same = row_same(row, shown, 1, t, now, n, &many); assert(!many); free(same);   /* all are */
+    free(now); free(row); shelf_free(t); shelf_free(s); end(&k);
+    printf("ok   library: the chosen stretch stays after news\n");
+}
+
+int main(void) { test_library(); test_stretch(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }

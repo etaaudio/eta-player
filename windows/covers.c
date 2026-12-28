@@ -14,7 +14,7 @@ bool finding;
 
 static album **row;      /* what the search finds, in order; album structs are lib's */
 static int nrow, *shown, nshown;   /* shown: of the row the chosen stretch, or all of it */
-static int lo = -1, hi;            /* the stretch */
+static int lo = -1, hi;            /* the stretch: its first and its last; -1: none. After news others can stand between them */
 static strip slab;
 static double where, from, since = -9, target;   /* 2.5: between the third and the fourth cover */
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
@@ -129,14 +129,18 @@ static void glide_row(void)
     go_on();
 }
 
+static void place(void)
+{
+    where = target = 0; since = -9;
+    for (int i = 0; i < nshown; i++) if (!strcmp(row[shown[i]]->id, middle_id)) where = target = i;   /* not found in this search: the first, and back to it afterwards */
+}
 static void narrow(void)
 {
     free(shown);
     shown = calloc((size_t)nrow + 1, sizeof *shown);
     nshown = 0;
     for (int i = 0; shown && i < nrow; i++) if (lo < 0 || (i >= lo && i <= hi)) shown[nshown++] = i;
-    where = target = 0; since = -9;
-    for (int i = 0; i < nshown; i++) if (!strcmp(row[shown[i]]->id, middle_id)) where = target = i;   /* not found in this search: the first, and back to it afterwards */
+    place();
 }
 void covers_sort(void)
 {
@@ -155,16 +159,33 @@ void covers_sort(void)
     redraw();
 }
 static void hints_make(void);
-void covers_news(news *n)
+void covers_news(news *n)   /* every few seconds while music is read or listened to. The chosen stretch and the picked song stay, and a row in the hand or on its way goes on */
 {
     news *old = lib;
+    const album *a = opened() ? opened() : here();
+    const char *pick = a && song_pick >= 0 && song_pick < a->n ? a->songs[song_pick]->path : NULL;
+    album **was = row;
+    int *some = lo >= 0 ? shown : NULL, nsome = nshown, i = (int)floor(target + 0.5);
+    double w = where, f = from, t = target, s = since;
+    bool there = i < nshown && !strcmp(row[shown[i]]->id, middle_id);
+    row = NULL;
+    if (some) shown = NULL;
     lib = n;
     free(plays_path); plays_path = NULL;
     int m = find(middle_id), o = find(open_id);   /* where you are stays, even if that album has just become part of another */
     if (m >= 0) snprintf(middle_id, sizeof middle_id, "%s", lib->s->a[m].id);
     if (o >= 0) snprintf(open_id, sizeof open_id, "%s", lib->s->a[o].id); else open_id[0] = 0;
-    covers_sort();   /* before the old one goes: row points into it */
-    news_free(old);
+    covers_sort();
+    int *same = some ? row_same(was, some, nsome, lib->s, row, nrow, &nsome) : NULL;
+    if (same && nsome) { free(shown); shown = same; nshown = nsome; lo = same[0]; hi = same[nsome - 1]; place(); } else free(same);
+    if (there && nshown && !strcmp(row[shown[(int)target]]->id, middle_id)) {
+        double by = target - i, last = nshown - 1;
+        where = fmin(fmax(w + by, 0), last); from = fmin(fmax(f + by, 0), last); target = fmin(fmax(t + by, 0), last); since = s; drag_from += by;
+    }
+    a = opened() ? opened() : here();
+    for (int k = 0; pick && a && k < a->n; k++) if (!strcmp(a->songs[k]->path, pick)) song_pick = k;
+    free(some); free(was);
+    news_free(old);   /* the old row and its songs were in it */
     if ((m = find(ask_id)) >= 0) covers_open(lib->s->a[m].id);
     hints_make();
 }
@@ -175,7 +196,7 @@ void covers_open(const char *id)
     ask_id[0] = 0;
     if (!id) open_id[0] = 0;
     else if (i < 0) snprintf(ask_id, sizeof ask_id, "%s", id);   /* just added: once it is read */
-    else { snprintf(open_id, sizeof open_id, "%s", lib->s->a[i].id); strcpy(middle_id, open_id); narrow(); }
+    else { snprintf(open_id, sizeof open_id, "%s", lib->s->a[i].id); strcpy(middle_id, open_id); place(); }
     page_at = 0; song_pick = -1; bring = false;
     redraw();
 }
@@ -1169,7 +1190,7 @@ void covers_show_playing(void)
     float at_ = page_at;
     int pick = song_pick;
     snprintf(id, sizeof id, "%s", a->id);
-    lo = -1;   /* a stretch or a search could hide it once you go back */
+    if (lo >= 0) { lo = -1; narrow(); }   /* a stretch or a search could hide it once you go back */
     if (query[0]) set_query("");
     covers_open(id);
     if (there) { page_at = at_; song_pick = pick; }
@@ -1189,8 +1210,8 @@ void covers_click(view *v, int id, int arg, bool twice)
     case C_NAME: {   /* to its first album; if only a stretch shows that it isn't in, all of them again */
         if (twice || arg >= slab.nshelves) break;
         int k = slab.from[arg];
-        if (lo >= 0 && (k < lo || k > hi)) { remember(); lo = -1; narrow(); }
-        go(lo < 0 ? k : k - lo, true);
+        if (lo >= 0 && shown[row_near(shown, nshown, k)] != k) { remember(); lo = -1; narrow(); }
+        go(row_near(shown, nshown, k), true);
         break;
     }
     case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
@@ -1232,9 +1253,7 @@ void covers_click(view *v, int id, int arg, bool twice)
 static void follow(double x)   /* to where the bubble is held, between two covers too */
 {
     double p = strip_place(&slab, x);
-    if (lo < 0) { go(p, false); return; }
-    int i = (int)floor(p + 0.5) - lo;
-    go(i, false);
+    go(lo < 0 ? p : row_near(shown, nshown, (int)floor(p + 0.5)), false);
 }
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved)
 {

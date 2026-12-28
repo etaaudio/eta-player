@@ -84,6 +84,9 @@ bool search_fits(const search *s, const album *a, int song);
 bool search_colour(const search *s, const album *a);   /* its cover has every colour asked for */
 /* The albums that fit, in order, those with the colour asked for first. Only when none fits, the same with a letter wrong, then two. Free *out. */
 int search_row(search *s, const shelf *all, order o, album ***out);
+/* What shows of a row: places in it, in order. After news, the same albums again, wherever they stand now; free it. */
+int *row_same(album *const *was, const int *shown, int n, const shelf *now, album *const *row, int nrow, int *many);
+int row_near(const int *shown, int n, int k);   /* which of them is the row's number k, or the nearest to it */
 
 typedef struct { char label[120], query[420], note[60]; int field, count; look l; } hint;   /* field: which filter, for its icon; note empty: a value */
 enum { F_COLOUR, F_GENRE, F_YEAR, F_TEMPO, F_ARTIST, F_FORMAT, F_COMPOSER, F_ALBUM, F_TITLE };
