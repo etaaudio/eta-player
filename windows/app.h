@@ -205,7 +205,7 @@ const wchar_t *panel_says(void);
 void panel_outs(const outs *o);                      /* the menu of outputs */
 void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
-bool panel_updating(void);                           /* the receiver gets an update */
+bool panel_updating(void);                           /* the receiver gets an update, or is about to */
 extern char status_j[16384];
 
 /* ---- small.c ---- */

@@ -332,19 +332,12 @@ static bool say(const wchar_t *title, const wchar_t *text, const wchar_t *yes)  
 }
 static void rx_answer(answer *a)
 {
-    rel_rx *r = &rx_new;
-    if (a->kind == CHECK) {
-        r->checking = false;
-        r->found = a->error[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW;
-        r->test = a->test;
-        strcpy(r->version, a->version); strcpy(r->name, a->name); strcpy(r->sum, a->sum);
-        utf8(a->error, r->error, sizeof r->error);
-    } else if (a->kind == GET) {
-        r->getting = false;
-        utf8(a->error, r->error, sizeof r->error);
-        if (!a->error[0]) { r->started = true; r->found = REL_NONE; }
-    } else if (a->error[0]) say(L"This file can't update the receiver", a->error, NULL);
-    else if (a->kind == START) { *r = (rel_rx){ .started = true }; panel_show(true); }
+    char e[sizeof rx_new.error] = "";
+    utf8(a->error, e, sizeof e);
+    if (a->kind == CHECK) rel_checked(&rx_new, e[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW, a->test, a->version, a->name, a->sum, e);
+    else if (a->kind == GET) rel_got(&rx_new, e, now_s());
+    else if (e[0]) { if (a->kind == START) rx_new.started = 0; say(L"This file can't update the receiver", a->error, NULL); }
+    else if (a->kind == START) { rx_new.started = now_s(); panel_show(true); }
     else {
         char system[60], now[40], v[40];
         wchar_t name[100], os[60];
@@ -353,9 +346,15 @@ static void rx_answer(answer *a)
         jstr(status_j, "receiver", name, N(name));
         strcpy(v, a->version);
         if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
-                                                                       wide(rel_system(system), os, N(os)), now, v), L"Stop Music and Update")) { a->kind = START; on_thread(dropped_file, a); return; }
+                                                                       wide(rel_system(system), os, N(os)), now, v), L"Stop Music and Update")) { a->kind = START; rx_new = (rel_rx){ .started = now_s() }; on_thread(dropped_file, a); return; }
     }
     free(a);
+}
+static bool rx_busy(void)   /* the installer stops eta-send, which would be in the middle of it */
+{
+    if (!panel_updating()) return false;
+    say(L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
+    return true;
 }
 void update_answer(LPARAM lp)
 {
@@ -363,17 +362,14 @@ void update_answer(LPARAM lp)
     if (a->rx) { rx_answer(a); return; }
     if (a->kind == GET) {
         if (a->error[0]) say(L"Couldn't download the update", a->error, NULL);
-        else if (!tidy_close()) { DeleteFileW(a->file); PathRemoveFileSpecW(a->file); RemoveDirectoryW(a->file); }   /* asked again: much can begin during the download */
+        else if (rx_busy() || !tidy_close()) { DeleteFileW(a->file); PathRemoveFileSpecW(a->file); RemoveDirectoryW(a->file); }   /* asked again: much can begin during the download */
         else if ((INT_PTR)ShellExecuteW(win, L"open", a->file, NULL, NULL, SW_SHOWNORMAL) > 32) DestroyWindow(win);   /* the installer replaces this program */
         else say(L"Couldn't open the installer", L"Nothing was changed.", NULL);
     } else if (a->error[0]) say(L"Couldn't check for updates", a->error, NULL);
     else if (!a->version[0]) say(L"ETA is up to date", F(L"You have version %hs.", PLAYER_VERSION), NULL);
     else if (a->nothing) say(F(L"ETA %hs is available", a->version), F(L"There is no installer for Windows. You have version %hs.", PLAYER_VERSION), NULL);
     else if (say(F(L"ETA %hs is available", a->version), F(L"%lsYou have version %hs.\n\nETA Player closes and the installer opens. Windows asks for your permission. The music stops for a moment. Your pairing and settings stay.",
-                                                              a->test ? L"This is a test version. " : L"", PLAYER_VERSION), L"Install")) {
-        if (!panel_updating()) { busy = on_thread(get, a); return; }
-        say(L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
-    }
+                                                              a->test ? L"This is a test version. " : L"", PLAYER_VERSION), L"Install") && !rx_busy()) { busy = on_thread(get, a); return; }
     free(a);
     busy = false;
 }

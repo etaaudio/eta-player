@@ -410,6 +410,9 @@ static void test_release(void)
     r.started = true;
     w = rel_says(&r, "beta-os", "1.2.3", "failed", "1.3.0", 100, "It went back."); assert(w.red && !strcmp(w.note, "It went back."));
     w = rel_says(&r, "beta-os", "1.2.3", "sending", "1.3.0", 42, ""); assert(strstr(w.title, "1.3.0") && strstr(w.title, " 42%") && !w.button && w.busy);
+    r = (rel_rx){ .getting = true }; assert(rel_begins(&r, 100)); rel_got(&r, "", 100); assert(!r.getting && rel_begins(&r, 101) && !rel_begins(&r, 105));   /* until eta-send's own status says it */
+    r = (rel_rx){ .checking = true }; rel_checked(&r, REL_NEW, false, "1.3.0", "a.update", "", ""); assert(r.found == REL_NEW && !r.checking && !rel_begins(&r, 0));
+    r = (rel_rx){ .started = 100 }; rel_checked(&r, REL_NEW, false, "1.3.0", "a.update", "", ""); rel_got(&r, "wait", 101); assert(!r.found && !r.error[0]);   /* a file was dropped meanwhile */
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
     r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
