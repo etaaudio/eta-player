@@ -363,7 +363,7 @@ static bool play(void)
     if (e && convert && !S.mark && !only) only = 48000;   /* it said that it takes this rate, and doesn't start: once more with the one that nearly all take. Until another output is chosen or the window closes */
     else if (e == kAudioHardwareNotRunningError) FAIL("%s didn't start. Turn it off and on, or unplug it and plug it in again. Then press play.", dev);
     else if (e) FAIL("%s doesn't work (macOS error %d).", dev, (int)e);
-    else { pthread_mutex_lock(&turn); trouble[0] = 0; shows(); pthread_mutex_unlock(&turn); }
+    else { pthread_mutex_lock(&turn); shows(); pthread_mutex_unlock(&turn); }   /* what was said about a skipped song stays: the window asks once a second */
     for (int k = 0; !e && !over(); k++) {
         if (k % 25 == 0) {
             UInt32 alive = 0;
