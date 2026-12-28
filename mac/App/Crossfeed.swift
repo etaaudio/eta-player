@@ -5,36 +5,108 @@ import SwiftUI
 private extension Color { static let calm = Color.accentColor, ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
 private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 Ω", 3: "1 kΩ", 4: "10 kΩ", 5: "100 kΩ", 6: "1 MΩ"]
 
-/// The crossfeed of the output in use, for its row in the receiver's place and for the window over the player.
+/// The crossfeed of what plays the music, a receiver or an output of this Mac: for its button, its row in the receiver's place and the window over the player.
 @MainActor final class Crossfeed: ObservableObject {
     static let shared = Crossfeed()
-    @Published var feed = Feed()
+    @Published private var feed = Feed()
+    @Published private var asked: Bool?   // of a receiver, until ETA's service says the same
+    @Published private var askedModes: Bool?   // the switch in the bar, as long
     @Published var open = false
-    private var id: String?
-    fileprivate var last: Task<Void, Never>?
+    private var id = ""
+    private var last: Task<Void, Never>?
     var from = CGPoint.zero   // the middle of its button, in the receiver
 
-    /// As it was last with this output.
-    func load(_ id: String) { self.id = id; let f = Feed.of(id); if f != feed { feed = f } }
-
-    /// Crossfeed needs Convert When Needed: it is off without it, and turns it on.
-    func shown(_ convert: Bool) -> Binding<Feed> {
-        Binding(get: { var f = self.feed; f.on = f.on && convert; return f }, set: { f in
-            guard let id = self.id else { return }
-            self.feed = f; f.keep(id)
-            Task.detached { if f.on, !convert { Here.shared.convert(true) }; Here.shared.crossfeed() }
+    /// ETA's service keeps whether a receiver's is on. An output's needs Convert When Needed: it is off without it, and turns it on.
+    func of(_ p: Player) -> Binding<Feed> {
+        let id = p.here?.id ?? "receiver"
+        return Binding(get: {
+            var f = id == self.id ? self.feed : Feed.of(id)
+            f.on = p.here == nil ? self.asked ?? (p.status["crossfeed"] as? String ?? "off" != "off") : f.on && self.converts
+            return f
+        }, set: { f in
+            self.askedModes = nil
+            self.id = id; self.feed = f; f.keep(id)
+            self.last?.cancel(); self.asked = nil
+            if p.here != nil {
+                let converts = self.converts
+                if f.on, !converts { UserDefaults.standard.set(true, forKey: "convert") }
+                Task.detached { if f.on, !converts { Here.shared.convert(true) }; Here.shared.crossfeed() }
+                return
+            }
+            self.asked = f.on
+            self.last = Task {   // a slider moves often: one command after the other
+                try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { return }
+                p.run(f.command)
+                try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { self.asked = nil }
+            }
         })
+    }
+
+    private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
+
+    /// The switch in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
+    func modes(_ p: Player) -> Bool {
+        if let askedModes { return askedModes }
+        if of(p).wrappedValue.on { return true }
+        if let id = p.here?.id { return converts && Self.dsd(id) > 0 }
+        return p.status["dither"] as? String == "on" || !["auto", ""].contains(p.status["dsd"] as? String ?? "")
+    }
+    private static func dsd(_ id: String) -> Int { let r = (UserDefaults.standard.dictionary(forKey: "rates") ?? [:])[id] as? Int ?? 0; return r < 1000 ? r : 0 }   // 64, 128, 256: DSD; else a sample rate
+
+    /// Off, what was chosen is kept for the next time.
+    func setModes(_ p: Player, _ on: Bool) {
+        let d = UserDefaults.standard, feed = of(p)
+        if feed.wrappedValue.on != on { feed.wrappedValue.on = on }
+        if let id = p.here?.id {
+            let r = on ? d.integer(forKey: "modes dsd \(id)") : Self.dsd(id)
+            if !on { d.set(r, forKey: "modes dsd \(id)") }
+            if r > 0 { Task.detached { Here.shared.rate(on ? r : 0) } }
+        } else {
+            for (what, first) in [("dither", "on"), ("dsd", "auto")] {
+                guard let now = p.status[what] as? String else { continue }
+                if !on { d.set(now, forKey: "modes \(what)") }
+                let to = on ? d.string(forKey: "modes \(what)") ?? first : "auto"
+                if to != now { p.run("\(what) \(to)") }
+            }
+        }
+        askedModes = on
+        Task { try? await Task.sleep(for: .seconds(2)); if askedModes == on { askedModes = nil } }
     }
 }
 
-extension Crossfeed {
-    /// The receiver's: ETA's service keeps whether it is on, and this window what it was set to last.
-    func sent(_ p: Player) -> Binding<Feed> {
-        Binding(get: { var f = self.feed; f.on = p.status["crossfeed"] as? String ?? "off" != "off"; return f }, set: { f in
-            self.feed = f; f.keep("receiver")
-            self.last?.cancel()   // a slider moves often: one command after the other
-            self.last = Task { try? await Task.sleep(for: .milliseconds(50)); if !Task.isCancelled { p.run(f.command) } }
-        })
+/// One switch in the bar, as in Lyte: macOS's own glass while it is off, Lyte's green while it is on.
+struct ModesSwitch: View {
+    @ObservedObject var p: Player
+    @ObservedObject private var c = Crossfeed.shared
+    @AppStorage("convert") private var convert = true   // drawn again when it changes
+
+    var body: some View {
+        let on = c.modes(p)
+        Toggle("Sound Modes", isOn: Binding(get: { on }, set: { c.setModes(p, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Color(red: 0.125, green: 0.702, blue: 0.49)).padding(.horizontal, 6)
+            .disabled(p.here == nil && !(p.status["crossfeed"] is String))
+            .help(on ? "Sound modes are on: crossfeed, dither and your DSD mode" : "Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode")
+    }
+}
+
+/// In the bar, whatever plays the music: a click turns it on or off, the arrow has the rest.
+struct CrossfeedButton: View {
+    @ObservedObject var p: Player
+    @ObservedObject private var c = Crossfeed.shared
+    @AppStorage("convert") private var convert = true   // drawn again when it changes
+
+    var body: some View {
+        let feed = c.of(p), on = feed.wrappedValue.on
+        Menu {
+            ForEach(["light", "medium", "strong", "mono"], id: \.self) { m in
+                Toggle(m.capitalized, isOn: Binding(get: { on && feed.wrappedValue.mode == m }, set: { _ in var f = feed.wrappedValue; f.pick(m); f.on = true; feed.wrappedValue = f }))
+            }
+            Divider()
+            Button("Crossfeed Settings…") { c.open = true }
+        } label: {
+            Label("Crossfeed", systemImage: on ? "headphones.circle.fill" : "headphones")   // the bar draws a menu without its colour
+        } primaryAction: { feed.wrappedValue.on.toggle() }
+            .disabled(p.here == nil && !(p.status["crossfeed"] is String))
+            .help("Crossfeed is \(on ? "on" : "off"). For headphones. DSD songs play without it").accessibilityValue(on ? "On" : "Off")
     }
 }
 
@@ -52,27 +124,25 @@ struct CrossfeedRow: View {
                 .onGeometryChange(for: CGPoint.self) { let f = $0.frame(in: .global); return CGPoint(x: f.midX, y: f.midY) } action: { c.from = $0 }
             Toggle("Crossfeed", isOn: $feed.on).labelsHidden().toggleStyle(.switch).controlSize(.small)
         }.help("For headphones. Each ear also hears some of the other side, as it does with loudspeakers. DSD songs play without crossfeed")
-            .onDisappear { c.open = false }
     }
 }
 
 /// The window, in the middle of the main player. It grows out of its button; a click beside it, ✕ or Esc sends it back.
 struct CrossfeedOver: View {
     @ObservedObject var p: Player
-    let receiver: CGPoint   // where the receiver begins, from the right end and the top
+    let receiver: CGPoint?   // where the receiver begins, from the right end and the top; nil: it is closed, and the button is in the bar
     @ObservedObject private var c = Crossfeed.shared
-    @AppStorage("convert") private var convert = true
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var size = CGSize(width: 440, height: 490)
 
     var body: some View {
         GeometryReader { g in
             let room = CGSize(width: g.size.width, height: max(g.size.height - 92, min(size.height + 16, g.size.height)))   // above the player, where that fits
-            let button = CGPoint(x: g.size.width - receiver.x + c.from.x, y: receiver.y + c.from.y), corner = CGPoint(x: (room.width - size.width) / 2, y: (room.height - size.height) / 2)
+            let button = receiver.map { CGPoint(x: g.size.width - $0.x + c.from.x, y: $0.y + c.from.y) } ?? CGPoint(x: g.size.width - 200, y: -20), corner = CGPoint(x: (room.width - size.width) / 2, y: (room.height - size.height) / 2)
             ZStack {
                 if c.open {
                     Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
-                    CrossfeedWindow(feed: p.here == nil ? c.sent(p) : c.shown(convert), close: { c.open = false }).modifier(Glass())
+                    CrossfeedWindow(feed: c.of(p), close: { c.open = false }).modifier(Glass())
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                         .contentShape(Rectangle()).onTapGesture {}
                         .transition(still ? .opacity : .scale(scale: 0.05, anchor: UnitPoint(x: (button.x - corner.x) / size.width, y: (button.y - corner.y) / size.height)).combined(with: .opacity))

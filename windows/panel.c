@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER, R_GLASSOFF, R_AMOUNT, R_CUTOFF, R_DELAY };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -23,7 +23,7 @@ static double waiting_until;   /* a request drops out of rx_waiting between two 
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
 static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
-static const wchar_t *FEEDS[4] = { L"Light", L"Medium", L"Strong", L"Mono" };   /* out_feed's */
+static const wchar_t *FEEDS[5] = { L"Light", L"Medium", L"Strong", L"Mono", L"Custom" };   /* out_feed's */
 static int buffer = 50000, cycle = 500, min_us = 10000, usb, usb_most, rate, dsd_rate, wifi = -1, ahead = -1;
 static double level, ppm;
 static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], notice[300];
@@ -405,21 +405,154 @@ static float setting_row(view *v, float x, float y, float w, wchar_t code, const
     return y + 36;
 }
 
+static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
+
+/* What was asked of eta-send shows at once, until it says the same, 2 s at most. */
+typedef struct { bool on; double until; } asked;
+static asked ask_cross, ask_modes;
+static bool as_asked(asked *a, bool is)
+{
+    if (a->until <= now_s() || a->on == is) { a->until = 0; return is; }
+    go_on();
+    return a->on;
+}
+
 /* Crossfeed: eta-send keeps whether a receiver's is on. */
 static bool crossed(void)
 {
     char s[40];
     if (out_here) return setting(L"convert", 1) && out_feed() > 0;
-    return jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off");
+    return as_asked(&ask_cross, jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off"));
 }
-static float cross_rows(view *v, float x, float y, float w)
+static void cross_set(int f)   /* as out_feed */
 {
-    bool cross = crossed();
-    spot_add(v, at(x, y, w, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. Each ear also hears some of the other side")->on = cross;
-    tile(v, x, y + 3, 0xE7F6);
-    text(v, at(x + 36, y, w - 80, 32), L"Crossfeed", 14, REGULAR, LEFT, fg(1));
-    switch_box(v, x + w - 34, y + 6, cross);
-    return cross ? setting_row(v, x, y + 36, w, 0xE7F6, L"Kind", FEEDS[abs(out_feed()) - 1], R_CROSSKIND) : y + 36;
+    out_set_feed(f);
+    if (out_here && f > 0) converts();
+    if (!out_here) ask_cross = (asked){ f > 0, now_s() + 2 };
+    ask_modes.until = 0;
+    run("%s", out_feed_words());
+}
+
+/* The switch in the menu, as in Lyte: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play. */
+static int out_dsd(void) { return conv_is_dsd((uint32_t)out_rate()) ? out_rate() : 0; }
+static bool modes_on(void)
+{
+    if (out_here) return crossed() || (setting(L"convert", 1) && out_dsd());
+    return as_asked(&ask_modes, crossed() || word_of("dither", DITHER_WORDS, 3, 0) == 1 || word_of("dsd", DSD_WORDS, 4, 0) > 0);
+}
+static void modes_set(bool on)   /* off, what was chosen is kept for the next time */
+{
+    if (crossed() != on) cross_set(on ? abs(out_feed()) : -abs(out_feed()));
+    if (out_here) {
+        wchar_t key[220];
+        swprintf(key, N(key), L"modes dsd %ls", out_id);
+        int r = on ? setting(key, 0) : out_dsd();
+        if (!on) set_setting(key, r);
+        if (r) { if (on) converts(); out_set_rate(on ? r : 0); run("play only %d", on ? r : 0); }
+        return;
+    }
+    static const struct { const char *what; const wchar_t *key; const char *const *words; int n, first; } M[] = { { "dither", L"modes dither", DITHER_WORDS, 3, 1 }, { "dsd", L"modes dsd", DSD_WORDS, 4, 0 } };
+    for (int i = 0; i < 2; i++) {
+        if (!jfind(status_j, M[i].what)) continue;
+        int is = word_of(M[i].what, M[i].words, M[i].n, 0), to = on ? setting(M[i].key, M[i].first) : 0;
+        if (!on) set_setting(M[i].key, is);
+        if (to < 0 || to >= M[i].n) to = M[i].first;
+        if (to != is) run("%s %s", M[i].what, M[i].words[to]);
+    }
+    ask_modes = (asked){ on, now_s() + 2 };
+}
+/* The sound modes and crossfeed are in the menu of the three dots: the switch, and a glass window over the player. */
+bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
+bool sound_on(void) { return sound_can() && modes_on(); }
+void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
+/* What a slider changed goes out at most every 50 ms, and at the end. */
+static bool unsent;
+static double sent_at;
+static void feed_send(bool all)
+{
+    if (!unsent || (!all && now_s() - sent_at < 0.05)) return;
+    unsent = false; sent_at = now_s();
+    if (crossed()) run("%s", out_feed_words());
+}
+static const struct { const wchar_t *name; int id, from, to, step; } KNOB[3] = { { L"Amount", R_AMOUNT, 10, 150, 5 }, { L"Cutoff", R_CUTOFF, 300, 2000, 10 }, { L"Delay", R_DELAY, 100, 700, 10 } };
+static box knobs[3];
+static void knob_set(int i, int to)   /* moving a preset's slider makes it Custom */
+{
+    int s = KNOB[i].step;
+    to = (int)lround((double)to / s) * s;
+    to = to < KNOB[i].from ? KNOB[i].from : to > KNOB[i].to ? KNOB[i].to : to;
+    if (to == out_feed_value(i)) return;
+    out_set_feed_value(i, to);
+    unsent = true;
+}
+static void sound_drag(pane *p, int id, float x)
+{
+    (void)p;
+    for (int i = 0; i < 3; i++) if (id == KNOB[i].id) knob_set(i, KNOB[i].from + (int)lroundf((x - knobs[i].x - 9) / (knobs[i].w - 18) * (float)(KNOB[i].to - KNOB[i].from)));
+}
+static float sound_draw(pane *p)
+{
+    view *v = &p->v;
+    static glide_x knob_at;
+    bool can = sound_can(), on = can && crossed(), dither = !out_here && up && jfind(status_j, "dither");
+    float in = v->w - 40, x = 20, y = 18, a = can ? 1 : 0.4f;
+    feed_send(false);
+    text(v, at(x, y, 200, 32), L"Crossfeed", 17, SEMIBOLD, LEFT, fg(1));
+    box c = at(x + in - 32, y, 32, 32), t = at(c.x - 54, y + 4, 42, 24);
+    round_box(v, c, 16, fg(0.1f));
+    click_button(v, c, R_GLASSOFF, 0, L"Close");
+    icon(v, c.x + 16, c.y + 16, 0xE711, 12, fg(1));
+    spot *s = spot_add(v, at(t.x - 4, y, 50, 32), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. DSD songs play without it");
+    s->on = on; s->off = !can;
+    round_box(v, t, 12, on ? rgba(0.125f, 0.702f, 0.49f, 1) : fg((is_hot(v, R_CROSS, 0) ? 0.2f : 0.13f) * a));   /* Lyte's green */
+    round_line(v, t, 12, 1, grey(1, (dark ? 0.18f : 0.6f) * a));
+    box k = at(t.x + 3 + 14 * glide_place(&knob_at, on, 0.2), t.y + 3, 22, 18);
+    shadow(v, k, 9, 4, 1, 0.2f * a);
+    round_box(v, k, 9, grey(1, a));
+    y += 46;
+    if (!can) y += para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 12;
+    else {
+        int kind = abs(out_feed());
+        float each = (in - 6) / N(FEEDS);
+        round_box(v, at(x, y, in, 36), 18, fg(0.09f));
+        for (int i = 0; i < (int)N(FEEDS); i++) {
+            box g = at(x + 3 + each * (float)i, y + 3, each, 30);
+            bool is = kind == i + 1;
+            spot_add(v, g, R_CROSSKIND, i + 1, ROLE_RADIO, FEEDS[i])->on = is;
+            if (is) round_box(v, g, 15, grey(1, dark ? on ? 0.24f : 0.1f : on ? 1 : 0.5f)); else if (is_hot(v, R_CROSSKIND, i + 1)) round_box(v, g, 15, fg(0.06f));
+            text(v, g, FEEDS[i], 14, is ? SEMIBOLD : REGULAR, CENTRE, fg(on ? 1 : 0.6f));
+        }
+        y += 50;
+        box st = at(x, y, in, in * 172 / 300);
+        stage_draw(v, st, kind == 4, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on);
+        y += st.h + 10;
+        for (int i = 0; kind != 4 && i < 3; i++) {
+            int is = out_feed_value(i);
+            const wchar_t *says = i == 0 ? F(L"\u2212%g dB", is / 10.0) : F(i == 1 ? L"%d Hz" : L"%d \u00b5s", is);
+            text(v, at(x, y, in, 20), KNOB[i].name, 14, REGULAR, LEFT, fg(1));
+            text(v, at(x, y, in, 20), says, 14, REGULAR, RIGHT, fg(0.6f));
+            box l = knobs[i] = at(x, y + 20, in, 24);
+            float kx = l.x + 9 + (l.w - 18) * (float)(is - KNOB[i].from) / (float)(KNOB[i].to - KNOB[i].from);
+            spot_add(v, l, KNOB[i].id, 0, ROLE_SLIDER, F(L"%ls: %ls", KNOB[i].name, says));
+            round_box(v, at(l.x, l.y + 10, l.w, 4), 2, fg(0.2f));
+            round_box(v, at(l.x, l.y + 10, kx - l.x, 4), 2, !on ? fg(0.4f) : i == 2 && is > 630 ? orange() : kind_ink(READY));   /* later than any head makes it */
+            circle(v, kx, l.y + 12, 9, grey(1, 1));
+            ring(v, kx, l.y + 12, 9, 1, grey(0, 0.25f));
+            y += 50;
+        }
+        y += 4;
+    }
+    if (dither) y = setting_row(v, x, y, in, 0xE9E9, L"Dither", DITHER_NAMES[word_of("dither", DITHER_WORDS, 3, 0)], R_DITHER);
+    return y + 14;
+}
+static void sound_press(pane *p, int id, int arg) { if (id == R_GLASSOFF) pane_close(p, 0); else panel_click(&p->v, id, arg); }
+static void sound_key(pane *p, WPARAM k) { if (p->v.focus_id == R_GLASSOFF && p->v.ring && (k == VK_RETURN || k == VK_SPACE)) pane_close(p, 0); else tab_key(&p->v, k); }
+void sound_show(void)
+{
+    pane p = { .owner = win, .middle = true, .lives = true, .name = L"Crossfeed", .w = 460, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
+    panel_show(false);
+    pane_run(&p);
+    feed_send(true);
 }
 
 static float expert(view *v, float x, float y, float w)
@@ -448,7 +581,6 @@ static float expert(view *v, float x, float y, float w)
     reading(v, at(x + 2 * tw + 16, y, tw, 88), 0xE950, L"Buffer", level > 0 ? F(L"%.1f ms", level) : L"\u2014", level > 0 ? u : L"Nothing is playing", READY);
     y += 98;
     y = setting_row(v, x, y, w, 0xE8D6, L"DSD", DSD_NAMES[word_of("dsd", DSD_WORDS, 4, 0)], up && jfind(status_j, "dsd") ? R_DSD : 0);
-    if (jfind(status_j, "dither")) y = setting_row(v, x, y, w, 0xE9E9, L"Dither", DITHER_NAMES[word_of("dither", DITHER_WORDS, 3, 0)], up ? R_DITHER : 0);
     if (jstr(status_j, "interface", u, N(u))[0]) {
         bool any = jfind(status_j, "ahead");   /* an eta-send that can change it */
         y = setting_row(v, x, y, w, 0xE968, L"Network", any && !strcmp(jraw(status_j, "interface_mode", q, sizeof q), "auto") ? F(L"Automatic (%ls)", u) : u, up && any ? R_NET : 0);
@@ -586,7 +718,7 @@ static float inside(view *v, float x, float y, float w)
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
-        y = cross_rows(v, x, y, w) + 12;
+        y += 12;
         if (jbool(s, "dop") || jnum_or(s, "to_dsd", 0) > 0) y += para(v, x, y, w, L"If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", 13, REGULAR, LEFT, 6, orange()) + 8;   /* no device says whether it does */
         return y + para(v, x, y, w, L"While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops.", 13, REGULAR, LEFT, 6, fg(0.6f)) + 8;
     }
@@ -611,7 +743,6 @@ static float inside(view *v, float x, float y, float w)
     if (switched[0]) y = warn(v, x, y, w, switched, orange(), false);
     if (notice[0]) y = warn(v, x, y, w, notice, orange(), false);
     y += 8;
-    if (can && jfind(status_j, "crossfeed")) y = cross_rows(v, x, y, w) + 8;
     if (details) y = expert(v, x, y, w);
     if (details || now.lost || updating) y = receiver_rows(v, x, y, w);
     return y;
@@ -804,7 +935,6 @@ void panel_nets(char *j)
     else { int r = menu(win, items, ids, k); if (r) run("interface %s", names[r - 1]); }
     free(j);
 }
-static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
 void panel_rates(unsigned has)
 {
     static wchar_t t[CONV_RATES][20];
@@ -870,19 +1000,8 @@ void panel_click(view *v, int id, int arg)
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
-    case R_CROSS: {
-        bool on = !crossed();
-        out_set_feed(on ? abs(out_feed()) : -abs(out_feed()));
-        if (on && out_here) converts();
-        run("%s", out_feed_words());
-        break;
-    }
-    case R_CROSSKIND: {
-        int ids[4], r;
-        for (int i = 0; i < 4; i++) ids[i] = abs(out_feed()) == i + 1 ? -i - 1 : i + 1;
-        if ((r = menu(win, FEEDS, ids, 4))) { out_set_feed(r); run("%s", out_feed_words()); }
-        break;
-    }
+    case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
+    case R_CROSSKIND: cross_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
@@ -945,6 +1064,7 @@ bool panel_wheel(float x, float y, float notches) { if (!panel_open || !in_box(w
 bool panel_key(view *v, int id, int arg, int by)
 {
     (void)v; (void)arg;
+    for (int i = 0; i < 3; i++) if (id == KNOB[i].id) { knob_set(i, out_feed_value(i) + by * KNOB[i].step); return true; }
     if (id == R_VOLUME) { set_volume(setting(L"volume", 100) + 5 * by); redraw(); return true; }
     if (id != R_SIZE || nsizes < 2) return false;
     int k = pop_pick;

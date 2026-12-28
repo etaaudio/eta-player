@@ -425,7 +425,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1040, minHeight: 560)
+        .frame(minWidth: 1188, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -452,7 +452,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) { if finding { finds } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: browsing) { finding = false }
-        .overlay { if !folded { CrossfeedOver(p: p, receiver: CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) } }
+        .overlay { CrossfeedOver(p: p, receiver: folded ? nil : CGPoint(x: 390, y: parts.state == .ok ? -44 : 8)) }
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? current?.url : nil) }
@@ -484,7 +484,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
-                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.sent(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10).onAppear { Crossfeed.shared.load("receiver") } }
+                    if p.status["crossfeed"] is String { CrossfeedRow(feed: Crossfeed.shared.of(p)).font(.callout).padding(.horizontal, 16).padding(.vertical, 10) }
                 } else { HereCard(p: p).onAppear { scrollBar = 0 } }
                 PlayTo(p: p)
             }
@@ -515,10 +515,12 @@ struct ContentView: View {
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         ToolbarItem(placement: .primaryAction) {   // by itself: its glass grows into the field
-            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 640 : 280) - (panel ? 440 : 220))
+            SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false) }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 788 : 428) - (panel ? 440 : 220))
                 .background { End(open: finding) { fieldEnd = $0 } }
         }
-        if #available(macOS 26, *), !panel || width > 1100 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
+        if #available(macOS 26, *), !panel || width > 1248 { ToolbarSpacer(.fixed, placement: .primaryAction) }   // else it shares its glass with the next button while it is small
+        ToolbarItem(placement: .primaryAction) { ModesSwitch(p: p) }
+        ToolbarItem(placement: .primaryAction) { CrossfeedButton(p: p) }
         ToolbarItemGroup(placement: .primaryAction) {
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
             if !browsing { Button { addWithPanel() } label: { Label("Add Music", systemImage: "plus") }.help("Add files or folders") }
@@ -547,7 +549,7 @@ struct ContentView: View {
             else { EtaPanel(p: p, pill: { show(true) }, over: $over).accessibilityHint("Shows the receiver's settings") }
         }
         else {
-            Button { show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
+            Button { Crossfeed.shared.open = false; show(false) } label: { Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).frame(width: 28, height: 28).contentShape(Circle()) }
                 .buttonStyle(.plain).modifier(Round()).help("Close the settings").accessibilityLabel("Close Settings").padding(.trailing, 20 + scrollBar)
                 .modifier(Room(room: room, icons: Group { if let d = p.here { HerePill(name: d.name) } else { EtaPanel(p: p, pill: {}) } }))
         }

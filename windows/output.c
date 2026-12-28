@@ -602,13 +602,24 @@ static const wchar_t *rate_key(void) { static wchar_t k[210]; swprintf(k, N(k), 
 int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
 void out_set_rate(int r) { set_setting(rate_key(), r); }
 static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_here ? out_id : L"receiver"); return k; }
-int out_feed(void) { int f = setting(feed_key(), -2); return f >= -4 && f <= 4 && f ? f : -2; }
+int out_feed(void) { int f = setting(feed_key(), -2); return f >= -5 && f <= 5 && f ? f : -2; }
 void out_set_feed(int f) { set_setting(feed_key(), f); }
+static const int FEED[5][3] = { { 95, 700, 280 }, { 60, 700, 280 }, { 45, 700, 280 }, { 0, 0, 0 }, { 60, 700, 280 } };   /* tenths of a dB, Hz, us; the last: custom, until it is set */
+static const wchar_t *own_key(int i) { static const wchar_t *const T[] = { L"dB", L"Hz", L"us" }; static wchar_t k[220]; swprintf(k, N(k), L"%ls %ls", feed_key(), T[i]); return k; }
+int out_feed_value(int i) { int f = abs(out_feed()) - 1; return f == 4 ? setting(own_key(i), FEED[4][i]) : FEED[f][i]; }
+void out_set_feed_value(int i, int v)
+{
+    int f = out_feed();
+    if (abs(f) != 5) { for (int k = 0; k < 3; k++) { int is = FEED[abs(f) - 1][k]; set_setting(own_key(k), is); } out_set_feed(f < 0 ? -5 : 5); }
+    set_setting(own_key(i), v);
+}
 const char *out_feed_words(void)
 {
-    static const char *const W[] = { "play feed off", "play feed 9.5 700 280", "play feed 6 700 280", "play feed 4.5 700 280", "play feed 0 0 0" };
-    int f = out_feed();
-    return W[f > 0 ? f : 0];
+    static char w[60];
+    if (out_feed() < 0) return "play feed off";
+    int db = out_feed_value(0);
+    snprintf(w, sizeof w, "play feed %d.%d %d %d", db / 10, db % 10, out_feed_value(1), out_feed_value(2));
+    return w;
 }
 static DWORD WINAPI rate_lister(void *arg)
 {

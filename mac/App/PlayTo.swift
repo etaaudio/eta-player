@@ -68,13 +68,13 @@ struct HereCard: View {
                     Picker("DSD Modulator", selection: Binding(get: { precise }, set: { on in precise = on; Task.detached { Here.shared.precise(on) } })) { Text("Standard").tag(false); Text("Precision").tag(true) }.labelsHidden().fixedSize()
                 }.help("How music is turned into DSD. Precision (7th order) has less noise near 20 kHz than Standard (5th order)")
             }
-            if p.here != nil { CrossfeedRow(feed: Crossfeed.shared.shown(convert)) }
+            if p.here != nil { CrossfeedRow(feed: cross.of(p)) }
             if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound, set it to 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true || p.player?["to_dsd"] as? Int ?? 0 > 0 { Label("If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops. If you quit ETA Player, the music stops.").foregroundStyle(.secondary)
         }
         .font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; cross.load(id); try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
+        .task(id: p.here?.id) { while let id = p.here?.id, !Task.isCancelled { let has = await Task.detached { (Here.rates(id), Here.rate(id)) }.value; (rates, rate) = has; try? await Task.sleep(for: .seconds(2)) } }   // it may be plugged in later
     }
 }
 

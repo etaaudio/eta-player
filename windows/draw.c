@@ -42,6 +42,7 @@ bool view_begin(view *v, ink back)
     D2D1_SIZE_U px = { (UINT32)(r.right > 0 ? r.right : 1), (UINT32)(r.bottom > 0 ? r.bottom : 1) };
     if (!v->hwnd) {
         D2D1_RENDER_TARGET_PROPERTIES p = { 0 };
+        if (v->clear) p.pixelFormat = (D2D1_PIXEL_FORMAT){ DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED };
         D2D1_HWND_RENDER_TARGET_PROPERTIES q = { v->h, px, D2D1_PRESENT_OPTIONS_NONE };
         if (FAILED(ID2D1Factory_CreateHwndRenderTarget(d2d, &p, &q, &v->hwnd))) return false;
         v->t = (ID2D1RenderTarget *)v->hwnd;
@@ -786,6 +787,32 @@ static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D
         ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
         if (SUCCEEDED(ID2D1GeometrySink_Close(k))) ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, with_, NULL);
         ID2D1GeometrySink_Release(k);
+    }
+    ID2D1PathGeometry_Release(g);
+}
+void shape(view *v, const D2D1_POINT_2F *p, int n, float y0, float y1, ink top, ink bottom, ink edge_top, ink edge_bottom)
+{
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return;
+    if (SUCCEEDED(ID2D1PathGeometry_Open(g, &k))) {
+        ID2D1GeometrySink_BeginFigure(k, p[0], D2D1_FIGURE_BEGIN_FILLED);
+        ID2D1GeometrySink_AddLines(k, p + 1, (UINT32)(n - 1));
+        ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_CLOSED);
+        bool ok = SUCCEEDED(ID2D1GeometrySink_Close(k));
+        ID2D1GeometrySink_Release(k);
+        for (int line = 0; ok && line < 2; line++) {
+            D2D1_GRADIENT_STOP s[] = { { 0, line ? edge_top : top }, { 1, line ? edge_bottom : bottom } };
+            D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES q = { { 0, y0 }, { 0, y1 } };
+            ID2D1GradientStopCollection *c = NULL;
+            ID2D1LinearGradientBrush *b = NULL;
+            if (FAILED(v->t->lpVtbl->CreateGradientStopCollection(v->t, s, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c))) break;
+            if (SUCCEEDED(ID2D1RenderTarget_CreateLinearGradientBrush(v->t, &q, NULL, c, &b))) {
+                if (line) ID2D1RenderTarget_DrawGeometry(v->t, (ID2D1Geometry *)g, (ID2D1Brush *)b, 1, NULL); else ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)g, (ID2D1Brush *)b, NULL);
+                ID2D1LinearGradientBrush_Release(b);
+            }
+            ID2D1GradientStopCollection_Release(c);
+        }
     }
     ID2D1PathGeometry_Release(g);
 }

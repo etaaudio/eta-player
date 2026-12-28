@@ -80,20 +80,6 @@ static wchar_t *own_exe(void)
     if (e) wcscpy(e + 1, L"eta-meta.exe");
     return p;
 }
-HBITMAP tidy_mark(int side)   /* logo/cd-mark-light-small.svg, 168 wide: Windows' menus are light */
-{
-    BITMAPINFO b = { .bmiHeader = { sizeof b.bmiHeader, side, -side, 1, 32, BI_RGB } };
-    uint8_t *px = NULL;
-    HBITMAP m = CreateDIBSection(NULL, &b, DIB_RGB_COLORS, (void **)&px, NULL, 0);
-    for (int i = 0; m && i < side * side; i++) {
-        float one = 168.0f / (float)side, x = ((float)(i % side) + 0.5f) * one - 84, y = 84 - ((float)(i / side) + 0.5f) * one, r = hypotf(x, y), a = atan2f(y, x);
-        float to = a > 0.314f && a < 1.257f ? fabsf(r - 48) : fminf(hypotf(x - 45.65f, y - 14.83f), hypotf(x - 14.83f, y - 45.65f));
-        float line = fminf(fabsf(r - 76), fabsf(r - 20)), k = fmaxf(0, fminf(1, (5.5f - line) / one + 0.5f)), g = fmaxf(0, fminf(1, (6 - to) / one + 0.5f));
-        px[4 * i] = (uint8_t)(110 * k + 63 * g * (1 - k)); px[4 * i + 1] = (uint8_t)(42 * k + 162 * g * (1 - k)); px[4 * i + 2] = (uint8_t)(46 * k + 201 * g * (1 - k));
-        px[4 * i + 3] = (uint8_t)(255 * (k + g * (1 - k)));
-    }
-    return m;
-}
 bool tidy_there(void) { return is_file(own_exe()) || (use_addon && addon_there()); }
 static volatile LONG knows_online;   /* set when the window opens: look_in_engine */
 bool tidy_online(void) { return knows_online && (use_addon ? addon_there() && (!eng || addon_runs) : is_file(own_exe())); }

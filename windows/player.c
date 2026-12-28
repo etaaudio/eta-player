@@ -155,17 +155,6 @@ void scroll_drag(box b, float *top, float all, float y)   /* the bar's middle fo
 
 int menu(HWND h, const wchar_t *const *items, const int *ids, int n)
 {
-    HMENU m = CreatePopupMenu();
-    for (int i = 0; i < n; i++) {
-        if (!items[i]) { AppendMenuW(m, MF_SEPARATOR, 0, NULL); continue; }
-        wchar_t t[300];   /* & would underline what follows it */
-        size_t k = 0;
-        for (const wchar_t *c = items[i]; *c && k + 2 < N(t); c++) { if (*c == '&') t[k++] = '&'; t[k++] = *c; }
-        t[k] = 0;
-        AppendMenuW(m, MF_STRING | (ids[i] ? 0 : MF_GRAYED) | (ids[i] < 0 ? MF_CHECKED : 0), (UINT_PTR)abs(ids[i]), t);
-    }
-    HBITMAP cd = tidy_mark(GetSystemMetrics(SM_CXMENUCHECK));
-    SetMenuItemInfoW(m, ID_TIDY, FALSE, &(MENUITEMINFOW){ .cbSize = sizeof(MENUITEMINFOW), .fMask = MIIM_BITMAP, .hbmpItem = cd });   /* only in the menu of folders */
     POINT p;
     GetCursorPos(&p);
     if (h == win && V.ring && V.focus_id)   /* opened with the keyboard: at what has it */
@@ -174,12 +163,7 @@ int menu(HWND h, const wchar_t *const *items, const int *ids, int n)
             p = (POINT){ (LONG)(b.x * V.dpi / 96), (LONG)((b.y + b.h) * V.dpi / 96) };
             ClientToScreen(win, &p);
         }
-    SetForegroundWindow(h);
-    int r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
-    DestroyMenu(m);
-    DeleteObject(cd);
-    PostMessageW(h, WM_NULL, 0, 0);
-    return r;
+    return menu_at(h, p, items, ids, n);
 }
 void message(const wchar_t *text) { MessageBoxW(win, text, L"ETA", MB_OK | MB_ICONWARNING); }
 
@@ -774,8 +758,8 @@ static void uninstall(void)
 static void more(void)
 {
     bool kept = tray_wanted();
-    const wchar_t *const t[] = { L"Show Album Art", L"Small Player\tCtrl+Shift+M", NULL, L"Keep in Notification Area (Start with Windows)", L"Check for Updates\u2026", L"Uninstall ETA\u2026", NULL, L"Exit" };
-    const int ids[] = { art ? -2 : 2, 3, 0, kept ? -4 : 4, 5, 6, 0, 7 };
+    const wchar_t *const t[] = { L"Sound Modes", L"Crossfeed\u2026", NULL, L"Show Album Art", L"Small Player\tCtrl+Shift+M", NULL, L"Keep in Notification Area (Start with Windows)", L"Check for Updates\u2026", L"Uninstall ETA\u2026", NULL, L"Exit" };
+    const int ids[] = { !sound_can() ? 0 : sound_on() ? -8 : 8, 9, 0, art ? -2 : 2, 3, 0, kept ? -4 : 4, 5, 6, 0, 7 };
     switch (menu(win, t, ids, N(ids))) {
     case 2: art = !art; set_setting(L"art", art); redraw(); break;
     case 3: small_show(true); break;
@@ -783,6 +767,8 @@ static void more(void)
     case 5: update_check(); break;
     case 6: uninstall(); break;
     case 7: DestroyWindow(win); break;
+    case 8: sound_switch(); break;
+    case 9: sound_show(); break;
     }
 }
 static void folders(void)
