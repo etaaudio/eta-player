@@ -152,6 +152,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return playing?.format ?? bits }
+        if let dsd = pl["dsd_rate"] as? Int, dsd > 0, pl["bit_perfect"] as? Bool == false { return "\(dsdName(dsd)) · Converted to PCM, \(bits)" }   // for a DAC that takes no such DSD
         if pl["bit_perfect"] as? Bool == false { return "Not bit-perfect · " + (playing?.format ?? "\(String(format: "%g", Double(r) / 1000)) kHz") }
         let dsd = pl["dsd_rate"] as? Int ?? 0, dop = pl["dop"] as? Bool ?? false
         return dsd > 0 ? "Bit-perfect · \(dsdName(dsd)) · \(dop ? "DoP" : "native DSD")"

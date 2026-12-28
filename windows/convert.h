@@ -127,7 +127,6 @@ static inline uint32_t conv_need(const conv *c, uint32_t n)
     uint32_t end = (uint32_t)((c->phase + (uint64_t)(n - 1) * c->m) / c->l) + c->taps;
     return end > c->have ? end - c->have : 0;
 }
-static inline double conv_dice(conv *c) { c->dice ^= c->dice << 13; c->dice ^= c->dice >> 7; c->dice ^= c->dice << 17; return (double)(c->dice >> 32) / 4294967296.0; }
 /* What comes out is DSD, as DoP: after conv_open, with 24 bits. kind: BAE_SDM_STANDARD or BAE_SDM_PRECISION. */
 static inline void conv_to_dsd(conv *c, int kind)
 {
@@ -210,10 +209,7 @@ static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t 
         c->still = s[0] == 0 && s[1] == 0 ? c->still + (c->still < 1u << 30) : 0;
         if (c->dsd) out = conv_dop(c, s, out);
         else for (int e = 0; e < 2; e++) {
-            double v = s[e] * top;
-            if (!as_is && c->still < 1000) v += conv_dice(c) - conv_dice(c);   /* the dither, two dice: what rounding does is then noise that doesn't follow the music. None in long silence */
-            v = floor(v + 0.5);
-            int32_t y = (int32_t)(v > top - 1 ? top - 1 : v < -top ? -top : v);
+            int32_t y = (int32_t)eta_round(!as_is && c->still < 1000 ? &c->dice : NULL, s[e] * top, top);   /* the dither (eta_format.h). None in long silence */
             for (uint32_t k = 0; k < w; k++) *out++ = (uint8_t)((uint32_t)y >> 8 * k);
         }
         uint64_t next = (uint64_t)c->phase + c->m;
