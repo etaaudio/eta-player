@@ -106,17 +106,17 @@ struct Press: Codable {
     var song: String?   // with `pick`: this one of the Music app's list `id`, at place `at`
 }
 
-/// A connection that carries lines of JSON. Everything on the main queue.
-final class Wire<In: Decodable> {
+/// A connection that carries lines of JSON.
+@MainActor final class Wire<In: Decodable> {
     let c: NWConnection
-    var got: (In) -> Void = { _ in }, state: (NWConnection.State) -> Void = { _ in }
+    var got: @MainActor (In) -> Void = { _ in }, state: @MainActor (NWConnection.State) -> Void = { _ in }
     private var rest = Data(), most: Int
 
     /// `most`: the longest line taken; a longer one ends the connection.
     init(_ c: NWConnection, most: Int) { self.c = c; self.most = most }
 
     func start() {
-        c.stateUpdateHandler = { [weak self] in self?.state($0) }
+        c.stateUpdateHandler = { [weak self] s in MainActor.assumeIsolated { self?.state(s) } }   // the main queue, below
         c.start(queue: .main)
         read()
     }
@@ -127,16 +127,18 @@ final class Wire<In: Decodable> {
     }
     private func read() {
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] d, _, done, e in
-            guard let self else { return }
-            var from = rest.count   // nothing before it ends a line: a library is long
-            rest.append(d ?? Data())
-            while let i = rest[from...].firstIndex(of: 10) {
-                let line = rest[..<i]
-                rest = Data(rest[(i + 1)...]); from = 0
-                if let v = try? JSONDecoder().decode(In.self, from: line) { got(v) }   // what we don't know is left alone: a newer app
-            }
-            if done || e != nil || rest.count > most { return c.cancel() }
-            read()
+            MainActor.assumeIsolated { self?.take(d ?? Data(), last: done || e != nil) }
         }
+    }
+    private func take(_ d: Data, last: Bool) {
+        var from = rest.count   // nothing before it ends a line: a library is long
+        rest.append(d)
+        while let i = rest[from...].firstIndex(of: 10) {
+            let line = rest[..<i]
+            rest = Data(rest[(i + 1)...]); from = 0
+            if let v = try? JSONDecoder().decode(In.self, from: line) { got(v) }   // what we don't know is left alone: a newer app
+        }
+        if last || rest.count > most { return c.cancel() }
+        read()
     }
 }

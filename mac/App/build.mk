@@ -29,6 +29,9 @@ OUTSRC := App/OutputFiles.c $(SENDER)/Daemon/decode.c $(addprefix ../eta-sender/
 OUTPLAYER := ../eta-sender/linux/eta-send/player.c
 OUTNAMES := $(foreach f,open open_part ready read seek close set_dop set_pcm,-Deta_dec_$f=out_dec_$f) -DSYS_setfsuid=0 -DSYS_setfsgid=0 -Wno-deprecated-declarations -Wno-pointer-sign
 
+# Both programs are signed in the app, below: the linker needn't before. With RELEASE, no path of the building computer (its user's name): there the linker names every C object file.
+LINK := -Xlinker -no_adhoc_codesign $(if $(RELEASE),-Xlinker -S)
+
 app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	rm -rf "$(APP)" && mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/Install"
 	cp App/Info.plist "$(APP)/Contents/Info.plist"
@@ -70,7 +73,7 @@ $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windo
 
 $(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
 
 # What a receiver's state means, from the panel: the widget needs that alone.
 $(OUT)/Tell.swift: $(SENDER)/App/EtaPanel.swift
@@ -81,7 +84,7 @@ $(OUT)/Tell.swift: $(SENDER)/App/EtaPanel.swift
 $(OUT)/PlayerWidget: $(WIDGETSRC) $(OUT)/Tell.swift App/Widget.plist App/Widget.entitlements
 	echo '["AppIntent"]' > $(OUT)/intents.json
 	swiftc -O -wmo -swift-version 5 -parse-as-library -application-extension -module-name PlayerWidget -target $(ARCH)-apple-macos14.0 -Xlinker -e -Xlinker _NSExtensionMain \
-		-emit-const-values-path $(OUT)/widget.swiftconstvalues -Xfrontend -const-gather-protocols-file -Xfrontend $(OUT)/intents.json $(WIDGETSRC) $(OUT)/Tell.swift -o $@
+		-emit-const-values-path $(OUT)/widget.swiftconstvalues -Xfrontend -const-gather-protocols-file -Xfrontend $(OUT)/intents.json $(WIDGETSRC) $(OUT)/Tell.swift $(LINK) -o $@
 	for f in $(WIDGETSRC) $(OUT)/Tell.swift; do echo "$$PWD/$$f"; done > $(OUT)/widget.sources
 	echo "$$PWD/$(OUT)/widget.swiftconstvalues" > $(OUT)/widget.constvalues
 	rm -rf $(OUT)/Metadata.appintents

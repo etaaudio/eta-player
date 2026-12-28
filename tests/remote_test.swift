@@ -3,8 +3,8 @@
 import Foundation
 import Network
 
-@main struct RemoteTest {
-    static var failed = 0
+@main @MainActor struct RemoteTest {
+    static var failed = 0, macs: [Wire<Press>] = [], pressed: [Press] = [], ready = 0
     static func check(_ ok: Bool, _ what: String) { print(ok ? "ok   \(what)" : "FAIL \(what)"); if !ok { failed += 1 } }
     static func until(_ s: Double, _ done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(s)
@@ -33,13 +33,12 @@ import Network
         let p = Link.parameters(key)
         p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let l = try NWListener(using: p)
-        var macs: [Wire<Press>] = [], pressed: [Press] = [], ready = 0
-        l.newConnectionHandler = { c in
+        l.newConnectionHandler = { c in MainActor.assumeIsolated {
             let w = Wire<Press>(c, most: 1 << 12)
             w.got = { pressed.append($0) }
             w.state = { if $0 == .ready { ready += 1; w.send(News(now: Now(files: Playing(playing: true, title: "Lied – ü")), cover: "f1", picture: Data(repeating: 7, count: 300_000))) } }
             macs.append(w); w.start()
-        }
+        } }
         l.start(queue: .main)
         guard until(5, { l.port.map { $0.rawValue > 0 } ?? false }) else { print("FAIL no listener"); exit(1) }
         func phone(_ q: NWParameters) -> (Wire<News>, () -> [News], () -> NWConnection.State) {

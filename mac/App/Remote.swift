@@ -78,19 +78,17 @@ import SwiftUI
         let w = Wire<Press>(c, most: 1 << 12), me = ObjectIdentifier(w)
         wires[me] = w
         w.state = { [weak self] s in
-            MainActor.assumeIsolated {
-                guard let self, self.wires[me] != nil else { return }
-                switch s {
-                case .ready:
-                    w.send(News(now: self.sent, songs: self.songs))
-                    self.pictures.values.forEach { w.send($0) }
-                    self.count()
-                case .failed, .cancelled: self.wires[me] = nil; self.shelf.gone(me); self.count()
-                default: break
-                }
+            guard let self, self.wires[me] != nil else { return }
+            switch s {
+            case .ready:
+                w.send(News(now: self.sent, songs: self.songs))
+                self.pictures.values.forEach { w.send($0) }
+                self.count()
+            case .failed, .cancelled: self.wires[me] = nil; self.shelf.gone(me); self.count()
+            default: break
             }
         }
-        w.got = { [weak self, weak w] k in MainActor.assumeIsolated { if let w { self?.press(k, w) } } }
+        w.got = { [weak self, weak w] k in if let w { self?.press(k, w) } }
         w.start()
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { if c.state != .ready { c.cancel() } }   // a stranger without the key
     }

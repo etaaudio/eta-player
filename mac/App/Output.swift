@@ -102,7 +102,7 @@ final class Here: @unchecked Sendable {
 
     /// The sample rates an output says it has, of those the converter knows.
     static func rates(_ id: String) -> [Int] {
-        func list<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ none: T) -> [T] {
+        func list<T: BitwiseCopyable>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope, _ none: T) -> [T] {
             var a = AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain), size: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(o, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
             var v = [T](repeating: none, count: Int(size) / MemoryLayout<T>.stride)
