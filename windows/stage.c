@@ -75,32 +75,32 @@ void resistor_draw(view *v, box b, double below, bool on, ink calm)
 
 /* Arrows from both sides, and the sound where they meet: the more crossfeed, the more of it. A crossed circle for Off, sliders for Custom and a resistor, and the
  * same hand for the sliders' icons. Around x and y, in a room of 44 x 28. */
-void glyph_draw(view *v, float x, float y, float wide_, int what, ink c)
+void glyph_draw(view *v, float x, float y, float w, glyph kind, ink c)
 {
-    float k = wide_ / 44, thick = fmaxf(2, 1.4f / k) * k;
+    float k = w / 44, thick = fmaxf(2, 1.4f / k) * k;
 #define AT(a, b) { x + ((a) - 22) * k, y + ((b) - 14) * k }
 #define LINE(...) do { D2D1_POINT_2F l_[] = { __VA_ARGS__ }; stroke(v, l_, (int)N(l_), thick, c); } while (0)
 #define BAR(a, b, w_, h_) round_box(v, at(x + ((a) - 22) * k, y + ((b) - 14) * k, (w_) * k, (h_) * k), 99, c)
-    if (what >= GLYPH_LOW && what <= GLYPH_STRONG) {
-        int n = 2 * (what - GLYPH_LOW) + 1;
+    if (kind >= G_LOW && kind <= G_STRONG) {
+        int n = 2 * (kind - G_LOW) + 1;
         float half = (float)(n - 1) / 2;
         for (int i = 0; i < n; i++) { float off = (float)i - half, tall = 10 + 6 * half - 5 * fabsf(off); BAR(20.5f + off * 5, 14 - tall / 2, 3, tall); }
         for (int side = -1; side <= 1; side += 2) {
             float tip = 22 + (float)side * (half * 5 + 6), back = tip + (float)side * 3.6f;
             LINE(AT(22 + (float)side * 20, 14), AT(tip, 14)); LINE(AT(back, 10.4f), AT(tip, 14), AT(back, 17.6f));
         }
-    } else if (what == GLYPH_OFF) {
+    } else if (kind == G_OFF) {
         ring(v, x, y, 9.5f * k + thick / 2, thick, c); LINE(AT(15.3f, 7.3f), AT(28.7f, 20.7f));
-    } else if (what == GLYPH_CUSTOM) {
+    } else if (kind == G_CUSTOM) {
         static const float KNOBS_AT[] = { 28, 15, 24 };
         for (int i = 0; i < 3; i++) { float a = KNOBS_AT[i], h = 5 + 9 * (float)i; LINE(AT(8, h), AT(a - 5, h)); LINE(AT(a + 5, h), AT(36, h)); BAR(a - 2, h - 4, 4, 8); }
-    } else if (what == GLYPH_AMOUNT || what == GLYPH_CUTOFF) {
+    } else if (kind == G_AMOUNT || kind == G_CUTOFF) {
         static const float TALL[2][4] = { { 6, 11, 16, 22 }, { 22, 22, 14, 6 } };
-        for (int i = 0; i < 4; i++) { float h = TALL[what == GLYPH_CUTOFF][i]; BAR(9 + (float)i * 7.5f, 25 - h, 4, h); }
-    } else if (what == GLYPH_DELAY) {   /* here at once, there later */
+        for (int i = 0; i < 4; i++) { float h = TALL[kind == G_CUTOFF][i]; BAR(9 + (float)i * 7.5f, 25 - h, 4, h); }
+    } else if (kind == G_DELAY) {   /* here at once, there later */
         BAR(6, 3, 4, 22); BAR(34, 3, 4, 22);
         for (int i = 0; i < 3; i++) BAR(14.3f + (float)i * 6, 12.3f, 3.4f, 3.4f);
-    } else if (what == GLYPH_SOURCE) {
+    } else if (kind == G_SOURCE) {
         BAR(5, 3, 4, 22); BAR(12, 8, 4, 12); LINE(AT(22, 14), AT(39, 14)); LINE(AT(33, 8), AT(39, 14), AT(33, 20));
     } else LINE(AT(4, 14), AT(9, 14), AT(12, 8.5f), AT(17, 19.5f), AT(22, 8.5f), AT(27, 19.5f), AT(32, 8.5f), AT(35, 14), AT(40, 14));
 #undef AT

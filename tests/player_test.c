@@ -188,27 +188,30 @@ static void quick_clicks(void)
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
     mouse(WM_LBUTTONDOWN, L"Crossfeed", 0.5); mouse(WM_LBUTTONUP, L"Crossfeed", 0.5);
     check(UNTIL(there(MENU, L"Medium")), "a click on the headphones does");
-    from = nheard;
-    press(MENU, L"Resistor");
-    check(UNTIL(asked(from, "play feed 6.021 0 0")), "Resistor turns crossfeed on, with neither cutoff nor delay");
-    press(MENU, L"Strong");
-    check(UNTIL(asked(from, "play feed 4.5 700 280")), "and Strong has its own values");
+    static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
+    for (int i = 0; i < 5; i++) {
+        char what[80];
+        from = nheard;
+        press(MENU, MODES[i].mode);
+        snprintf(what, sizeof what, "crossfeed's mode %ls: %s", MODES[i].mode, MODES[i].says);
+        check(UNTIL(asked(from, MODES[i].says)), what);
+    }
     thing t;
     LONG x, y, w, h;
     from = nheard;
-    if (!check(UNTIL(see(MENU, L"Amount", &t)), "with its sliders")) return;
+    if (!check(UNTIL(see(MENU, L"Amount", &t)), "a preset has its sliders")) return;
     IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
     IAccessible_Release(t.a);
     POINT p = { x + 1, y + h / 2 };
     ScreenToClient(t.h, &p);
     PostMessageW(t.h, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y)); PostMessageW(t.h, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
-    check(UNTIL(asked(from, "play feed 15.0 700 280")), "a slider all to the left is the least crossfeed");
-    press(MENU, L"Low"); UNTIL(asked(from, "play feed 9.5 700 280"));
+    check(UNTIL(asked(from, "play feed 15.000 700 280")), "Amount all to the left is the least crossfeed");
+    press(MENU, L"Low"); UNTIL(asked(from, "play feed 9.500 700 280"));
     from = nheard;
     press(MENU, L"Custom");
-    check(UNTIL(asked(from, "play feed 15.0 700 280")), "which made it Custom, and that keeps its values while another one is chosen");
+    check(UNTIL(asked(from, "play feed 15.000 700 280")), "which made it Custom, and that keeps its values while another mode is chosen");
     press(MENU, L"Off");
-    check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "Off turns it off, and there is nothing to set");
+    check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "off, crossfeed has nothing to set");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)

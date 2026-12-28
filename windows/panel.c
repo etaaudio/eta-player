@@ -25,7 +25,6 @@ static double let_in_until;
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
 static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
-static const wchar_t *FEEDS[6] = { L"Off", L"Low", L"Medium", L"Strong", L"Custom", L"Resistor" };   /* out_feed's, after Off */
 static int buffer = 50000, cycle = 500, min_us = 10000, usb, usb_most, rate, dsd_rate, wifi = -1, ahead = -1;
 static double level, ppm;
 static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], notice[300];
@@ -497,9 +496,9 @@ static void feed_send(bool all)
     if (crossed()) run("%s", out_feed_words());
 }
 enum { KNOBS = 5 };
-static const struct { const wchar_t *name; int id, from, to, step, glyph; } KNOB[KNOBS] = {   /* as out_feed_value; amount: more to the right */
-    { L"Amount", R_AMOUNT, 150, 10, -5, GLYPH_AMOUNT }, { L"Cutoff", R_CUTOFF, 300, 2000, 10, GLYPH_CUTOFF }, { L"Delay", R_DELAY, 100, 700, 10, GLYPH_DELAY },
-    { L"Resistor", R_RESISTOR, 0, 6, 1, GLYPH_RESISTOR }, { L"Source", R_SOURCE, -1, 3, 1, GLYPH_SOURCE } };
+static const struct { const wchar_t *name; int id, from, to, step; glyph kind; } KNOB[KNOBS] = {   /* as out_feed_value; amount: more to the right */
+    { L"Amount", R_AMOUNT, 150, 10, -5, G_AMOUNT }, { L"Cutoff", R_CUTOFF, 300, 2000, 10, G_CUTOFF }, { L"Delay", R_DELAY, 100, 700, 10, G_DELAY },
+    { L"Resistor", R_RESISTOR, 0, 6, 1, G_RESISTOR }, { L"Source", R_SOURCE, -1, 3, 1, G_SOURCE } };
 static box knobs[KNOBS];
 static void knob_set(int i, int to)
 {
@@ -511,14 +510,15 @@ static void knob_set(int i, int to)
     unsent = true;
 }
 static float kinds_x, kinds_w;
-/* Off keeps the kind for the next time; any other turns crossfeed on. */
+static const struct { const wchar_t *name; glyph kind; } FEEDS[] = { { L"Off", G_OFF }, { L"Low", G_LOW }, { L"Medium", G_MEDIUM }, { L"Strong", G_STRONG }, { L"Custom", G_CUSTOM }, { L"Resistor", G_RESISTOR } };
 static int kind_shown(void) { return crossed() ? abs(out_feed()) : 0; }
+/* Off keeps the mode for the next time; any other turns crossfeed on. */
 static void kind_set(int kind) { cross_set(kind ? kind : -abs(out_feed())); }
 static void sound_drag(pane *p, int id, float x)
 {
     (void)p;
     for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) knob_set(i, KNOB[i].from + (int)lroundf((x - knobs[i].x - 10) / (knobs[i].w - 20) * (float)(KNOB[i].to - KNOB[i].from)));
-    if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w); k = k < 0 ? 0 : k > 5 ? 5 : k; if (k != kind_shown()) kind_set(k); }
+    if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w); k = (int)FEEDS[k < 0 ? 0 : k > 5 ? 5 : k].kind; if (k != kind_shown()) kind_set(k); }
 }
 /* The Mac's (mac/App/Crossfeed.swift): soft lights in the album's colour, frosted panes on them, and clear glass on those. */
 static void lights(view *v)
@@ -551,7 +551,7 @@ static float knob_row(view *v, float x, float y, float w, int i, ink tint)
     int is = out_feed_value(i), n = is + 1;
     const wchar_t *says = i > 2 ? OHMS[n < 0 ? 0 : n > 7 ? 7 : n] : i == 0 ? F(L"\u2212%g dB", is / 10.0) : F(i == 1 ? L"%d Hz" : L"%d \u00b5s", is);
     lens(v, x + 17, y + 20, 17);
-    glyph_draw(v, x + 17, y + 20, 21, KNOB[i].glyph, fg(1));
+    glyph_draw(v, x + 17, y + 20, 21, KNOB[i].kind, fg(1));
     box l = knobs[i] = at(x + 44, y + 20, w - 44, 20);
     text(v, at(l.x, y, l.w, 20), KNOB[i].name, 14, REGULAR, LEFT, fg(1));
     text(v, at(l.x, y, l.w, 20), says, 14, SEMIBOLD, RIGHT, fg(1));
@@ -568,9 +568,10 @@ static float sound_draw(pane *p)
     view *v = &p->v;
     static glide_x lens_at;
     bool on = sound_can() && crossed();
-    int kind = abs(out_feed()), shown = kind_shown();
+    int kind = abs(out_feed()), shown = 0;
     float x = 14, in = v->w - 28, y = 14;
     ink tint = calm(0);
+    for (int i = 0; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == kind_shown()) shown = i;
     feed_send(false);
     lights(v);
     if (!sound_can()) {
@@ -589,19 +590,20 @@ static float sound_draw(pane *p)
     edge_light(v, g, 15, dark ? 0.5f : 1);
     for (int i = 0; i < (int)N(FEEDS); i++) {
         box b = at(x + 3 + w * (float)i, y + 3, w, 30);
+        int m = (int)FEEDS[i].kind;
         bool is = shown == i;
-        spot_add(v, b, R_CROSSKIND, i, ROLE_RADIO, FEEDS[i])->on = is;
-        if (!is && is_hot(v, R_CROSSKIND, i)) round_box(v, b, 15, fg(0.06f));
-        glyph_draw(v, b.x + w / 2, b.y + 15, is ? 1.2f * wide_ : wide_, GLYPH_OFF + i, is && on ? mix(tint, grey(1, 1), dark ? 0.35f : 0) : fg(1));   /* the glass is a lens */
+        spot_add(v, b, R_CROSSKIND, m, ROLE_RADIO, FEEDS[i].name)->on = is;
+        if (!is && is_hot(v, R_CROSSKIND, m)) round_box(v, b, 15, fg(0.06f));
+        glyph_draw(v, b.x + w / 2, b.y + 15, is ? 1.2f * wide_ : wide_, FEEDS[i].kind, is && on ? mix(tint, grey(1, 1), dark ? 0.35f : 0) : fg(1));   /* the glass is a lens */
     }
     y += 48;
     box room = at(x + 12, y + 12, in - 24, (in - 24) / 2), st = at(x, y, in, room.h + 24 + 28);
     well(v, st);
-    if (kind == 5) resistor_draw(v, room, out_feed_below(), on, tint); else stage_draw(v, room, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on, tint);
-    text(v, at(x, room.y + room.h + 8, in, 20), FEEDS[shown], 15, SEMIBOLD, CENTRE, fg(1));
+    if (kind == 6) resistor_draw(v, room, out_feed_below(), on, tint); else stage_draw(v, room, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on, tint);
+    text(v, at(x, room.y + room.h + 8, in, 20), FEEDS[shown].name, 15, SEMIBOLD, CENTRE, fg(1));
     y += st.h;
     if (on) {   /* off, there is nothing to set */
-        int from = kind == 5 ? 3 : 0, n = kind == 5 ? 2 : 3;
+        int from = kind == 6 ? 3 : 0, n = kind == 6 ? 2 : 3;
         y += 12;
         well(v, at(x, y, in, 24 + 50 * (float)n - 10));
         for (int i = 0; i < n; i++) knob_row(v, x + 12, y + 12 + 50 * (float)i, in - 24, from + i, tint);
