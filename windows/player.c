@@ -677,6 +677,7 @@ static void bar(view *v)
         click_button(v, at(x, 8, 36, 36), ids[i], 0, i == 1 && browsing ? L"Music folders" : NAMES[i]);
         icon(v, x + 18, 26, codes[i], 17, fg(1));
     }
+    if (panel_room() <= 0 || v->w >= 1118) x = sound_bar(v, x);   /* in a narrow window the open panel takes the place, and has them */
     search_right = x - 2;
     bool orders = browsing && !covers_album();
     float edge = orders ? fminf(198 + 366, x - 46) : 186, l = search_place(search_right, edge);

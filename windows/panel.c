@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER, R_MODES };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -405,12 +405,88 @@ static float setting_row(view *v, float x, float y, float w, wchar_t code, const
     return y + 36;
 }
 
+static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
+
+/* What was asked of eta-send shows at once, until it says the same, 2 s at most. */
+typedef struct { bool on; double until; } asked;
+static asked ask_cross, ask_modes;
+static bool as_asked(asked *a, bool is)
+{
+    if (a->until <= now_s() || a->on == is) { a->until = 0; return is; }
+    go_on();
+    return a->on;
+}
+
 /* Crossfeed: eta-send keeps whether a receiver's is on. */
 static bool crossed(void)
 {
     char s[40];
     if (out_here) return setting(L"convert", 1) && out_feed() > 0;
-    return jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off");
+    return as_asked(&ask_cross, jfind(status_j, "crossfeed") && strcmp(jraw(status_j, "crossfeed", s, sizeof s), "off"));
+}
+static void cross_set(int f)   /* as out_feed */
+{
+    out_set_feed(f);
+    if (out_here && f > 0) converts();
+    if (!out_here) ask_cross = (asked){ f > 0, now_s() + 2 };
+    ask_modes.until = 0;
+    run("%s", out_feed_words());
+}
+
+/* The switch in the bar, as in Lyte: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play. */
+static int out_dsd(void) { return conv_is_dsd((uint32_t)out_rate()) ? out_rate() : 0; }
+static bool modes_on(void)
+{
+    if (out_here) return crossed() || (setting(L"convert", 1) && out_dsd());
+    return as_asked(&ask_modes, crossed() || word_of("dither", DITHER_WORDS, 3, 0) == 1 || word_of("dsd", DSD_WORDS, 4, 0) > 0);
+}
+static void modes_set(bool on)   /* off, what was chosen is kept for the next time */
+{
+    if (crossed() != on) cross_set(on ? abs(out_feed()) : -abs(out_feed()));
+    if (out_here) {
+        wchar_t key[220];
+        swprintf(key, N(key), L"modes dsd %ls", out_id);
+        int r = on ? setting(key, 0) : out_dsd();
+        if (!on) set_setting(key, r);
+        if (r) { if (on) converts(); out_set_rate(on ? r : 0); run("play only %d", on ? r : 0); }
+        return;
+    }
+    static const struct { const char *what; const wchar_t *key; const char *const *words; int n, first; } M[] = { { "dither", L"modes dither", DITHER_WORDS, 3, 1 }, { "dsd", L"modes dsd", DSD_WORDS, 4, 0 } };
+    for (int i = 0; i < 2; i++) {
+        if (!jfind(status_j, M[i].what)) continue;
+        int is = word_of(M[i].what, M[i].words, M[i].n, 0), to = on ? setting(M[i].key, M[i].first) : 0;
+        if (!on) set_setting(M[i].key, is);
+        if (to < 0 || to >= M[i].n) to = M[i].first;
+        if (to != is) run("%s %s", M[i].what, M[i].words[to]);
+    }
+    ask_modes = (asked){ on, now_s() + 2 };
+}
+float sound_bar(view *v, float right)
+{
+    bool can = out_here || (up && jfind(status_j, "crossfeed")), cross = can && crossed(), on = can && modes_on();
+    float a = can ? 1 : 0.4f, x = right - 60;
+    spot *s;
+    click_button(v, at(x + 36, 8, 20, 36), R_CROSSKIND, 1, L"Kind of crossfeed");
+    if (!can) v->spots[v->nspots - 1].off = true;
+    icon(v, x + 46, 27, 0xE70D, 9, fg(0.6f * a));
+    s = spot_add(v, at(x, 8, 36, 36), R_CROSS, 1, ROLE_CHECK, L"Crossfeed");
+    s->on = cross; s->off = !can;
+    swprintf(s->tip, N(s->tip), L"Crossfeed is %ls. For headphones. DSD songs play without it", cross ? L"on" : L"off");
+    if (cross) round_box(v, at(x + 3, 11, 30, 30), 15, fg(is_hot(v, R_CROSS, 1) ? 0.8f : 0.9f)); else if (is_hot(v, R_CROSS, 1)) round_box(v, at(x, 8, 36, 36), 18, fg(0.11f));
+    icon(v, x + 18, 26, 0xE7F6, 17, cross ? dark ? grey(0, 1) : grey(1, 1) : fg(a));
+    /* glass while it is off, Lyte's green while it is on */
+    static glide_x knob_at;
+    x -= 50;
+    box b = at(x, 14, 42, 24);
+    s = spot_add(v, at(x - 4, 8, 50, 36), R_MODES, 0, ROLE_CHECK, L"Sound modes");
+    s->on = on; s->off = !can;
+    swprintf(s->tip, N(s->tip), on ? L"Sound modes are on: crossfeed, dither and your DSD mode" : L"Sound modes are off: ETA changes only what your DAC can't play. Turn on for crossfeed, dither and your DSD mode");
+    round_box(v, b, 12, on ? rgba(0.125f, 0.702f, 0.49f, a) : fg((is_hot(v, R_MODES, 0) ? 0.2f : 0.13f) * a));
+    round_line(v, b, 12, 1, grey(1, (dark ? 0.18f : 0.6f) * a));
+    box k = at(x + 3 + 14 * glide_place(&knob_at, on, 0.2), 17, 22, 18);
+    shadow(v, k, 9, 4, 1, 0.2f * a);
+    round_box(v, k, 9, grey(1, a));
+    return x - 8;
 }
 static float cross_rows(view *v, float x, float y, float w)
 {
@@ -804,7 +880,6 @@ void panel_nets(char *j)
     else { int r = menu(win, items, ids, k); if (r) run("interface %s", names[r - 1]); }
     free(j);
 }
-static void converts(void) { if (!setting(L"convert", 1)) { set_setting(L"convert", 1); run("play convert on"); } }
 void panel_rates(unsigned has)
 {
     static wchar_t t[CONV_RATES][20];
@@ -870,17 +945,12 @@ void panel_click(view *v, int id, int arg)
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
-    case R_CROSS: {
-        bool on = !crossed();
-        out_set_feed(on ? abs(out_feed()) : -abs(out_feed()));
-        if (on && out_here) converts();
-        run("%s", out_feed_words());
-        break;
-    }
+    case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
+    case R_MODES: modes_set(!modes_on()); break;
     case R_CROSSKIND: {
         int ids[4], r;
         for (int i = 0; i < 4; i++) ids[i] = abs(out_feed()) == i + 1 ? -i - 1 : i + 1;
-        if ((r = menu(win, FEEDS, ids, 4))) { out_set_feed(r); run("%s", out_feed_words()); }
+        if ((r = menu(win, FEEDS, ids, 4))) cross_set(r);
         break;
     }
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;

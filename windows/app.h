@@ -183,6 +183,7 @@ void panel_peers(const char *p);
 void panel_pill(view *v, box b, int id, float size);       /* the three icons with the lines between them */
 void panel_tag(view *v, float right, float top);     /* what they stand for */
 void panel_draw(view *v, box room);
+float sound_bar(view *v, float right);               /* the switch for the sound modes and the Crossfeed button, in the bar; where they begin */
 void panel_show(bool on);
 extern bool panel_open;
 float panel_room(void);                              /* 0 closed, 1 open, and between while it moves */
