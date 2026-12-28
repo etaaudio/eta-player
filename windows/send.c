@@ -215,7 +215,7 @@ double jnum_or(const char *j, const char *key, double otherwise) { double v = jn
 /* A string value as it is in the JSON (ids: hex, MACs, udp:[fe80::...]); "" if absent or null. */
 char *jraw(const char *j, const char *key, char *out, size_t cap)
 {
-    char v[128];
+    char v[512];   /* a file's name may be long */
     jsub(j, key, v, sizeof v);
     size_t n = v[0] == '"' && strlen(v) >= 2 ? strlen(v) - 2 : 0;
     snprintf(out, cap, "%.*s", (int)n, v + 1);

@@ -20,6 +20,8 @@ static dac dacs[24];
 static asks waits[4];
 static int nrx, ndac, nwait, non, ndacon;   /* non: receivers that play */
 static double waiting_until;   /* a request drops out of rx_waiting between two answers: Allow must not move from under the mouse */
+static char let_in[40];        /* the one that was allowed: the receiver may list it a little longer */
+static double let_in_until;
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
 static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
@@ -171,9 +173,27 @@ static int over_air(const wchar_t *name)
     return is;
 }
 
+/* Revision 1.8: other computers that ask the receiver to pair. Also every 2 s, for a status that stays the same isn't heard. */
+static void who_asks(void)
+{
+    asks l[4];
+    int n = 0;
+    char o[256];
+    static char wl[2048];
+    jsub(status_j, "rx_waiting", wl, sizeof wl);
+    for (const char *p = wl, *e = p + strlen(p); paired && n < 4 && jnext(&p, e, o, sizeof o);) {
+        jraw(o, "id", l[n].id, sizeof l[n].id);
+        if (!strcmp(l[n].id, let_in) && now_s() < let_in_until) continue;
+        if (!jstr(o, "name", l[n].name, N(l[n].name))[0]) wide(l[n].id, l[n].name, N(l[n].name));
+        n++;
+    }
+    if (n) { memcpy(waits, l, sizeof waits); nwait = n; waiting_until = now_s() + 30; }
+    else if (!paired || now_s() > waiting_until) nwait = 0;
+}
+
 void panel_status(const char *j)
 {
-    char s[2048], k[160], a[80], o[256];
+    char s[2048], k[160], a[80];
     wchar_t w[300];
     snprintf(status_j, sizeof status_j, "%s", j ? j : "");
     j = status_j;
@@ -209,17 +229,7 @@ void panel_status(const char *j)
     drops_update(&drops, k, plays_now() && jbool(s, "output_running"), jnum_or(s, "gaps", 0) + jnum_or(s, "underruns", 0), now_s());
     if (up && want_next(&wish, buffer, cycle, ahead, now_s(), k, sizeof k)) run("%s", k);
 
-    /* Revision 1.8: other computers that ask the receiver to pair */
-    asks heard_[4];
-    int n = 0;
-    static char wl[2048];
-    jsub(j, "rx_waiting", wl, sizeof wl);
-    for (const char *p = wl, *e = p + strlen(p); paired && n < 4 && jnext(&p, e, o, sizeof o); n++) {
-        jraw(o, "id", heard_[n].id, sizeof heard_[n].id);
-        if (!jstr(o, "name", heard_[n].name, N(heard_[n].name))[0]) wide(heard_[n].id, heard_[n].name, N(heard_[n].name));
-    }
-    if (n) { memcpy(waits, heard_, sizeof waits); nwait = n; waiting_until = now_s() + 30; }
-    else if (!paired || now_s() > waiting_until) nwait = 0;
+    who_asks();
     judge(j);
     outputs(j);
     receivers(j);
@@ -240,7 +250,7 @@ void panel_here(const char *j)
     panel_status(again);
 }
 bool panel_updating(void) { return updating || rel_begins(&rx_new, now_s()); }
-void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); want_on(&wish, now_s()); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
+void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); want_on(&wish, now_s()); who_asks(); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
 
 const wchar_t *panel_waiting(void)
 {
@@ -339,6 +349,7 @@ static void mode_slider(view *v, box b, bool can)
 {
     int n = ahead < 0 ? 3 : 4;
     mode m = playing_as();
+    if (v->down_id != R_MODE) knob = -1;   /* the mouse was taken away meanwhile, by a message box */
     float w = (b.w - 6) / (float)n;
     modes_x = b.x + 3; modes_w = w;
     round_box(v, b, 99, fg(0.09f));
@@ -817,6 +828,7 @@ static void draw_pop(view *v)
     if (pop == 2) for (int i = 0; i < nrx; i++) n += useful(&rxs[i]);
     if (pop == 3) n = ndac;
     if (n < 2) n = 0;
+    if (!nsizes && !n) { pop = 0; return; }   /* the receiver is gone, or plays songs it has stored: nothing to choose */
     float w = 270, h = 36 + (nsizes ? 74.f : 0) + (nsizes && n ? 16.f : 0) + (float)n * 30 + (many ? 22 : 0), x = fminf(fmaxf(pop_box_x - w / 2, 8), v->w - w - 8), y = whole.y + 116 - scroll + (nwait ? 34 + 38.f * (float)nwait : 0);
     spot_add(v, at(0, 0, v->w, v->h_), R_POP, 0, ROLE_AREA, L"");   /* a click beside it closes it */
     box b = at(x, y, w, h);
@@ -1029,7 +1041,7 @@ void panel_click(view *v, int id, int arg)
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
     case R_CROSSKIND: cross_set(arg); break;
-    case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); waiting_until = 0; } break;
+    case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
     case R_MODE: wish = want_mode((mode)arg, min_us, wifi == 1, ahead, now_s()); { char c[60]; if (want_next(&wish, buffer, cycle, ahead, now_s(), c, sizeof c)) run("%s", c); } break;
