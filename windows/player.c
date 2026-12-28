@@ -450,9 +450,9 @@ static void on_player(const char *j)
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
         bool cross = jbool(pl, "crossfeed");
-        const wchar_t *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
-        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%lsConverted to DSD%d \u00b7 DoP", v, c, (int)jnum_or(pl, "to_dsd", 0));
-        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls to %d-bit / %g kHz", v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
+        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
+        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, (int)jnum_or(pl, "to_dsd", 0));
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
@@ -895,10 +895,11 @@ static void mouse(UINT msg, LPARAM lp)
         twice = msg == WM_LBUTTONDBLCLK;
         if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
         v->ring = false;
-        if (GetFocus() != win && !(finding && s && s->id >= ID_COVERS && s->id < ID_PANEL)) SetFocus(win);
+        bool in_search = finding && s && search_holds(s->id);
+        if (GetFocus() != win && !in_search) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL;   /* a click elsewhere closes it, and still does what it is for */
         if (had) panel_show(false);
-        if (finding && !(s && s->id >= ID_COVERS && s->id < ID_PANEL) && id != P_SEARCH) search_open(false);
+        if (finding && !in_search && id != P_SEARCH) search_open(false);   /* so does the search, also on the covers and beside them */
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);

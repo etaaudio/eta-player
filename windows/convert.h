@@ -16,8 +16,9 @@ static const uint32_t CONV_RATE[CONV_RATES] = { 32000, 44100, 48000, 88200, 9600
 static inline int conv_base(uint32_t r) { return r % 11025 == 0 ? 44 : r % 48000 == 0 ? 48 : 0; }
 /* What to ask the output for, the best first: the i-th try. The song's own rate, then a multiple of it, then the next higher one. For a song above all the output
  * has: the highest of its own kind (44.1 or 48 kHz and what is made of them), and only then of the other. Each with 24 bits first, then 16. false: no more.
+ * A lossy song (lossy.h): four times its rate before all else, or the highest multiple below that: the filter here has linear phase, the one in a DAC may not.
  * ponytail: an output that says 18 or 20 bits gets 16; give conv a depth of its own if someone has one. */
-static inline bool conv_try(uint32_t song, int i, eta_phys *q, uint32_t *rate)
+static inline bool conv_try(uint32_t song, bool lossy, int i, eta_phys *q, uint32_t *rate)
 {
     const uint32_t *R = CONV_RATE;
     double c[12];
@@ -26,7 +27,7 @@ static inline bool conv_try(uint32_t song, int i, eta_phys *q, uint32_t *rate)
     r[n] = song; c[n++] = 0;
     for (size_t k = 0; k < CONV_RATES; k++) {
         if (R[k] == song) continue;
-        double cost = R[k] > song ? (R[k] % song ? 2e6 : 1e6) + R[k] : (conv_base(song) == conv_base(R[k]) ? 4e6 : 6e6) - R[k];
+        double cost = lossy && R[k] > song && R[k] <= 4 * song && R[k] % song == 0 ? -(double)R[k] : R[k] > song ? (R[k] % song ? 2e6 : 1e6) + R[k] : (conv_base(song) == conv_base(R[k]) ? 4e6 : 6e6) - R[k];
         int at = n++;
         for (; at > 0 && c[at - 1] > cost; at--) { c[at] = c[at - 1]; r[at] = r[at - 1]; }
         c[at] = cost; r[at] = R[k];
@@ -41,7 +42,7 @@ static inline bool conv_try(uint32_t song, int i, eta_phys *q, uint32_t *rate)
 static inline bool conv_is_dsd(uint32_t only) { return only == 64 || only == 128 || only == 256; }
 static inline uint32_t conv_dsd_name(uint32_t rate) { return rate * 16 / (rate % 11025 ? 48000 : 44100); }
 /* conv_try with it: that DSD in the song's kind (44.1 or 48 kHz), in the other, then the next lower ones, and only then PCM. */
-static inline bool conv_try_as(uint32_t only, uint32_t song, int i, eta_phys *q, uint32_t *rate, bool *dsd)
+static inline bool conv_try_as(uint32_t only, uint32_t song, bool lossy, int i, eta_phys *q, uint32_t *rate, bool *dsd)
 {
     *dsd = false;
     for (uint32_t n = conv_is_dsd(only) ? only : 0; n >= 64; n /= 2, i -= 2) if (i < 2) {
@@ -49,12 +50,12 @@ static inline bool conv_try_as(uint32_t only, uint32_t song, int i, eta_phys *q,
         *q = ETA_PHYS_S24_3;
         return *dsd = true;
     }
-    return conv_try(song, i, q, rate);
+    return conv_try(song, lossy, i, q, rate);
 }
 
 enum { CONV_STEP = 12 };   /* the taps on the way up to DSD */
 
-/* A low-pass (windowed sinc, 120 dB) at out/in = l/m: flat to 20 kHz between 44.1 and 48 kHz, and nothing left that would come back as another tone. */
+/* A low-pass (windowed sinc, 120 dB, the same forwards and backwards: linear phase) at out/in = l/m: flat to 20 kHz between 44.1 and 48 kHz, and nothing left that would come back as another tone. */
 typedef struct {
     eta_phys p, q;
     uint32_t in, out, l, m, taps, phase, have;
