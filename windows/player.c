@@ -1116,7 +1116,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_OUTS: panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
     case WM_APP_RATES: panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:
-        if (lp && (out_here || !*(char *)lp)) {   /* it may have changed since; "": another output was chosen */
+        if (lp && (!*(char *)lp || (out_here && still_so((LONG)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
             static double told;
             wchar_t t[600];
             double at_ = jnum_or((char *)lp, "trouble_at", 0);
