@@ -10,7 +10,7 @@ VERSION ?= $(shell cat ../VERSION)
 APP := $(OUT)/ETA Player.app
 WIDGET := $(APP)/Contents/PlugIns/PlayerWidget.appex/Contents
 WIDGETSRC := App/Widget.swift App/Moment.swift App/Etad.swift App/CoverHue.swift
-LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
+LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift Art.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
 # Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
 RADIOVIEW := ../eta-radio/RadioView.swift
