@@ -31,7 +31,6 @@ struct HereCard: View {
     @AppStorage("volume") private var volume = 100.0
     @State private var rate = 0
     @State private var rates: [Int] = []
-    @ObservedObject private var cross = Crossfeed.shared
     @AppStorage("precise") private var precise = false
 
     var body: some View {
@@ -68,7 +67,6 @@ struct HereCard: View {
                     Picker("DSD Modulator", selection: Binding(get: { precise }, set: { on in precise = on; Task.detached { Here.shared.precise(on) } })) { Text("Standard").tag(false); Text("Precision").tag(true) }.labelsHidden().fixedSize()
                 }.help("How music is turned into DSD. Precision (7th order) has less noise near 20 kHz than Standard (5th order)")
             }
-            if p.here != nil { CrossfeedRow(feed: cross.of(p)) }
             if p.hereVolume >= 0, p.hereVolume < 0.995, p.player?["bit_perfect"] as? Bool == true { Label("This device's volume is at \(Int((p.hereVolume * 100).rounded())) %. For bit-perfect sound, set it to 100 %.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             if p.player?["dop"] as? Bool == true || p.player?["to_dsd"] as? Int ?? 0 > 0 { Label("If you hear only faint noise, this device doesn't support DSD over PCM (DoP).", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             Text("While music plays, other apps have no sound on this device. Their sound comes back 5 seconds after the music stops. If you quit ETA Player, the music stops.").foregroundStyle(.secondary)
