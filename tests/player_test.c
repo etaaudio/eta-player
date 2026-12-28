@@ -203,6 +203,15 @@ static void keys(void)
     key(VK_RETURN); press(MAIN, L"Next");
     check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
 }
+static void small_player(void)
+{
+    PROCESS_INFORMATION again;
+    press(MAIN, L"Small Player"); UNTIL(!IsWindowVisible(FindWindowW(MAIN, NULL)));
+    bool ends = CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &again) && !WaitForSingleObject(again.hProcess, 8000);
+    Sleep(300);
+    check(ends && !IsWindowVisible(FindWindowW(MAIN, NULL)), "started again, the small player stays the only window");
+    PostMessageW(FindWindowW(L"EtaSmallPlayer", NULL), WM_CLOSE, 0, 0); UNTIL(IsWindowVisible(FindWindowW(MAIN, NULL)));
+}
 static void tidy_up(void)
 {
     press(MAIN, L"Library"); press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files");
@@ -256,7 +265,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { receiver(); quick_clicks(); position_line(); keys(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { receiver(); quick_clicks(); position_line(); keys(); small_player(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

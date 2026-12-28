@@ -1173,7 +1173,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     bool tray_start = wcsstr(cmdline, L"--tray") != NULL;
     HWND other = FindWindowW(CLASS, NULL);
     if (other) {   /* one ETA Player: bring the running one forward */
-        if (!tray_start) { ShowWindow(other, IsIconic(other) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(other); }
+        DWORD of;
+        GetWindowThreadProcessId(other, &of);
+        if (!tray_start) { AllowSetForegroundWindow(of); PostMessageW(other, WM_APP_TRAY, 0, WM_LBUTTONUP); }   /* as a click on its icon: that knows of the small player */
         return 0;
     }
     WSADATA wsa;
