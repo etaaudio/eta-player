@@ -1302,6 +1302,12 @@ void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y
     if (id == B_SCROLL) scroll_drag(bub_list, &bub_at, bub_tall, y);
 }
 
+void covers_lost(void)   /* the mouse was taken away before the button came up: nothing is held any more */
+{
+    gripped = 0; mark = roll = -1; order_held = -1;
+    if (nshown && since < 0 && where != floor(where)) go(floor(where + 0.5), true);
+}
+
 bool covers_wheel(float x, float y, float n)
 {
     static eta_momentum far_;   /* faster after 20 albums */

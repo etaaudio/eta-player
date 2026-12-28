@@ -1077,7 +1077,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == 4) redraw();   /* Stop may go */
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_RBUTTONUP: mouse(msg, lp); return 0;
-    case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; holding = false; redraw(); } return 0;
+    case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; holding = false; covers_lost(); redraw(); } return 0;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
