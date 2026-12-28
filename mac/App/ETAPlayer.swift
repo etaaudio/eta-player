@@ -104,11 +104,12 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
     var asked = 0   // songs asked for so far
-    var radio: RadioStream?
+    var radio: (stream: RadioStream, asked: Int, ready: Bool)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player
     @Published var waiting = false   // for a station that was lost
     @Published var starting: Track?   // the last one, on its way to etad
-    var stopped: Track?   // Stop was pressed during this song: Play starts it again,
+    var stopped: Track? { didSet { rests = false } }   // the music ended during this song: Play starts it again,
     var picked = false            // unless another row was selected since a song was started
+    private(set) var rests = false   // it is a station that was paused, not stopped: the media keys are still its
     var send = Etad.play, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
@@ -124,7 +125,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     var player: [String: Any]? { status["player"] as? [String: Any] }
-    @Published private var opening = -1   // the album whose songs are being read, by `asked`
+    @Published private(set) var opening = -1   // the album whose songs are being read, by `asked`
     var busy: Bool { player != nil || starting != nil || opening == asked }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
@@ -180,7 +181,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 guard self.here == out, self.asked == mine, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
-                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble } }
+                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil { self.remember() } } }
                 }
                 // redraw only on a change: an idle status is the same poll after poll
                 let was = self.player
@@ -290,7 +291,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
         let songs = rows.map { tracks[$0] }
         func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; status["player"] = pl } }   // until then the old song plays, from the old queue
-        asked += 1; starting = tracks[row]; stopped = nil; picked = false; radio?.stop()
+        asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
         let mine = asked, send = send, here = here, moving = moving
         Task.detached {
             await moving?.value
@@ -325,6 +326,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func play(album: [URL], from: Int) {
         func there() -> Int? { tracks.indices.first { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) } }
         if let at = there() { return play(row: at + from) }
+        if starting?.station != nil { hush() }   // one that plays goes on until the album does
         loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
@@ -341,25 +343,28 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// The music stops first: the next output may be much louder.
     func playTo(_ d: Here.Device?) {
         let before = here
-        here = d; hereVolume = -1; status["player"] = nil; asked += 1; starting = nil; radio?.stop()
+        here = d; hereVolume = -1; end()
         let last = moving
-        moving = Task.detached {
+        moving = Task.detached { [ask] in
             await last?.value
-            if before == nil { _ = Etad.ask("play stop") }
+            if before == nil { _ = ask("play stop") }
             Here.shared.choose(d)
             await MainActor.run { self.poll() }
         }
     }
 
-    /// An output of this Mac is other programs' again. A song on its way doesn't start.
-    func stop() {
-        stopped = starting ?? playing ?? stopped
-        status["player"] = nil; asked += 1; starting = nil; radio?.stop()
+    /// An output of this Mac is other programs' again. A song on its way doesn't start. `rest`: a station's Pause.
+    func stop(rest: Bool = false) {
+        end(); rests = rest
         moving = sent("play stop", after: moving)   // the next song waits for it
     }
+    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush() }
+    private func remember() { if let t = starting ?? playing { stopped = t } }
+    /// The station is over, if one is on.
+    func hush() { radio?.stream.stop(); radio = nil; waiting = false }
 
     func playPause(selected: Int?) {
-        if player != nil { run("play toggle") } else if !busy, let s = stopped?.station, !picked { play(s) } else if !busy { play(row: next(selected)) }
+        if player != nil { run("play toggle") } else if !busy, let s = stopped?.station, selected == nil || !picked { play(s) } else if !busy { play(row: next(selected)) }
     }
     /// What Play starts when nothing plays. The selected row may be the one a double-click began with, songs ago.
     func next(_ selected: Int?) -> Int {

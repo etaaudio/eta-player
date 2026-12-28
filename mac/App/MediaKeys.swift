@@ -51,7 +51,7 @@ extension Player {
 
     private func on(_ c: MPRemoteCommand, _ f: @escaping @MainActor (Player, Double?) -> Void) {
         keys.append(c)
-        Self.listen(c) { [weak self] at in if let p = self?.p, p.player != nil { f(p, at) } }
+        Self.listen(c) { [weak self] at in if let p = self?.p, p.player != nil || p.quiet != nil { f(p, at) } }
     }
     // Outside the main actor: MediaPlayer calls both of these on queues of its own.
     private nonisolated static func listen(_ c: MPRemoteCommand, _ f: @escaping @MainActor (Double?) -> Void) {
@@ -64,8 +64,8 @@ extension Player {
     private nonisolated static func artwork(_ i: NSImage) -> MPMediaItemArtwork { MPMediaItemArtwork(boundsSize: i.size) { _ in i } }
 
     private func tell() {
-        let t = p?.track
-        let new = Told(p?.player, title: t?.title, artist: t?.artist, album: t?.album, cover: t?.url)
+        let quiet = p?.quiet, t = p?.track ?? quiet
+        let new = Told(p?.player ?? (quiet == nil ? nil : [:]), title: t?.title, artist: t?.artist, album: t?.album, cover: t?.url)
         if let new, let told, new.follows(told) { return }
         guard new != nil || told != nil else { return }
         told = new
