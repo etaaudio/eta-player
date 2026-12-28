@@ -22,7 +22,7 @@ import SwiftUI
         let id: Int                 // the engine's number; less than 0: only a line about the item `under`
         var under: Int?
         var songs = 0, on = true, doubt = false, found = false
-        var head = "", sub = "", picture: NSImage?
+        var head = "", sub = "", folder = "", picture: NSImage?
     }
 
     @Published private(set) var state = State.idle { didSet { if turns != was { turnedNow() } } }
@@ -43,13 +43,13 @@ import SwiftUI
     @Published private(set) var key = Key.none
     @Published private(set) var keyPage = false
     @Published private(set) var keyThere = false
-    var written: ([String]) -> Void = { _ in }  // songs in these folders were written to
-    var changed: () -> Void = {}                // files have moved: the library has to look again
+    var written: ([String]) -> Void = { _ in }  // the library has to look again: files have moved, and songs or covers in these folders were written to
 
     private let exe: URL, settings: UserDefaults
     private var eng: MetaEngine?
     private var place: [Int: Int] = [:]         // where in items a number is
-    private var waiting = 0, opened = false, moved = false, done = 0, closed = 0, keepNote = false, archive = "", root = ""
+    private var waiting = 0, opened = false, done = 0, closed = 0, keepNote = false, archive = "", root = ""
+    private var news: Set<String>?              // for `written`, at the end; nil: nothing has changed
     private enum Asked { case look, tryIt, remove }
     private var asked = Asked.look
 
@@ -92,7 +92,7 @@ import SwiftUI
         if folder.isEmpty { head = "First, choose a folder"; return }
         if !steps.contains(where: { on[$0.rawValue] }) { head = "First, switch on a step"; return }
         guard begin() else { head = "ETA Meta didn't start"; return }
-        step = nil; opened = false; moved = false
+        step = nil; opened = false
         next(skip: false)
     }
     func stop() {
@@ -109,6 +109,7 @@ import SwiftUI
         guard state == .idle, eng == nil, !folder.isEmpty else { return }
         guard begin(MetaEngine.own) else { head = "ETA Meta didn't start"; return }
         note = ""; step = nil; head = "Undo"; count = "Putting files back"
+        changed(root)   // whatever comes of it; it doesn't say where it was
         order("undo", folder)   // to the player's own, whatever the add-on is
         state = .doing
     }
@@ -195,8 +196,7 @@ import SwiftUI
         opened = false; stopping = false; step = nil
         clear()
         head = title; count = more; state = .idle
-        if moved { Cover.forget(); changed() }
-        moved = false
+        if let news { self.news = nil; Cover.forget(); written(Array(news)) }
     }
     private func next(skip: Bool) {
         clear()
@@ -229,6 +229,7 @@ import SwiftUI
     private func songs(_ n: Int) -> String { "\(n) song\(n == 1 ? "" : "s")" }
     private func size(_ bytes: String) -> String { String(format: "%.1f MB", (Double(bytes) ?? 0) / 1e6) }
     private func add(_ i: Item) { if let at = place[i.id] { items[at] = i } else { place[i.id] = items.count; items.append(i) } }
+    private func changed(_ folders: String...) { news = (news ?? []).union(folders.filter { !$0.isEmpty }) }
     private func say(_ s: String) { if let step { results[step.rawValue] = s } }
 
     private func hear(_ f: [String], _ body: Data?) {
@@ -267,12 +268,12 @@ import SwiftUI
             }
             add(i)
         case "unpacking": archive = "Archive \(t(1)) of \(t(2)): "
-        case "unpacked": moved = true; done += 1; say("\(done) unpacked")
+        case "unpacked": changed(); done += 1; say("\(done) unpacked")
         case "not-unpacked": keepNote = true; note = t(3); if done == 0 { say("Not unpacked") }
         case "fix":
             i.songs = n(2); i.doubt = !t(4).isEmpty; i.on = !i.doubt
             i.head = "\(t(6)), \(t(5))"
-            i.sub = "\(i.songs) of \(t(3)) songs, in \(relative(t(7)))"
+            i.sub = "\(i.songs) of \(t(3)) songs, in \(relative(t(7)))"; i.folder = t(7)
             if i.doubt { i.sub = "Check this one: not every song matches. " + i.sub }
             add(i)
         case "tag":
@@ -284,7 +285,7 @@ import SwiftUI
             for (k, w) in ["number", "year"].enumerated() where n(6 + k) > 0 { new.append("\(w) \(n(6 + k))") }
             row.sub = new.joined(separator: ", ")
             add(row)
-        case "wrote": moved = true; done += n(1); say("\(done) written")
+        case "wrote": ticked.forEach { changed($0.folder) }; done += n(1); say("\(done) written")
         case "untagged": keepNote = true; note = "\(name(t(1))) was not changed: \(t(2))"
         case "place":
             i.songs = 1
@@ -302,7 +303,7 @@ import SwiftUI
         case "found":
             if let body, let at = place[n(1)] { items[at].found = true; items[at].picture = NSImage(data: body) }
         case "moved": done += n(1); say("\(done) moved")
-        case "saved": done += 1; say("\(done) saved")
+        case "saved": changed(t(2)); done += 1; say("\(done) saved")
         case "unmoved": note = t(1)
         case "undone": count = n(1) > 0 ? "\(n(1)) files moved back" : "There was nothing to undo"
         case "done", "failed": ended(what == "done", t(1), t(2))
@@ -317,17 +318,17 @@ import SwiftUI
         if keyPage { keyEnded(ok, why); return }
         if waiting > 0 { waiting -= 1 }
         if o == "open" { opened = ok }
-        if o == "move", ok { opened = false; moved = true }
+        if o == "move", ok { opened = false; changed() }
         if o == "unpack" || (o == "write" && ok) { opened = false }
         if !ok, !["not-all", "stopped", "not-open"].contains(why), !(why == "not-moved" && !note.isEmpty) { note = reason(why) }
         if waiting > 0 { return }
+        if o == "undo" { finish(ok ? "Undone" : stopping ? "Stopped" : "Couldn't undo", ok ? count : stopping ? "Some files may not be back yet. To go on, press Undo Last Move" : ""); return }
         let one = step == .covers || step == .unpack   // what is done stays, one by one; the others do all or nothing
         if stopping {
             say("Stopped")
             finish("Stopped", state != .doing ? "Nothing was changed in this step" : !one && !ok ? "All moved files are back in their place" : "Earlier changes stay")
             return
         }
-        if o == "undo" { moved = ok; finish(ok ? "Undone" : "Couldn't undo", ok ? count : ""); return }
         if state == .doing {
             if !ok, !one { state = .review } else { next(skip: false) }   // review: all is back; the note says why
             return
@@ -669,7 +670,7 @@ struct TidyItem: View {
         guard let exe = MetaEngine.here else { return }
         let t = Tidy(exe), folders = library.folders
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
-        t.changed = { library.scan() }; t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
+        t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
         let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders, ground: ground)))
         w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true
         title = t.$page.sink { [weak w] in w?.title = $0 == .art ? "Album Art" : $0 == .dates ? "Release Dates" : "Tidy Up Library (Beta)"; w?.titleVisibility = $0 == nil ? .visible : .hidden }   // the pages have a heading
