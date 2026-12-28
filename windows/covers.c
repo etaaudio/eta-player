@@ -212,7 +212,7 @@ bool covers_artist(const char *name)
     free(r);
     if (!n) return false;
     snprintf(query, sizeof query, "%s", q);
-    open_id[0] = 0;
+    open_id[0] = ask_id[0] = 0;
     covers_sort();
     hints_make();
     return true;
@@ -839,6 +839,7 @@ static void set_query(const char *q)
     strcpy(query, t);
     place_edit();
     if (edit) { put_text(); if (finding) SetFocus(edit); }
+    ask_id[0] = 0;   /* you went on: an album still to be read doesn't open by itself any more */
     remember();
     covers_sort();
     hints_make();
@@ -854,6 +855,7 @@ void search_text(void)
     snprintf(query + boxed, sizeof query - (size_t)boxed, "%s", u);
     place_edit();
     if (boxed != was) put_text();   /* a filter was finished: it is a box now */
+    ask_id[0] = 0;
     remember();
     covers_sort();
     hints_make();
