@@ -278,9 +278,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(w.playable && w.format == "WMA 44.1" && w.title == "Invader" && w.artist == "Ningen" && w.album == "Sekai" && abs(w.seconds - 2) < 0.1, "WMA plays, with its tags: \(w.format), \(w.title)")
         check(audioFiles([wma]).count == 1, "and is music in a folder")
         var pro = try Data(contentsOf: wma)
-        let kind = pro.range(of: Data([0x61, 1, 2, 0, 0x44, 0xAC]))!.lowerBound, other = dir.appendingPathComponent("pro.wma")
-        pro[kind] = 0x62; try pro.write(to: other)
-        check(!Track(other).playable && Track(other).format == "WMA Pro", "WMA Pro doesn't, and says so: \(Track(other).format)")
+        let kind = pro.range(of: Data([0x61, 1, 2, 0, 0x44, 0xAC]))!.lowerBound, pro_ = dir.appendingPathComponent("pro.wma")
+        pro[kind] = 0x62; try pro.write(to: pro_)
+        check(!Track(pro_).playable && Track(pro_).format == "WMA Pro", "WMA Pro doesn't, and says so: \(Track(pro_).format)")
         r.tracks = [try made(kinds[0].0, "y.m4a")]
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
