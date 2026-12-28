@@ -1,6 +1,7 @@
 /* Tidy Up Library: a window that lets ETA Meta look through a music folder, shows what it found, and does what the user ticks. ETA Meta is a program of its own
  * (engine.c). It is started by the Start button, by the Open of Album Art and Release Dates, and by nothing else, and ends when it's done. SPDX-License-Identifier: MIT */
 #include "app.h"
+#include "dates.h"
 #include "engine.h"
 #include "../mac/App/cd.h"      /* the disc and the icons are the Mac's own */
 #include "../mac/App/steps.h"
@@ -800,8 +801,6 @@ static void art_open(void)
 
 /* When each album first came out. ETA Meta is asked for one album after the other, so that it can be stopped anywhere and go on from there. What it found is kept in dates.txt
  * until its date is in the songs. */
-typedef struct { char *key; char year[8], date[12], by[16], look[80], says[2][16], link[200]; long long at; wchar_t name[160], artist[150], title[150]; bool on, saved; } first_out;   /* year: the one in the tags then. date "": nothing was found. by: whose date it is; says: MusicBrainz' and Discogs'. at: when, in seconds since 1970. artist, title: what was asked for. link: the page at Discogs */
-typedef struct { int number; char *folder, *key, *plain; wchar_t year[8], artist[150], title[150], says[400]; float long_; first_out *got; bool untitled, busy, saved, trouble; } dated;   /* says: below its name; long_: in one line */
 typedef struct { char *key; wchar_t title[150]; } undoable;
 enum { D_NONE, D_SEARCH, D_ONE, D_SAVE, D_UNDO, BUSY_MOST = 5, NOT_FOUND_FOR = 30 * 86400, DISCOGS_FOR = 5 * 3600 };   /* seconds */
 static const struct { const char *word; const wchar_t *text; } MARK[] = { { "sources", L"The two sources disagree" }, { "compilation", L"Compilation" }, { "live", L"Live album" }, { "match", L"Not a sure match" },
@@ -972,9 +971,7 @@ static void answers_age(void)   /* after some hours only what MusicBrainz said i
         if (!g || g->saved || (!is_date(g->says[1]) && !g->link[0]) || (now_ - g->at < DISCOGS_FOR && g->at < now_ + 60)) continue;
         strcpy(g->says[1], "old"); g->link[0] = 0;
         if (strcmp(g->by, "discogs")) continue;
-        for (int k = 0; k < nds; k++) if (ds[k].got == g) ds[k].got = NULL;
-        free(g);
-        answers.v[i] = NULL;
+        answer_drop(&answers.v[i], ds, nds);
     }
 }
 
@@ -1038,7 +1035,6 @@ static const wchar_t *lasts(double s)
     return n < 90 ? F(L"%d second%ls", n, n == 1 ? L"" : L"s") : m < 90 ? F(L"%d minutes", m) : F(L"%d hour%ls %d minute%ls", m / 60, m < 120 ? L"" : L"s", m % 60, m % 60 == 1 ? L"" : L"s");
 }
 static const wchar_t *d_name(const dated *a) { const char *cut = strrchr(a->folder, '/'); return a->title[0] ? a->title : W(cut ? cut + 1 : a->folder); }
-static bool can_save(const dated *a) { return a->got && a->got->date[0] && !a->saved; }
 static bool to_search(const dated *a)   /* what wasn't found is asked for again after a while: the services learn */
 {
     long long now_ = (long long)time(NULL);
@@ -1149,7 +1145,7 @@ static void d_search_one(void)   /* the open one, with what is typed there */
 {
     wchar_t w[300];
     char a[900], t[900], n[16];
-    if (is != IDLE || d_open < 0) return;
+    if (is != IDLE || d_open < 0 || !can_ask(&ds[d_open])) return;
     GetWindowTextW(edits[ARTIST], w, N(w)); StrTrimW(w, L" \t"); utf8(w, a, sizeof a);
     GetWindowTextW(edits[TITLE], w, N(w)); StrTrimW(w, L" \t"); utf8(w, t, sizeof t);
     if (!a[0] || !t[0]) { wcscpy(note, L"First, type an artist and an album title."); return; }   /* without one the engine would send its own, and the user wouldn't see it */
@@ -1309,7 +1305,7 @@ static void dates_hear(answer *a)
         snprintf(u, sizeof u, "%.2200s\x1f%.800s\x1f%.800s", f[7], f[6], f[5]);
         void **v = map_at(&answers, u, false);
         first_out *g = v ? *v : NULL;
-        if (g && !g->saved && (has || strcmp(g->year, f[2]))) { free(g); *v = g = NULL; answers_new = true; }   /* it has a date from elsewhere, or is another edition now */
+        if (g && !g->saved && (has || strcmp(g->year, f[2]))) { answer_drop(v, ds, nds); g = NULL; answers_new = true; }   /* it has a date from elsewhere, or is another edition now */
         if (!none) { have += has; cannot += !has; cut_have |= has && cut_key && !strcmp(cut_key, u); return; }
         if (g) g->saved = false;   /* it was, but isn't any more */
         if (nds_coming % 256 == 0) { dated *p = realloc(ds_coming, (size_t)(nds_coming + 256) * sizeof *p); if (!p) return; ds_coming = p; }
@@ -1927,7 +1923,7 @@ static void d_details(view *v, box l, box r)
     float half = (r.w - 8) / 2;
     d_field(v, l, at(r.x, y + 20, half, 30), ARTIST, L"Artist"); d_field(v, l, at(r.x + half + 8, y + 20, half, 30), TITLE, L"Album");
     y += 58;
-    button_if(v, at(r.x, y, 112, 28), T_DASK, g ? L"Search Again" : L"Search", false, is == IDLE);
+    button_if(v, at(r.x, y, 112, 28), T_DASK, g ? L"Search Again" : L"Search", false, is == IDLE && can_ask(a));
     para(v, r.x + 122, y - 1, r.w - 122, D_SENDS, 12, REGULAR, LEFT, 0, fg(0.65f));
 }
 static void dates_draw(view *v, box b)

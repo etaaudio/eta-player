@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /* The Windows player's tags, library, search, order and tempo: eta-library's C and windows/library.c, with the same answers as the Mac (its tests/answers.txt). */
+#include "../windows/dates.h"
 #include "../windows/library.h"
 #include "../windows/release.h"
 #include <assert.h>
@@ -481,4 +482,18 @@ static void test_stretch(void)   /* the albums chosen on the slab are the same o
     printf("ok   library: the chosen stretch stays after news\n");
 }
 
-int main(void) { test_library(); test_stretch(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+static void test_dates(void)   /* the folder is read again while the old rows still show: an answer that goes then is in none of them any more */
+{
+    first_out *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
+    dated rows[] = { { .number = 1, .got = a }, { .number = 2, .got = b }, { .number = 3 } };
+    void *v = a;
+    strcpy(a->date, "1971"); strcpy(b->date, "1972");
+    assert(can_save(&rows[0]) && can_ask(&rows[0]) && can_save(&rows[1]) && !can_save(&rows[2]) && can_ask(&rows[2]));
+    answer_drop(&v, rows, 3);
+    assert(!v && !can_save(&rows[0]) && !rows[0].got && can_save(&rows[1]));
+    rows[1].saved = true; assert(!can_save(&rows[1]) && !can_ask(&rows[1]));   /* what is saved stays as it is in the files */
+    free(b);
+    printf("ok   release dates: what a row shows is there\n");
+}
+
+int main(void) { test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
