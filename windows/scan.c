@@ -205,7 +205,11 @@ static DWORD WINAPI listener(void *arg)
     (void)arg;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first */
-    for (LONG i; !stop && (i = InterlockedIncrement(&next_ear) - 1) < nears;) { listen_to(ear[i].g->path, ear[i].g->seconds, &ear[i].bpm, &ear[i].key); ear[i].done = true; }
+    wchar_t w[LONG_PATH];
+    for (LONG i; !stop && (i = InterlockedIncrement(&next_ear) - 1) < nears;) {
+        listen_to(ear[i].g->path, ear[i].g->seconds, &ear[i].bpm, &ear[i].key);
+        ear[i].done = GetFileAttributesW(wide(ear[i].g->path, w, N(w))) != INVALID_FILE_ATTRIBUTES;   /* its folder went away meanwhile: next time */
+    }
     CoUninitialize();
     return 0;
 }
