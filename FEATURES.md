@@ -40,7 +40,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| Crossfeed at the top of the window, whatever plays the music: a button on the Mac, in the menu of the three dots on Windows | yes | yes |
+| Crossfeed at the top of the window, whatever plays the music: on the Mac the headphones in the bar, a double-click turns all sound modes on or off; in the menu of the three dots on Windows | yes | yes |
 | One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: in the bar on the Mac, in that menu on Windows | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
@@ -52,5 +52,6 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
+| Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
