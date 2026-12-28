@@ -67,6 +67,7 @@ static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *s
     free(e);
 }
 
+enum { UNREADABLE = -1 };   /* a rate: Windows was asked and doesn't know either. 0 in the library is from before it was asked */
 song *read_song(const char *path, double changed)
 {
     wchar_t w[LONG_PATH];
@@ -77,6 +78,7 @@ song *read_song(const char *path, double changed)
     FILE *f = _wfopen(wide(path, w, N(w)), L"rb");
     if (f) { eta_tags_read(f, ext, false, &t); fclose(f); }
     if (f && !t.f.kind[0] && is_mf(path)) for (int i = 0; ext[i] && i < 7; i++) t.f.kind[i] = (char)toupper((unsigned char)ext[i]);   /* AAC, WMA: only Windows can read those */
+    if (f && t.f.rate <= 0 && is_mf(path) && !ask_windows(path, &t) && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES) t.f.rate = UNREADABLE;
     eta_tags_from_name(path, &t);
     song *s = song_new(path, f ? changed : -1, &t, false);   /* -1: read it again next time */
     eta_tags_free(&t);
@@ -323,7 +325,8 @@ static void look_through(int what)
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
         void **once = map_at(&again, all.f[i].path, false);
         bool more = once && *once;
-        if (had && had->day != UNDATED && !more) continue;
+        bool ask = had && !had->f.rate && is_mf(had->path);
+        if (had && !song_lacks(had) && !more && !ask) continue;
         song *s = read_song(all.f[i].path, all.f[i].changed);
         if (more && s->changed >= 0) {
             *once = NULL;
@@ -332,7 +335,11 @@ static void look_through(int what)
             had = NULL;
         }
         if (had && s->changed < 0) { song_drop(s); continue; }   /* it can't be read now: next time */
-        if (had) { song *t = song_dated(had, s->year, s->day); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates */
+        if (had && ask) {   /* with its length known it is also heard anew: from its first quarter on, not from its start */
+            if (s->f.rate <= 0 && (had->heard || s->bpm)) { song *t = song_heard(s, had->bpm, had->key); song_drop(s); s = t; }
+            had = NULL;
+        }
+        if (had) { song *t = song_filled(had, s->year, s->day, s->kbps); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates, or bitrates */
         else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
         some = unsaved = true;
         read++;

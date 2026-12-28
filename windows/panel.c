@@ -776,10 +776,10 @@ static float inside(view *v, float x, float y, float w)
         char s[2048];
         jsub(here_j, "player", s, sizeof s);
         bool conv = setting(L"convert", 1);
-        spot_add(v, at(x, y, w, 40), R_CONVERT, 0, ROLE_CHECK, L"Convert when needed. Changes a song only if this device can't play it, or if you use the settings below")->on = conv;
+        spot_add(v, at(x, y, w, 40), R_CONVERT, 0, ROLE_CHECK, L"Convert when needed. Changes a song only if this device can't play it, or if you use the settings below. Lossy songs such as MP3 play at up to 4 times their sample rate")->on = conv;
         tile(v, x, y + 7, 0xE8AB);
         text(v, at(x + 36, y + 2, w - 80, 20), L"Convert When Needed", 14, REGULAR, LEFT, fg(1));
-        text(v, at(x + 36, y + 21, w - 80, 17), L"Only if a song or setting needs it", 12, REGULAR, LEFT, fg(0.6f));
+        text(v, at(x + 36, y + 21, w - 80, 17), L"If a song or setting needs it; lossy songs to 4\u00d7", 12, REGULAR, LEFT, fg(0.6f));
         switch_box(v, x + w - 34, y + 10, conv);
         y += 50;
         if (conv) {
