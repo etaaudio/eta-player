@@ -1,0 +1,247 @@
+/* The real ETA Player on Windows, in a folder of its own, for what only shows with a window, a menu or a message box: quick clicks, the position line, the keys, and closing it while Tidy Up
+ * moves files. It presses what a screen reader finds. eta-send and ETA Meta are stand-ins, both in here: no sound, no network, no receiver. It waits for what should happen, up to 8 s each.
+ *     player_test.exe <eta-player.exe>, while no other ETA Player runs. SPDX-License-Identifier: MIT */
+#define COBJMACROS
+#include <winsock2.h>
+#include <afunix.h>
+#include <windows.h>
+#include <oleacc.h>
+#include <fcntl.h>
+#include <io.h>
+#include <locale.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAIN L"ETAPlayer"
+#define MENU L"EtaGlass"
+#define TIDY L"EtaTidy"
+#define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
+static char dir[MAX_PATH], heard[100][8000], player[500] = "null";   /* heard: the commands; player: what plays, for the status */
+static volatile LONG nheard;
+static SRWLOCK lock = SRWLOCK_INIT;
+static PROCESS_INFORMATION it;
+static int bad;
+
+/* ---- the stand-ins ---- */
+
+/* The status stays as it was, whatever is asked: as in the second before the next one. */
+static DWORD WINAPI eta_send(void *l)
+{
+    static char q[8000], a[2000];
+    for (;;) {
+        SOCKET s = accept((SOCKET)l, NULL, NULL);
+        int n = 0, k;
+        while (n < (int)sizeof q - 1 && (k = recv(s, q + n, (int)sizeof q - 1 - n, 0)) > 0 && q[(n += k) - 1] != '\n') {}
+        q[n ? n - 1 : 0] = 0;
+        AcquireSRWLockExclusive(&lock);
+        if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
+            "\"dither\":\"auto\",\"dsd\":\"auto\",\"crossfeed\":\"off\",\"sender_mode\":\"normal\",\"group\":null,\"player\":%s}\n", player);
+        else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
+        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; } }
+        ReleaseSRWLockExclusive(&lock);
+        send(s, a, (int)strlen(a), 0);
+        closesocket(s);
+    }
+    return 0;
+}
+static int eta_meta(void)   /* a move and an undo go on until they are stopped. The undo puts a song back first */
+{
+    char l[4000], was[20] = "";
+    _setmode(_fileno(stdout), _O_BINARY);
+    for (printf("eta-meta\t1\n"); fflush(stdout), fgets(l, sizeof l, stdin); snprintf(was, sizeof was, "%.19s", l)) {
+        l[strcspn(l, "\t\r\n")] = 0;
+        if (!strcmp(l, "undo")) rename("Music\\away.txt", "Music\\back.wav");
+        else if (!strcmp(l, "stop")) printf("%sfailed\t%s\tstopped\n", !strcmp(was, "undo") ? "undone\t1\n" : "", was);
+        else if (strcmp(l, "move")) printf("%sdone\t%s\n", !strcmp(l, "dupes") ? "twice\t1\t3\t9000000\t/B\t/A\n" : "", l);
+    }
+    return 0;
+}
+static void plays(const char *j) { AcquireSRWLockExclusive(&lock); strcpy(player, j); ReleaseSRWLockExclusive(&lock); }
+static const char *asked(int from, const char *start) { for (int i = from; i < nheard; i++) if (!strncmp(heard[i], start, strlen(start))) return heard[i]; return NULL; }
+
+/* ---- the window ---- */
+
+typedef struct { IAccessible *a; VARIANT c; HWND h; wchar_t name[200]; } thing;
+static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last one whose name begins so: a row's own buttons come before the bar's. NULL: prints them all */
+{
+    LONG n = 0;
+    t->h = FindWindowW(in, NULL);
+    if (!t->h || !IsWindowVisible(t->h) || FAILED(AccessibleObjectFromWindow(t->h, (DWORD)OBJID_CLIENT, &IID_IAccessible, (void **)&t->a))) return false;
+    IAccessible_get_accChildCount(t->a, &n);
+    for (t->c.vt = VT_I4; n > 0; n--) {
+        BSTR s = NULL;
+        t->c.lVal = n;
+        IAccessible_get_accName(t->a, t->c, &s);
+        lstrcpynW(t->name, s ? s : L"", 200);
+        SysFreeString(s);
+        if (!name) printf("       there is \"%ls\"\n", t->name); else if (t->name[0] && !wcsncmp(t->name, name, wcslen(name))) return true;
+    }
+    IAccessible_Release(t->a);
+    return false;
+}
+static bool there(const wchar_t *in, const wchar_t *name) { thing t; bool is = see(in, name, &t); if (is) IAccessible_Release(t.a); return is; }
+static BOOL CALLBACK show(HWND h, LPARAM in)
+{
+    wchar_t c[60] = L"", t[300] = L"";
+    DWORD of;
+    GetWindowThreadProcessId(h, &of);
+    if (of != it.dwProcessId || !IsWindowVisible(h)) return TRUE;
+    GetClassNameW(h, c, 60); GetWindowTextW(h, t, 300);
+    printf("       %s%ls \"%ls\"\n", in ? "  " : "window ", c, t);
+    if (!in) EnumChildWindows(h, show, 1);
+    return TRUE;
+}
+static bool check(bool ok, const char *what)
+{
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) { bad++; for (int i = 0; i < nheard; i++) printf("       heard %.150s\n", heard[i]); EnumWindows(show, 0); DWORD how; if (GetExitCodeProcess(it.hProcess, &how) && how != STILL_ACTIVE) printf("       the player ended with %lx\n", how); }
+    fflush(stdout);
+    return ok;
+}
+static bool press(const wchar_t *in, const wchar_t *name)
+{
+    thing t;
+    if (!UNTIL(see(in, name, &t))) { printf("     no \"%ls\" in %ls\n", name, in); see(in, NULL, &t); return check(false, "the window has what the test presses"); }
+    IAccessible_accDoDefaultAction(t.a, t.c);
+    IAccessible_Release(t.a);
+    return true;
+}
+static void mouse(UINT msg, const wchar_t *name, double along)   /* on something of the large window */
+{
+    thing t;
+    LONG x, y, w, h;
+    if (!UNTIL(see(MAIN, name, &t))) return;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + (LONG)(w * along), y + h / 2 };
+    if (msg != WM_MOUSEWHEEL) ScreenToClient(t.h, &p);
+    PostMessageW(t.h, msg, msg == WM_MOUSEWHEEL ? MAKEWPARAM(0, -20 * WHEEL_DELTA) : 0, MAKELPARAM(p.x, p.y));
+}
+static void key(WPARAM k) { PostMessageW(FindWindowW(MAIN, NULL), WM_KEYDOWN, k, 1); }
+static HWND box(void)   /* the player's message box */
+{
+    DWORD of;
+    for (HWND h = NULL; (h = FindWindowExW(NULL, h, L"#32770", NULL));) if (GetWindowThreadProcessId(h, &of) && of == it.dwProcessId && IsWindowVisible(h)) return h;
+    return NULL;
+}
+static void answer(int id) { HWND h = box(); PostMessageW(h, WM_COMMAND, (WPARAM)id, 0); UNTIL(box() != h); }
+static bool runs(void) { return WaitForSingleObject(it.hProcess, 0) == WAIT_TIMEOUT; }
+static bool library_has(const char *name)
+{
+    static char all[100000];
+    FILE *f = fopen("ETA\\library.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return strstr(all, name) != NULL;
+}
+
+/* ---- what is tried ---- */
+
+static void quick_clicks(void)
+{
+    press(MAIN, L"Receiver"); press(MAIN, L"Details for Experts");
+    for (int i = 0; i < 50 && !there(MAIN, L"Charlie"); i++) { mouse(WM_MOUSEWHEEL, L"Close the settings", 0.5); Sleep(50); }
+    int from = nheard;
+    press(MAIN, L"Bravo"); UNTIL(asked(from, "group aa,bb"));
+    press(MAIN, L"Charlie");
+    check(UNTIL(asked(from, "group aa,bb,cc")), "two receivers clicked one after the other both play");
+
+    from = nheard;
+    press(MAIN, L"More"); press(MENU, L"Sound Modes"); UNTIL(asked(from, "dither on") && !there(MENU, L"Sound Modes"));
+    press(MAIN, L"More"); press(MENU, L"Sound Modes");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "Sound Modes switched on, and off again at once, are off");
+}
+static void position_line(void)
+{
+    plays("{\"state\":\"playing\",\"track\":\"x\",\"index\":3,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":100,\"duration_s\":200}");
+    UNTIL(there(MAIN, L"Position: 1:40 of 3:20"));
+    mouse(WM_LBUTTONDOWN, L"Position", 0.25);
+    UNTIL(!there(MAIN, L"Position: 1:40"));
+    plays("null");   /* the song ends while the line is held */
+    UNTIL(there(MAIN, L"Play") && !there(MAIN, L"Pause"));
+    mouse(WM_LBUTTONUP, L"Position", 0.25);
+    plays("{\"state\":\"playing\",\"track\":\"y\",\"index\":4,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":5,\"duration_s\":300}");
+    check(UNTIL(there(MAIN, L"Position: 0:05 of 5:00")), "the position goes on with the next song");
+    plays("null");
+    UNTIL(there(MAIN, L"Play") && !there(MAIN, L"Pause"));
+}
+static void keys(void)
+{
+    int from = nheard;
+    thing t;
+    mouse(WM_LBUTTONDOWN, L"Song 5", 0.3); mouse(WM_LBUTTONUP, L"Song 5", 0.3);
+    key(VK_DOWN); key(VK_RETURN);
+    UNTIL(asked(from, "play files"));
+    check(asked(from, "play files 5\t"), "the arrow keys go on from the row that was clicked");   /* 0 is the first */
+    press(MAIN, L"Receiver");   /* the click closed it */
+    if (!check(UNTIL(see(MAIN, L"Close the settings", &t)), "the settings open")) return;
+    IAccessible_accSelect(t.a, SELFLAG_TAKEFOCUS, t.c);
+    IAccessible_Release(t.a);
+    key(VK_RETURN);
+    UNTIL(!there(MAIN, L"Close the settings"));
+    from = nheard;
+    key(VK_RETURN); press(MAIN, L"Next");
+    check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
+}
+static void tidy_up(void)
+{
+    press(MAIN, L"Library"); press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(library_has("Song 9.wav")), "the library reads its folder");
+    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
+    press(TIDY, L"Undo Last Move"); UNTIL(box()); answer(IDOK);
+    UNTIL(!access("Music\\back.wav", 0));
+    press(TIDY, L"Stop");
+    check(UNTIL(library_has("back.wav")), "the library learns of an undo that was stopped");
+
+    press(TIDY, L"Start"); press(TIDY, L"Move"); UNTIL(there(TIDY, L"Stop"));
+    HWND h = FindWindowW(MAIN, NULL);
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    if (!check(UNTIL(box() || !runs()) && runs(), "ETA Player asks before it closes while files are moved")) return;
+    answer(IDCANCEL);
+    check(runs() && there(TIDY, L"Stop"), "Cancel: the move goes on");
+    PostMessageW(h, WM_CLOSE, 0, 0); UNTIL(box()); answer(IDOK);
+    check(UNTIL(!runs()), "OK: it closes");
+}
+
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(60000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
+int main(int argc, char **argv)
+{
+    char self[MAX_PATH], exe[MAX_PATH], t[8000] = "", n[MAX_PATH + 40];
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    WSADATA w;
+    GetModuleFileNameA(NULL, self, sizeof self);
+    if (strstr(self, "eta-meta")) return eta_meta();
+    if (argc != 2 || !GetFullPathNameA(argv[1], sizeof exe, exe, NULL) || FindWindowW(MAIN, NULL)) { puts("player_test.exe <eta-player.exe>, while no ETA Player runs"); return 2; }
+    GetTempPathA(sizeof dir, dir);
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "eta%llu", GetTickCount64());
+    CreateDirectoryA(dir, NULL); SetCurrentDirectoryA(dir); CreateDirectoryA("ETA", NULL); CreateDirectoryA("Music", NULL);
+    SetEnvironmentVariableA("LOCALAPPDATA", dir);   /* its settings, its library and eta-send's socket */
+    if (!CopyFileA(exe, "eta-player.exe", FALSE) || !CopyFileA(self, "eta-meta.exe", FALSE)) { puts("can't copy the player"); return 2; }
+    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
+    for (int i = 1; i <= 9; i++) { snprintf(n, sizeof n, "Music\\Song %d.wav", i); put(n, wav, sizeof wav); snprintf(t + strlen(t), sizeof t - strlen(t), "%s\\%s\r\n", dir, n); }
+    put("Music\\away.txt", wav, sizeof wav);
+    put("ETA\\playlist.txt", t, strlen(t));
+    snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
+    put("ETA\\library.txt", t, strlen(t));
+
+    setlocale(LC_ALL, "");
+    WSAStartup(MAKEWORD(2, 2), &w);
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    SOCKET l = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", dir) >= (int)sizeof a.sun_path) { printf("too long for a socket: %s\n", dir); return 2; }
+    if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 8)) { printf("no socket at %s: %d\n", a.sun_path, WSAGetLastError()); return 2; }
+    CreateThread(NULL, 0, eta_send, (void *)l, 0, NULL);
+    CreateThread(NULL, 0, limit, NULL, 0, NULL);
+    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { quick_clicks(); position_line(); keys(); tidy_up(); }
+    TerminateProcess(it.hProcess, 0);
+    WaitForSingleObject(it.hProcess, 5000);
+    SetCurrentDirectoryA("..");
+    snprintf(n, sizeof n, "rmdir /s /q \"%s\"", dir); system(n);
+    printf("%s\n", bad ? "FAILED" : "ok   the player on Windows");
+    return bad ? 1 : 0;
+}

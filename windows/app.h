@@ -70,6 +70,7 @@ void setting_words(const wchar_t *name, wchar_t *out, int cap);   /* L"": none *
 void set_setting_words(const wchar_t *name, const wchar_t *v);
 void seek_line(view *v, box b, int id);
 void seek_drag(int phase, box b, float x);
+void seek_free(void);                               /* the line is let go, and stays with the song */
 double shown_at(void);                               /* the position, or where the line is dragged to */
 
 bool tab_key(view *v, WPARAM key);                   /* Tab and what it leads to */
