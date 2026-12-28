@@ -138,12 +138,21 @@ static bool library_has(const char *name)
     return strstr(all, name) != NULL;
 }
 
+static void library_line(const char *name)   /* what it has of a song */
+{
+    char l[4000];
+    FILE *f = fopen("ETA\\library.txt", "rb");
+    while (f && fgets(l, sizeof l, f)) if (strstr(l, name)) printf("       %s", l);
+    if (f) fclose(f);
+}
+
 /* ---- what is tried ---- */
 
 static void at_start(void)
 {
     check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
-    check(UNTIL(library_has("Invader\tNingen\tSekai\t") && library_has("\tWMA\t44100\t0\t2\t")), "a WMA has the format and the tags Windows knows");
+    bool wma = check(UNTIL(library_has("\tWMA\t44100\t0\t2\t")), "a WMA has the format Windows knows");
+    if (!check(UNTIL(library_has("Invader\tNingen\tSekai\t")), "and its tags") || !wma) library_line("tagged.wma");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
 static void receiver(void)
