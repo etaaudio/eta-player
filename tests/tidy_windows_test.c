@@ -138,6 +138,32 @@ static HWND box(void)   /* the player's message box, or Windows' dialog for file
     return NULL;
 }
 static void answer(int id) { HWND h = box(); PostMessageW(h, WM_COMMAND, (WPARAM)id, 0); UNTIL(box() != h); }
+static BOOL CALLBACK field(HWND h, LPARAM out)   /* where Windows' dialog for files has the name typed in; Windows and Wine have it at different depths */
+{
+    char c[20] = "";
+    int id = GetDlgCtrlID(h);
+    GetClassNameA(h, c, sizeof c);
+    if (strcmp(c, "Edit") || (id != 0x47C && id != 0x480)) return TRUE;
+    *(HWND *)out = h;
+    return FALSE;
+}
+static bool typed(const char *text)
+{
+    HWND h = NULL;
+    char got[MAX_PATH + 20] = "";
+    EnumChildWindows(box(), field, (LPARAM)&h);
+    SendMessageA(h, WM_SETTEXT, 0, (LPARAM)text);
+    SendMessageA(h, WM_GETTEXT, sizeof got, (LPARAM)got);
+    return h && !strcmp(got, text);
+}
+static BOOL CALLBACK in_dialog(HWND h, LPARAM a)
+{
+    char c[40] = "", t[200] = "";
+    (void)a;
+    GetClassNameA(h, c, sizeof c); SendMessageA(h, WM_GETTEXT, sizeof t, (LPARAM)t);
+    if (IsWindowVisible(h)) printf("       the dialog: %s %d \"%s\"\n", c, GetDlgCtrlID(h), t);
+    return TRUE;
+}
 static bool library_has(const char *name)
 {
     static char all[100000];
@@ -224,10 +250,12 @@ static void album_art(void)
 {
     char p[MAX_PATH + 20];
     press(TIDY, L"Open Album Art"); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
-    UNTIL(box()); Sleep(500);
     snprintf(p, sizeof p, "%s\\cover.png", dir);
-    if (!SetDlgItemTextA(box(), 0x47C, p)) SetDlgItemTextA(box(), 0x480, p);
+    UNTIL(box()); Sleep(500);
+    bool is = UNTIL(typed(p));
     answer(IDOK);
+    if (box()) { PostMessageW(GetDlgItem(box(), IDOK), BM_CLICK, 0, 0); UNTIL(!box()); }
+    if (!check(is && !box(), "Windows' dialog takes the picture's name")) { EnumChildWindows(box(), in_dialog, 0); return; }
     UNTIL(can(L"Use This Cover")); press(TIDY, L"Use This Cover");
     check(UNTIL(there(TIDY, L"Undo")), "the user's own picture is used while the player still looks for others");
     check(UNTIL(can(L"Search Online")), "and then a search is still possible");
