@@ -73,33 +73,30 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     }
 }
 
-/// The headphones in the bar. A click opens crossfeed's window, and a double-click turns the sound modes on or off. They glow in the colour of BAE's effects while those are on, and stand on a lighter block while the window is open.
+/// The headphones in the bar. A click opens crossfeed's window, and a double-click turns the sound modes on or off. They glow in the colour of BAE's effects while those are on.
 struct Headphones: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true   // drawn again when it changes
     @State private var first: Task<Void, Never>?   // a click that may become a double-click
+    @State private var was = false   // whether the window was open before it
 
     var body: some View {
         let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String
         let glow = Color(red: 1.000, green: 0.420, blue: 0.341)   // BAE's --tube-glow, #ff6b57
         Button { click(NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : 1 } ?? 1, on) } label: {
             Image(systemName: "headphones").fontWeight(on ? .semibold : .regular).foregroundStyle(on ? AnyShapeStyle(glow) : AnyShapeStyle(.primary)).shadow(color: on ? glow.opacity(0.8) : .clear, radius: 5)
-                .frame(width: 36, height: 36).background { if c.open { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.32)) } }.contentShape(Rectangle())
+                .frame(width: 36, height: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.4)
         .help("Click for crossfeed. Double-click to turn crossfeed, dither and your DSD mode \(on ? "off" : "on")")
         .accessibilityLabel("Crossfeed").accessibilityValue(on ? "On" : "Off").accessibilityAction(named: on ? "Turn Off" : "Turn On") { c.setModes(p, !on) }
     }
 
-    /// The window waits a moment for the second click, so that a double-click doesn't make it flash.
+    /// The window waits a moment for the second click, so that a double-click doesn't make it flash. After a slow one it is again as before.
     private func click(_ count: Int, _ on: Bool) {
-        if count == 2 {
-            if first == nil { c.open.toggle() }   // a slow one: the window goes back
-            first?.cancel(); first = nil; c.setModes(p, !on)
-        } else if count < 2 {
-            first = Task { try? await Task.sleep(for: .milliseconds(220)); if !Task.isCancelled { first = nil; c.open.toggle() } }
-        }
+        if count == 2 { first?.cancel(); c.open = was; c.setModes(p, !on) }
+        else if count < 2 { was = c.open; first = Task { try? await Task.sleep(for: .milliseconds(220)); if !Task.isCancelled { c.open = !was } } }
     }
 }
 
