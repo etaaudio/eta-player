@@ -349,6 +349,7 @@ static void mode_slider(view *v, box b, bool can)
 {
     int n = ahead < 0 ? 3 : 4;
     mode m = playing_as();
+    if (v->down_id != R_MODE) knob = -1;   /* the mouse was taken away meanwhile, by a message box */
     float w = (b.w - 6) / (float)n;
     modes_x = b.x + 3; modes_w = w;
     round_box(v, b, 99, fg(0.09f));
@@ -827,6 +828,7 @@ static void draw_pop(view *v)
     if (pop == 2) for (int i = 0; i < nrx; i++) n += useful(&rxs[i]);
     if (pop == 3) n = ndac;
     if (n < 2) n = 0;
+    if (!nsizes && !n) { pop = 0; return; }   /* the receiver is gone, or plays songs it has stored: nothing to choose */
     float w = 270, h = 36 + (nsizes ? 74.f : 0) + (nsizes && n ? 16.f : 0) + (float)n * 30 + (many ? 22 : 0), x = fminf(fmaxf(pop_box_x - w / 2, 8), v->w - w - 8), y = whole.y + 116 - scroll + (nwait ? 34 + 38.f * (float)nwait : 0);
     spot_add(v, at(0, 0, v->w, v->h_), R_POP, 0, ROLE_AREA, L"");   /* a click beside it closes it */
     box b = at(x, y, w, h);
