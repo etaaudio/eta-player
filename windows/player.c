@@ -659,7 +659,7 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
-static float search_at;   /* where the search bubble hangs */
+static float search_right;   /* where the search's glass ends, and the results below it */
 static float pill_right(void) { return V.w - 12 - (350 - 132) * panel_room(); }
 static void bar(view *v)
 {
@@ -668,17 +668,20 @@ static void bar(view *v)
     segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
     segment(v, at(101, 12, 82, 28), P_LIBRARY, browsing && covers_album() ? L"Album" : L"Library", browsing);
     float x = pill_right() - 132 - 12;
-    if (browsing) covers_order(v, 198, 9, x - 3 * 38 - 8);
-    static const wchar_t *const NAMES[] = { L"More", L"Add files or folders", L"Search your music (Ctrl+F)" };
-    int ids[] = { P_MORE, browsing ? P_FOLDERS : P_ADD, P_SEARCH };
-    wchar_t codes[] = { 0xE712, browsing ? 0xE8B7 : 0xE710, 0xE721 };
-    for (int i = 0; i < 3; i++) {
+    static const wchar_t *const NAMES[] = { L"More", L"Add files or folders" };
+    int ids[] = { P_MORE, browsing ? P_FOLDERS : P_ADD };
+    wchar_t codes[] = { 0xE712, browsing ? 0xE8B7 : 0xE710 };
+    for (int i = 0; i < 2; i++) {
         x -= 38;
         click_button(v, at(x, 8, 36, 36), ids[i], 0, i == 1 && browsing ? L"Music folders" : NAMES[i]);
         icon(v, x + 18, 26, codes[i], 17, fg(1));
-        if (i == 2) search_at = x + 18;
     }
-    if (loading || (browsing && lib_doing)) text(v, at(x - 130, 8, 122, 36), loading ? L"Reading music\u2026" : L"", 13, REGULAR, RIGHT, fg(0.6f));
+    search_right = x - 2;
+    bool orders = browsing && !covers_album();
+    float edge = orders ? fminf(198 + 366, x - 46) : 186, l = search_place(search_right, edge);
+    if (orders && l >= edge) covers_order(v, 198, 9, x - 46);   /* the open field needs its place in a narrow window */
+    if (loading && (l > search_right - 40 || l - 130 >= edge)) text(v, at(l - 130, 8, 122, 36), L"Reading music\u2026", 13, REGULAR, RIGHT, fg(0.6f));
+    search_draw(v, search_right, 8, P_SEARCH);
     if (panel_room() < 1) {
         box b = at(pill_right() - 132, 8, 132, 36);
         round_box(v, b, 18, fg(is_hot(v, P_PILL, 0) ? 0.16f : 0.09f));
@@ -703,12 +706,11 @@ static void paint(void)
     if (!view_begin(v, browsing ? covers_floor() : wash())) return;
     box in = at(0, BAR, v->w, v->h_ - BAR);
     if (browsing) covers_draw(v, in, BELOW); else playlist(v, in);
-    if (browsing && query[0] && !finding) search_draw(v, fminf(search_at + 210, v->w - 12), BAR);
     bar(v);
     capsule(v);
     if (tag_on && !panel_open && panel_room() <= 0) panel_tag(v, v->w - 12, BAR);
     if (panel_open || panel_room() > 0) panel_draw(v, at(v->w - 362, 8, 350, v->h_ - 8 - BELOW));
-    if (finding) search_draw(v, fminf(search_at + 210, v->w - 12), BAR);
+    results_draw(v, search_right, BAR);
     view_end(v);
     access_focus(v);
 }
@@ -1103,7 +1105,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: if (HIWORD(wp) == EN_CHANGE && (HWND)lp == edit) search_text(); return 0;
     case WM_CTLCOLOREDIT: {
         static HBRUSH b;
-        ink c = mix(solid(dark ? 0.1f : 0.12f), fg(1), 0.08f);
+        ink c = search_ink();
         COLORREF k = RGB((int)(c.r * 255 + 0.5f), (int)(c.g * 255 + 0.5f), (int)(c.b * 255 + 0.5f));
         if (b) DeleteObject(b);
         b = CreateSolidBrush(k);

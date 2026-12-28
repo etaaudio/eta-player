@@ -178,6 +178,22 @@ void shadow(view *v, box b, float r, float size, float down, float dark)
     b.y += down;
     for (int i = 0; i < LAYERS; i++) { float d = size * (1 - (float)i / LAYERS); round_box(v, inset(b, -d), r + d, grey(0, dark * 2 * (float)(i + 1) / (LAYERS * (LAYERS + 1)))); }
 }
+void glass_box(view *v, box b, float r, ink c, bool dark, float a)
+{
+    ID2D1GradientStopCollection *g = NULL;
+    ID2D1LinearGradientBrush *l = NULL;
+    shadow(v, b, r, 7, 2, (dark ? 0.3f : 0.16f) * a);
+#define LIT(t) fade(mix(c, grey(1, 1), t), a)
+    gradient(v, b, r, (D2D1_GRADIENT_STOP[]){ { 0, LIT(dark ? 0.16f : 0.7f) }, { 0.19f, LIT(0) }, { 0.84f, LIT(0) }, { 1, LIT(dark ? 0.07f : 0.4f) } }, 4, false);
+    /* The edge: bright where the light comes from, and again a little at the other end. */
+    D2D1_GRADIENT_STOP s[] = { { 0, LIT(dark ? 0.55f : 1) }, { 0.5f, LIT(dark ? 0.16f : 0.5f) }, { 1, LIT(dark ? 0.36f : 0.9f) } };
+#undef LIT
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = { { b.x, b.y }, { b.x + b.h, b.y + b.h } };
+    D2D1_ROUNDED_RECT q = rounded(inset(b, 0.5f), r);
+    if (FAILED(v->t->lpVtbl->CreateGradientStopCollection(v->t, s, 3, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &g))) return;
+    if (SUCCEEDED(ID2D1RenderTarget_CreateLinearGradientBrush(v->t, &p, NULL, g, &l))) { ID2D1RenderTarget_DrawRoundedRectangle(v->t, &q, (ID2D1Brush *)l, 1, NULL); ID2D1LinearGradientBrush_Release(l); }
+    ID2D1GradientStopCollection_Release(g);
+}
 void clip_push(view *v, box b) { D2D1_RECT_F r = rect(b); ID2D1RenderTarget_PushAxisAlignedClip(v->t, &r, D2D1_ANTIALIAS_MODE_ALIASED); if (v->nclip < (int)N(v->clip)) v->clip[v->nclip++] = b; }
 void clip_pop(view *v) { ID2D1RenderTarget_PopAxisAlignedClip(v->t); if (v->nclip) v->nclip--; }
 

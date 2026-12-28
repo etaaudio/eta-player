@@ -75,6 +75,7 @@ void circle(view *v, float x, float y, float r, ink c);
 void wheel(view *v, float x, float y, float r);                       /* all the colours, white in the middle; from the top clockwise as in covers.c */
 void ring(view *v, float x, float y, float r, float width, ink c);
 void shadow(view *v, box b, float r, float size, float down, float dark);
+void glass_box(view *v, box b, float r, ink c, bool dark, float a);   /* c with light on its edges; flat in the middle, for a text field. a: how much of it is there */
 void clip_push(view *v, box b);
 void clip_pop(view *v);
 
