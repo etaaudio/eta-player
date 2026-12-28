@@ -1,8 +1,11 @@
-// Crossfeed for headphones: the bar's button, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); that copy leads.
+// Crossfeed for headphones: the bar's button, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); the wells and the glass around them are the player's own.
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-private extension Color { static let ink = Color.primary, soft = Color.secondary, asked = Color.orange, groove = Color.primary.opacity(0.15), card = Color(nsColor: .controlBackgroundColor) }
+private extension Color {
+    static let ink = Color.primary, soft = Color.primary.opacity(0.7), asked = Color.orange   // soft: .secondary is too pale on the glass
+    static let glow = Color(red: 1.000, green: 0.420, blue: 0.341)   // BAE's --tube-glow, #ff6b57
+}
 private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 Ω", 3: "1 kΩ", 4: "10 kΩ", 5: "100 kΩ", 6: "1 MΩ"]
 
 /// The crossfeed of what plays the music, a receiver or an output of this Mac: for the button in the bar and the window over the player.
@@ -83,9 +86,8 @@ struct Headphones: View {
 
     var body: some View {
         let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String
-        let glow = Color(red: 1.000, green: 0.420, blue: 0.341)   // BAE's --tube-glow, #ff6b57
         Button { click(NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : 1 } ?? 1, on) } label: {
-            Image(systemName: "headphones").fontWeight(on ? .semibold : .regular).foregroundStyle(on ? AnyShapeStyle(glow) : AnyShapeStyle(.primary)).shadow(color: on ? glow.opacity(0.8) : .clear, radius: 5)
+            Image(systemName: "headphones").fontWeight(on ? .semibold : .regular).foregroundStyle(on ? AnyShapeStyle(Color.glow) : AnyShapeStyle(.primary)).shadow(color: on ? Color.glow.opacity(0.8) : .clear, radius: 5)
                 .frame(width: 36, height: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.4)
@@ -112,9 +114,11 @@ struct CrossfeedOver: View {
             Color.clear
             if c.open {
                 Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
-                CrossfeedWindow(feed: c.of(p), calm: tint, wide: wide, close: { c.open = false }).modifier(OnFloor(floor: floor, round: 22))
+                let window = CrossfeedWindow(feed: c.of(p), calm: tint, wide: wide, close: { c.open = false })
+                ViewThatFits(in: .vertical) { window; ScrollView { window }.scrollIndicators(.never).frame(width: wide) }   // it scrolls in a very low window
+                    .modifier(OnFloor(floor: floor, round: 28))
                     .contentShape(Rectangle()).onTapGesture {}
-                    .padding(.trailing, end).padding(.top, 6).transition(.opacity)
+                    .padding(.trailing, end).padding(.vertical, 6).transition(.opacity)
             }
         }.animation(.easeOut(duration: 0.15), value: c.open)
     }
@@ -137,178 +141,294 @@ struct OnFloor: ViewModifier {
     }
 }
 
+// MARK: the layers
+// From the back to the front: the window (OnFloor), lights in the album's colour, frosted panes that hold what is drawn or set, and clear glass on them: a lens over the chosen kind, lenses with icons, and all the drawings are made of. Clear glass never lies over other clear glass.
+
+/// Soft lights behind the frosted panes, which would have nothing to blur without them: the album's colour, and its neighbours on both sides.
+private struct Lights: View {
+    let calm: Color
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            ForEach([(0.12, 0.3, 0.0), (0.95, 0.42, 28), (0.3, 0.98, -24)], id: \.0) { x, y, turn in
+                Circle().fill(calm).hueRotation(.degrees(turn)).frame(width: w * 0.62, height: w * 0.62).position(x: w * x, y: h * y)
+            }
+        }.blur(radius: 60).opacity(scheme == .dark ? 0.32 : 0.34).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Light along the edge of glass: bright where it comes in, and again where it goes out.
+private struct Edge<S: InsettableShape>: View {
+    let shape: S
+    var bright = 1.0
+    var body: some View { shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.85 * bright), .white.opacity(0.08 * bright), .white.opacity(0.45 * bright)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1).allowsHitTesting(false) }
+}
+
+/// A round lens with an icon in it: clear in the middle, thick at the rim, with the light gathered below.
+private struct Lens: ViewModifier {
+    let side: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        content.frame(width: side, height: side)
+            .background {
+                ZStack {
+                    if #available(macOS 26, *) { Color.clear.glassEffect(.clear, in: Circle()) }
+                    Circle().fill(RadialGradient(colors: [.white.opacity(dark ? 0.02 : 0.25), .white.opacity(dark ? 0.05 : 0.35), .white.opacity(dark ? 0.26 : 0.8)], center: .center, startRadius: 0, endRadius: side / 2))
+                    Ellipse().fill(.white.opacity(dark ? 0.3 : 0.9)).frame(width: side * 0.5, height: side * 0.16).blur(radius: 2.5).offset(y: side * 0.33)
+                    Edge(shape: Circle(), bright: dark ? 0.8 : 1)
+                }.shadow(color: .black.opacity(dark ? 0.3 : 0.14), radius: 4, y: 2)
+            }
+    }
+}
+
+/// A frosted pane that holds what is drawn or set.
+private struct Well: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark, shape = RoundedRectangle(cornerRadius: 14, style: .continuous)   // the window's 28 less the 14 between them
+        content.padding(12).frame(maxWidth: .infinity)
+            .background {
+                ZStack {
+                    if #available(macOS 26, *) { Color.clear.glassEffect(.regular, in: shape) } else { shape.fill(.thinMaterial) }
+                    shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.1 : 0.45), .white.opacity(dark ? 0.02 : 0.15)], startPoint: .top, endPoint: .bottom))
+                    Edge(shape: shape, bright: dark ? 0.45 : 1)
+                }.shadow(color: .black.opacity(dark ? 0.25 : 0.08), radius: 8, y: 3)
+            }
+    }
+}
+
+/// Arrows from both sides, and the sound where they meet: the more crossfeed, the more of it, and in mono it is all there is. A resistor and sliders for the others, and the same hand for the sliders' icons.
+private struct Glyph: View {
+    let kind: String, color: Color
+    static let level: [String: [Double]] = ["amount": [6, 11, 16, 22], "cutoff": [22, 22, 14, 6]]
+    static let bars: [String: Int] = ["light": 1, "medium": 3, "strong": 5, "mono": 7]
+    var body: some View {
+        Canvas { ctx, size in
+            let k = size.width / 44, thick = max(2, 1.4 / k)   // small, its lines stay as thick as those of macOS's symbols
+            ctx.scaleBy(x: k, y: k)
+            func line(_ points: [(Double, Double)]) {
+                var p = Path(); p.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
+                ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: thick, lineCap: .round, lineJoin: .round))
+            }
+            func bar(_ x: Double, _ y: Double, _ w: Double, _ h: Double) { ctx.fill(Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: min(w, h) / 2), with: .color(color)) }
+            if let n = Self.bars[kind] {
+                let half = Double(n - 1) / 2, mono = kind == "mono"
+                for i in 0..<n {
+                    let off = Double(i) - half, tall = mono ? 22 : 10 + 6 * half - 5 * abs(off)
+                    bar(20.5 + off * 5, 14 - tall / 2, 3, tall)
+                }
+                if !mono {
+                    for side in [-1.0, 1] {
+                        let tip = 22 + side * (half * 5 + 6), back = tip + side * 3.6
+                        line([(22 + side * 20, 14), (tip, 14)]); line([(back, 10.4), (tip, 14), (back, 17.6)])
+                    }
+                }
+            } else if let tall = Self.level[kind] {
+                for (i, h) in tall.enumerated() { bar(9 + Double(i) * 7.5, 25 - h, 4, h) }
+            } else if kind == "delay" {   // here at once, there later
+                bar(6, 3, 4, 22); bar(34, 3, 4, 22); for x in [16.0, 22, 28] { bar(x - 1.7, 12.3, 3.4, 3.4) }
+            } else if kind == "source" {
+                bar(5, 3, 4, 22); bar(12, 8, 4, 12); line([(22, 14), (39, 14)]); line([(33, 8), (39, 14), (33, 20)])
+            } else {   // the resistor
+                line([(4, 14), (9, 14), (12, 8.5), (17, 19.5), (22, 8.5), (27, 19.5), (32, 8.5), (35, 14), (40, 14)])
+            }
+        }.aspectRatio(44.0 / 28, contentMode: .fit).accessibilityHidden(true)
+    }
+}
+
+/// The kinds on glass like the search's in the bar, and over the chosen one the glass of the library's filters (OrderSlider): click one, or drag it. It is a lens: what is below it is larger, and in the album's colour while crossfeed is on.
+struct CrossfeedKinds: View {
+    @Binding var feed: Feed
+    let calm: Color, wide: CGFloat
+    @GestureState private var moved: CGFloat?
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var still
+    private let h: CGFloat = 30   // 36 with its edge, as the search
+
+    var body: some View {
+        let all = Feed.modes, w = (wide - 6) / CGFloat(all.count), start = CGFloat(all.firstIndex(of: feed.mode) ?? 0) * w, place = { (by: CGFloat) in min(max(start + by, 0), CGFloat(all.count - 1) * w) }
+        let x = place(moved ?? 0), big = moved == nil ? 1 : 1.06, lens = { Capsule().frame(width: w, height: h).scaleEffect(big).offset(x: x) }
+        ZStack(alignment: .leading) {
+            icons(w, .ink).mask { ZStack(alignment: .leading) { Rectangle(); lens().blendMode(.destinationOut) }.compositingGroup() }
+            glass.frame(width: w, height: h).scaleEffect(big).offset(x: x)
+            icons(w, feed.on ? calm : .ink).brightness(feed.on && scheme == .dark ? 0.2 : 0).scaleEffect(1.2, anchor: UnitPoint(x: (x + w / 2) / (wide - 6), y: 0.5)).mask(alignment: .leading) { lens() }
+        }.frame(width: wide - 6, height: h).padding(3).background { if #available(macOS 26, *) { Color.primary.opacity(scheme == .dark ? 0 : 0.09).clipShape(Capsule()).glassEffect(.regular, in: Capsule()) } else { Capsule().fill(.primary.opacity(0.09)) } }
+        .accessibilityHidden(true)
+        .overlay {
+            HStack(spacing: 0) {
+                ForEach(all, id: \.self) { m in
+                    Button { choose(m) } label: { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).frame(width: w).help(m.capitalized).accessibilityLabel(m.capitalized).accessibilityAddTraits(feed.mode == m ? .isSelected : [])
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .highPriorityGesture(DragGesture(minimumDistance: 3).updating($moved) { v, m, _ in m = v.translation.width }
+            .onEnded { v in let m = all[Int((place(v.translation.width) / w).rounded())]; if m != feed.mode || !feed.on { choose(m) } })
+        .animation(still ? nil : .spring(duration: 0.2, bounce: 0.15), value: feed.mode).animation(still ? nil : .spring(duration: 0.2), value: moved == nil)
+        .accessibilityElement(children: .contain).accessibilityLabel("Crossfeed")
+    }
+
+    /// Choosing one turns crossfeed on. A preset chosen again is as at first, but not if that only turns it on.
+    private func choose(_ m: String) { var f = feed; if f.on || m != f.mode { f.pick(m) }; f.on = true; feed = f }
+
+    private func icons(_ w: CGFloat, _ color: Color) -> some View {
+        HStack(spacing: 0) { ForEach(Feed.modes, id: \.self) { Glyph(kind: $0, color: color).frame(maxWidth: 36).padding(.horizontal, 6).frame(width: w) } }.frame(height: h)
+    }
+
+    @ViewBuilder private var glass: some View {
+        if #available(macOS 26, *) { Color.white.opacity(scheme == .dark ? 0.14 : 0).clipShape(Capsule()).glassEffect(.regular, in: Capsule()) } else {
+            Capsule().fill(scheme == .dark ? Color(white: 0.4) : .white)
+                .overlay { Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
+        }
+    }
+}
+
 struct CrossfeedWindow: View {
     @Binding var feed: Feed
     var calm = Color.accentColor, wide: CGFloat = 440
     var close: () -> Void = {}
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Crossfeed").font(.headline).accessibilityAddTraits(.isHeader)
-                .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
-            ViewThatFits(in: .horizontal) { kinds(Feed.modes[...]); VStack(spacing: 6) { kinds(Feed.modes.prefix(3)); kinds(Feed.modes.suffix(3)) } }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "headphones").font(.system(size: 18, weight: .semibold)).foregroundStyle(feed.on ? Color.glow : .ink).modifier(Lens(side: 36)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Crossfeed").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(feed.on ? feed.mode.capitalized + (feed.adjusted ? ", adjusted. Click it again to reset" : "") : "Off. Choose one to turn it on").font(.system(size: 11)).foregroundStyle(Color.soft)
+                }
+            }.background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+            CrossfeedKinds(feed: $feed, calm: calm, wide: wide - 28)
             if feed.mode == "resistor" {
-                ResistorDrawing(res: feed.res, src: feed.src, on: feed.on, calm: calm)
-                knob("Resistor", $feed.res, 0...6, 1) { ohms[Int($0)] ?? "" }
-                knob("Source", $feed.src, -1...3, 1) { ohms[Int($0)] ?? "" }
+                ResistorDrawing(below: feed.below, on: feed.on, calm: calm)
+                knobs {
+                    knob("Resistor", "resistor", $feed.res, 0...6, 1) { ohms[Int($0)] ?? "" }
+                    knob("Source", "source", $feed.src, -1...3, 1) { ohms[Int($0)] ?? "" }
+                }
             } else {
                 Stage(mode: feed.mode, db: feed.db, us: feed.us, hz: feed.hz, on: feed.on, calm: calm)
                 if feed.mode != "mono" {
-                    knob("Amount", own($feed.db), 1...15, 0.5) { "\u{2212}\($0.formatted()) dB" }
-                    knob("Cutoff", own($feed.hz), 300...2000, 10) { "\(Int($0)) Hz" }
-                    knob("Delay", own($feed.us), 100...700, 10) { "\(Int($0)) µs" }
-                }
-            }
-        }.padding(20).frame(width: wide).tint(calm).accessibilityAction(.escape, close)
-    }
-
-    /// A track with a lighter block over the chosen one. Choosing one turns crossfeed on.
-    private func kinds(_ some: ArraySlice<String>) -> some View {
-        HStack(spacing: 0) {
-            ForEach(some, id: \.self) { m in
-                let on = feed.mode == m
-                Button { var f = feed; f.pick(m); f.on = true; feed = f } label: {
-                    Text(m.capitalized).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary).fixedSize().padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 32)
-                        .background { if on { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.24)) } }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityElement(children: .contain).accessibilityLabel("Crossfeed")
-    }
-
-    /// Moving a preset's slider makes it Custom.
-    private func own(_ v: Binding<Double>) -> Binding<Double> { Binding(get: { v.wrappedValue }, set: { v.wrappedValue = $0; feed.mode = "custom" }) }
-    private func knob(_ name: String, _ v: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ text: (Double) -> String) -> some View {
-        VStack(spacing: 4) {
-            HStack { Text(name); Spacer(); Text(text(v.wrappedValue)).foregroundStyle(.secondary).monospacedDigit() }
-            Slider(value: Binding(get: { v.wrappedValue }, set: { let n = ($0 / step).rounded() * step; if n != v.wrappedValue { v.wrappedValue = n } }), in: range)
-                .tint(name == "Delay" && v.wrappedValue > 630 ? .orange : calm).accessibilityLabel(name).accessibilityValue(text(v.wrappedValue))
-        }
-    }
-}
-
-/// Where the sound sits. Delay sets the width (through a 630 µs head), amount
-/// how far sound leaves the head, cutoff how deep the stage goes.
-private struct Stage: View {
-    let mode: String, db: Double, us: Double, hz: Double, on: Bool, calm: Color
-    static let dots: [(Double, Double)] = [(-0.95, 0.15), (-0.6, 0.55), (-0.3, 0.95), (0, 0.3), (0.05, 0.75), (0.35, 1), (0.65, 0.45), (0.9, 0.1),
-        (-0.15, 0.05), (0.5, 0.8), (-0.8, 0.85), (0.2, 0.5), (-0.45, 0.25), (0.8, 0.7), (-0.05, 0.55)]
-
-    var body: some View {
-        GeometryReader { geo in
-            let k = geo.size.width / 300
-            Canvas { ctx, _ in
-                ctx.scaleBy(x: k, y: k)
-                let mono = mode == "mono", d = mono ? 0 : db
-                let kk = min(1, pow(10, -d / 20) / 0.6), e = pow(kk, 0.7), m = mono ? 1.0 : 0
-                let angle = asin(min(1, us / 630)) * 180 / .pi
-                let dull = min(1, 700 / hz), far = !mono && us > 630
-                let cx = 150.0, front = 146.0, deep = 88.0, sq = 18.0
-                let sinA = sin(max(angle, 6) * .pi / 180)
-                let half = mono ? 16 : 132 * sinA, depth = mono ? deep : deep * e * (0.6 + 0.4 * dull)
-                let hw = { (t: Double) in min(146, half * 1.12 * (1 + 0.25 * t)) }, back = front - depth
-                let bow = mono ? 0 : e * 40 * pow(sinA, 1.3)
-                let yAt = { (base: Double, pan: Double, t: Double) in base - bow * (1 + 0.4 * t) * (1 - pan * pan) }
-                let blue: Color = on ? calm : .soft, line: Color = far && on ? .asked : blue
-                if e > 0.02 {
-                    var p = Path()
-                    for i in 0...24 { let pan = -1 + Double(i) / 12; let pt = CGPoint(x: cx + pan * hw(0), y: yAt(front + 7, pan, 0)); i == 0 ? p.move(to: pt) : p.addLine(to: pt) }
-                    for i in 0...24 { let pan = 1 - Double(i) / 12; p.addLine(to: CGPoint(x: cx + pan * hw(1), y: yAt(back, pan, 1))) }
-                    p.closeSubpath()
-                    ctx.fill(p, with: .linearGradient(Gradient(colors: [blue.opacity(0.06 * e), blue.opacity(0.28 * e)]), startPoint: CGPoint(x: 0, y: back - bow), endPoint: CGPoint(x: 0, y: front)))
-                    ctx.stroke(p, with: .linearGradient(Gradient(colors: [.white.opacity(0.7 * e), blue.opacity(0.3 * e)]), startPoint: CGPoint(x: 0, y: back - bow), endPoint: CGPoint(x: 0, y: front)), lineWidth: 1)
-                }
-                let sx = half * (1 - m) * (0.3 + 0.7 * e), sp = sx / max(1, hw(0))
-                for side in [-1.0, 1] {
-                    let x = cx + side * sx, y = yAt(front, sp, 0) + (1 - e) * 14
-                    let box = Path(roundedRect: CGRect(x: x - sq / 2, y: y - sq / 2, width: sq, height: sq), cornerRadius: 6, style: .continuous)
-                    ctx.fill(box, with: .color(line.opacity(0.25)))
-                    ctx.stroke(box, with: .linearGradient(Gradient(colors: [.white.opacity(0.8), line]), startPoint: CGPoint(x: x, y: y - sq / 2), endPoint: CGPoint(x: x, y: y + sq / 2)), lineWidth: 1.2)
-                    if side > 0 && !mono {
-                        ctx.draw(Text("\(Int(angle.rounded()))°").font(.system(size: 10)).foregroundColor(.soft), at: x > 265 ? CGPoint(x: x, y: y + sq / 2 + 3) : CGPoint(x: x + sq / 2 + 4, y: y), anchor: x > 265 ? .top : .leading)
+                    knobs {
+                        knob("Amount", "amount", Binding { -feed.db } set: { feed.db = -$0 }, -15 ... -1, 0.5) { "\u{2212}\((-$0).formatted()) dB" }   // more to the right
+                        knob("Cutoff", "cutoff", $feed.hz, 300...2000, 10) { "\(Int($0)) Hz" }
+                        knob("Delay", "delay", $feed.us, 100...700, 10) { "\(Int($0)) µs" }
                     }
                 }
-                for (i, dot) in Self.dots.enumerated() {
-                    let (pan, dd) = dot, p = pan * 0.92
-                    let xo = cx + p * hw(dd), yo = yAt(front - 2 - dd * (depth - 8), p, dd), xi = cx + pan * 20, yi = front + 16 - dd * 6
-                    let rr = (3 + Double(i % 3)) * (0.6 + 0.4 * e), x = xi + (xo - xi) * e, y = yi + (yo - yi) * e
-                    ctx.fill(Path(ellipseIn: CGRect(x: x - rr, y: y - rr, width: 2 * rr, height: 2 * rr)),
-                             with: .radialGradient(Gradient(colors: [.white.opacity(0.75), blue.opacity(0.5 + Double(i % 4) * 0.12)]), center: CGPoint(x: x - rr * 0.35, y: y - rr * 0.4), startRadius: 0, endRadius: rr * 1.1))
-                }
-                let width = e < 0.05 ? "Between your ears" : mono ? "Centre" : "±\(Int(angle.rounded()))°"
-                let stage = !on ? "off" : e < 0.05 ? "inside your head" : mono ? "one source, full depth" : e < 0.6 ? "opening up" : "wide and deep"
-                ctx.draw(Text("Width").font(.system(size: 10)).foregroundColor(.soft), at: CGPoint(x: 0, y: 5), anchor: .leading)
-                ctx.draw(Text(width).font(.system(size: 13, weight: .semibold)).foregroundColor(far && on ? .asked : on ? .ink : .soft), at: CGPoint(x: 0, y: 20), anchor: .leading)
-                ctx.draw(Text("Stage").font(.system(size: 10)).foregroundColor(.soft), at: CGPoint(x: 300, y: 5), anchor: .trailing)
-                ctx.draw(Text(stage).font(.system(size: 13, weight: .semibold)).foregroundColor(on ? .ink : .soft), at: CGPoint(x: 300, y: 20), anchor: .trailing)
+            }
+        }.padding(14).frame(width: wide).background { Lights(calm: calm) }.tint(calm).accessibilityAction(.escape, close)
+    }
+
+    private func knobs(@ViewBuilder _ rows: () -> some View) -> some View { let r = rows(); return VStack(spacing: 10) { r }.modifier(Well()) }
+    private func knob(_ name: String, _ icon: String, _ v: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ text: (Double) -> String) -> some View {
+        HStack(spacing: 10) {
+            Glyph(kind: icon, color: .ink).frame(width: 21).modifier(Lens(side: 34))
+            VStack(spacing: 2) {
+                HStack { Text(name); Spacer(); Text(text(v.wrappedValue)).fontWeight(.semibold).monospacedDigit() }.accessibilityHidden(true)   // the slider says both
+                Slider(value: Binding(get: { v.wrappedValue }, set: { let n = ($0 / step).rounded() * step; if n != v.wrappedValue { v.wrappedValue = n } }), in: range)
+                    .tint(name == "Delay" && v.wrappedValue > 630 ? .orange : calm).accessibilityLabel(name).accessibilityValue(text(v.wrappedValue))
             }
         }
-        .aspectRatio(300.0 / 172, contentMode: .fit)
-        .accessibilityElement().accessibilityLabel("Where the sound sits")
     }
 }
 
-/// What reaches the other side through a resistor between left and right, and the level against the resistor for this source.
-private struct ResistorDrawing: View {
-    let res: Double, src: Double, on: Bool, calm: Color
+/// Where the drawing of a kind is: as large for each, on a frosted pane.
+private struct Shown: ViewModifier {
+    let name: String, value: String   // for VoiceOver
+    func body(content: Content) -> some View {
+        content.aspectRatio(2, contentMode: .fit).modifier(Well()).accessibilityElement(children: .ignore).accessibilityLabel(name).accessibilityValue(value)
+    }
+}
+
+/// A piece of a drawing, in one 300 wide.
+private struct Piece: Shape {
+    let path: Path, color: Color
+    init(_ path: Path, _ color: Color) { self.path = path; self.color = color }
+    init(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ color: Color) { self.init(Path(roundedRect: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h), cornerRadius: min(w, h) / 2), color) }   // around x and y
+    init(line: Path, _ w: Double, _ color: Color) { self.init(line.strokedPath(StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round)), color) }
+    /// Where the light falls on it, from above and the left, or with from: -1 where it comes out again.
+    func light(_ from: Double) -> Piece { Piece(path.subtracting(path.offsetBy(dx: from * 0.7, dy: from * 1.5)), color) }
+    func path(in rect: CGRect) -> Path { path.applying(CGAffineTransform(scaleX: rect.width / 300, y: rect.width / 300)) }
+}
+
+/// Pieces of coloured glass: a glow around them, the glass, their colour in it, and the light on it. The colour isn't the glass's tint, which macOS takes out while another app is in front.
+private struct Liquid: View {
+    let pieces: [Piece]
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        GeometryReader { geo in
-            let k = geo.size.width / 300, r = res, o = src, db = -20 * log10(1 + pow(10, r - o))
-            ZStack(alignment: .topLeading) {
-            Canvas { ctx, _ in
-                ctx.scaleBy(x: k, y: k)
-                let blue: Color = on ? calm : .soft
-                func text(_ t: String, _ x: Double, _ y: Double, size: CGFloat = 10, color: Color = .soft, weight: Font.Weight = .regular, anchor: UnitPoint = .leading) {
-                    ctx.draw(Text(t).font(.system(size: size, weight: weight)).foregroundColor(color), at: CGPoint(x: x, y: y), anchor: anchor)
-                }
-                func line(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ c: Color, _ w: CGFloat = 1, dash: [CGFloat] = [], opacity: Double = 1) {
-                    var p = Path(); p.move(to: CGPoint(x: x1, y: y1)); p.addLine(to: CGPoint(x: x2, y: y2))
-                    ctx.stroke(p, with: .color(c.opacity(opacity)), style: StrokeStyle(lineWidth: w, dash: dash))
-                }
-                text(db > -0.05 ? "0 dB" : "\u{2212}\(Int(abs(db).rounded())) dB", 0, 8, size: 13, color: on ? .ink : .soft, weight: .semibold)
-                text("each channel into the other", 0, 22)
-                let y1 = 46.0, y2 = 78.0, xl = 150.0, xr = 290.0, rx = 230.0
-                text("L", xl - 6, y1, anchor: .trailing); text("R", xl - 6, y2, anchor: .trailing)
-                for y in [y1, y2] {
-                    line(xl, y, xr, y, .ink, 1.5, opacity: 0.6)
-                    let box = Path(roundedRect: CGRect(x: xl, y: y - 5, width: 22, height: 10), cornerRadius: 5)
-                    ctx.fill(box, with: .color(.card)); ctx.stroke(box, with: .color(.soft))
-                }
-                text(ohms[Int(o)] ?? "", xl + 11, y1 - 11, size: 8, anchor: .center)
-                var zig = Path(); zig.move(to: CGPoint(x: rx, y: y1)); zig.addLine(to: CGPoint(x: rx, y: y1 + 6))
-                for i in 0..<6 { zig.addLine(to: CGPoint(x: rx + (i % 2 == 1 ? -5 : 5), y: y1 + 9 + Double(i) * 3.3)) }
-                zig.addLine(to: CGPoint(x: rx, y: y2 - 6)); zig.addLine(to: CGPoint(x: rx, y: y2))
-                ctx.stroke(zig, with: .color(blue), lineWidth: max(0.6, 3 - r * 0.4))
-                text(ohms[Int(r)] ?? "", rx + 10, (y1 + y2) / 2, color: blue)
-                for y in [y1, y2] { ctx.fill(Path(ellipseIn: CGRect(x: rx - 2.5, y: y - 2.5, width: 5, height: 5)), with: .color(blue)) }
-                var arrow = Path()
-                arrow.move(to: CGPoint(x: rx - 14, y: y1 + 4)); arrow.addQuadCurve(to: CGPoint(x: rx - 14, y: y2 - 4), control: CGPoint(x: rx - 22, y: (y1 + y2) / 2))
-                arrow.move(to: CGPoint(x: rx - 18, y: y2 - 9)); arrow.addLine(to: CGPoint(x: rx - 14, y: y2 - 4)); arrow.addLine(to: CGPoint(x: rx - 10, y: y2 - 9))
-                ctx.stroke(arrow, with: .color(blue.opacity(max(0.08, pow(10, db / 40)))), lineWidth: 1.5)
-                // Level against the resistor for this source: 1 Ω to 1 MΩ, 0 to -140 dB.
-                let gx0 = 26.0, gx1 = 296.0, gy0 = 104.0, gy1 = 176.0
-                let X = { (v: Double) in gx0 + v / 6 * (gx1 - gx0) }, Y = { (d: Double) in gy0 + min(1, -d / 140) * (gy1 - gy0) }
-                ctx.fill(Path(roundedRect: CGRect(x: gx0, y: gy0, width: gx1 - gx0, height: gy1 - gy0), cornerRadius: 10, style: .continuous), with: .color(.groove.opacity(0.4)))
-                for d in [0.0, -40, -80, -120] {
-                    if d < 0 { line(gx0, Y(d), gx1, Y(d), .groove, 0.7, opacity: 0.6) }
-                    text(d == 0 ? "0" : "\u{2212}\(Int(-d))", gx0 - 4, Y(d), size: 8, anchor: .trailing)
-                }
-                for v in [0, 2, 4, 6] { text(ohms[v] ?? "", X(Double(v)), gy1 + 9, size: 8, anchor: v == 6 ? .trailing : .center) }
-                ctx.fill(Path(roundedRect: CGRect(x: gx0, y: Y(0), width: gx1 - gx0, height: Y(-12) - Y(0)), cornerRadius: 3), with: .color(blue.opacity(0.12)))
-                text("crossfeed range", gx1 - 2, Y(-6), size: 8, color: blue, anchor: .trailing)
-                var c = Path()
-                for i in 0...60 {
-                    let pt = CGPoint(x: X(Double(i) / 10), y: Y(-20 * log10(1 + pow(10, Double(i) / 10 - o))))
-                    i == 0 ? c.move(to: pt) : c.addLine(to: pt)
-                }
-                ctx.stroke(c, with: .color(blue), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                line(X(r), gy0, X(r), gy1, blue, opacity: 0.35)
-            }
-            Circle().fill(on ? calm : .soft).overlay { Circle().strokeBorder(.white.opacity(0.8)) }.frame(width: 9 * k, height: 9 * k).position(x: (26 + r / 6 * 270) * k, y: (104 + min(1, -db / 140) * 72) * k)   // X(r), Y(db)
-            }
+        let dark = scheme == .dark
+        ZStack {
+            each { $0.fill($0.color) }.blur(radius: dark ? 9 : 3).opacity(dark ? 0.55 : 0.3).offset(y: dark ? 0 : 3)   // in the light it is the shadow of coloured glass
+            if #available(macOS 26, *) { GlassEffectContainer(spacing: 0) { each { Color.clear.glassEffect(.clear, in: $0) } } }
+            each { $0.fill($0.color.opacity(dark ? 0.8 : 0.7)) }
+            each { $0.light(1).fill(.white.opacity(0.6)) }
+            each { $0.light(-1).fill(.white.opacity(0.18)) }
         }
-        .aspectRatio(300.0 / 190.0, contentMode: .fit)
-        .accessibilityLabel("Resistor crossfeed: \(ohms[Int(res)] ?? "") from a \(ohms[Int(src)] ?? "") source")
+    }
+    private func each(@ViewBuilder _ one: @escaping (Piece) -> some View) -> some View { ZStack { ForEach(pieces.indices, id: \.self) { one(pieces[$0]) } } }
+}
+
+/// How tall the bars of sound are, side by side.
+private let sound: [Double] = [0.5, 0.8, 0.6, 1, 0.7, 0.9, 0.6]
+
+/// Where the sound sits: you at the front, the speakers, and the sound in layers behind them. Delay sets the width (through a 630 µs head), amount and cutoff how many layers: two for light, four for medium, six for strong. Mono: all of it, from the one speaker.
+private struct Stage: View {
+    let mode: String, db: Double, us: Double, hz: Double, on: Bool, calm: Color
+    private var mono: Bool { mode == "mono" }
+    private var e: Double { pow(min(1, pow(10, -(mono ? 0 : db) / 20) / 0.6), 0.7) }
+    private var angle: Double { asin(min(1, us / 630)) * 180 / .pi }
+    private var far: Bool { !mono && us > 630 }
+
+    var body: some View {
+        let stage = mono ? "one source, full depth" : e < 0.7 ? "opening up" : e < 0.95 ? "in front of you" : "wide and deep"
+        Liquid(pieces: pieces).modifier(Shown(name: "Where the sound sits", value: !on ? "Off" : mono ? stage : "\(Int(angle.rounded()))° to each side, \(stage)"))
+    }
+
+    private var pieces: [Piece] {
+        let tone: Color = on ? calm : .soft
+        let sinA: Double = sin(max(angle, 6) * .pi / 180), half: Double = mono ? 0 : 132 * sinA
+        let rows: Double = mono ? 6 : max(1, 6 * pow(e, 2.7) * (0.6 + 0.4 * min(1, 700 / hz)))   // the last one fades in
+        let bow: Double = mono ? 7 : 20 * pow(sinA, 1.3), step = 15.0
+        let front: Double = 122 - max(0, 122 - 18 - step * (rows - 1) - bow - 9) / 2   // a shallow stage is in the middle of its room; 9: the top of the deepest
+        var all = [Piece(150, front + 19, 13, 13, .soft)]   // you
+        for side in mono ? [0.0] : [-1.0, 1] { all.append(Piece(150 + side * half, front, 20, 10, far && on ? .asked : .ink.opacity(on ? 0.85 : 0.5))) }
+        for r in 0..<6 {
+            let t: Double = Double(r) / 5, seen: Double = min(1, (rows - Double(r) - 0.3) / 0.7), wide: Double = mono ? 42 + 20 * t : min(144, half * (1 + 0.15 * t)), y: Double = front - 18 - step * Double(r)
+            if seen <= 0 { break }
+            var p = Path(); p.move(to: CGPoint(x: 150 - wide, y: y)); p.addQuadCurve(to: CGPoint(x: 150 + wide, y: y), control: CGPoint(x: 150, y: y - 2 * bow))
+            all.append(Piece(line: p, 8, tone.opacity((1 - 0.65 * t) * seen)))
+        }
+        return all
+    }
+}
+
+/// The sound of one side, the resistor it has to go through, and what is left of it on the other side.
+private struct ResistorDrawing: View {
+    let below: Double, on: Bool, calm: Color
+    var body: some View {
+        let y = 65.0, level = below < 0.05 ? "0 dB" : "\u{2212}\(Int(below.rounded())) dB"
+        Liquid(pieces: pieces(y)).overlay {
+            Canvas { ctx, size in
+                let k = size.width / 300
+                for (t, x) in [("One side", 48.0), ("Resistor", 148), ("Other side \(level)", 246)] { ctx.draw(Text(t).font(.system(size: 10.5 * k)).foregroundColor(.soft), at: CGPoint(x: x * k, y: (y + 50) * k), anchor: .center) }
+            }
+        }.modifier(Shown(name: "What reaches the other side", value: on ? level : "Off"))
+    }
+
+    private func pieces(_ y: Double) -> [Piece] {
+        let tone: Color = on ? calm : .soft, left: Double = pow(10, -below / 40)   // half as tall at -12 dB; nothing but dots: silence
+        var all: [Piece] = []
+        for (i, tall) in sound.enumerated() {
+            all.append(Piece(12 + Double(i) * 12, y, 7, 70 * tall, tone))
+            all.append(Piece(216 + Double(i) * 12, y, 7, max(7, 70 * tall * left), tone.opacity(0.35 + 0.65 * left)))
+        }
+        var p = Path(); p.move(to: CGPoint(x: 98, y: y)); p.addLine(to: CGPoint(x: 112, y: y))
+        for i in 0..<6 { p.addLine(to: CGPoint(x: 118 + Double(i) * 11, y: y + (i % 2 == 0 ? -14 : 14))) }
+        p.addLine(to: CGPoint(x: 179, y: y)); p.addLine(to: CGPoint(x: 200, y: y))
+        p.move(to: CGPoint(x: 192, y: y - 8)); p.addLine(to: CGPoint(x: 200, y: y)); p.addLine(to: CGPoint(x: 192, y: y + 8))
+        all.append(Piece(line: p, 5, .ink.opacity(on ? 0.85 : 0.5)))
+        return all
     }
 }

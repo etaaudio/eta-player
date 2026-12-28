@@ -5,16 +5,22 @@ import Foundation
 
 /// Crossfeed, as in BAE. Each output has its own.
 struct Feed: Codable, Equatable {
-    var on = false, mode = "medium", db = 6.0, hz = 700.0, us = 280.0, res = 6.0, src = 0.0   // res, src: powers of ten, in ohms
-    static let modes = ["light", "medium", "strong", "mono", "resistor", "custom"]
+    var on = false, mode = "medium", db = 6.0, hz = 700.0, us = 280.0, res = 1.0, src = 1.0   // res, src: powers of ten, in ohms; at first 10 and 10, −6 dB as Medium
+    static let modes = ["light", "medium", "strong", "mono", "resistor"], presets = ["light": 9.5, "medium": 6, "strong": 4.5]
 
-    static func of(_ id: String) -> Feed { UserDefaults.standard.data(forKey: "crossfeed \(id)").flatMap { try? JSONDecoder().decode(Feed.self, from: $0) } ?? Feed() }
+    static func of(_ id: String) -> Feed {
+        var f = UserDefaults.standard.data(forKey: "crossfeed \(id)").flatMap { try? JSONDecoder().decode(Feed.self, from: $0) } ?? Feed()
+        if !modes.contains(f.mode) { f.mode = presets.min { abs($0.value - f.db) < abs($1.value - f.db) }!.key }   // Custom, of an earlier version: the nearest preset, with its own values
+        return f
+    }
     func keep(_ id: String) { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "crossfeed \(id)") }
 
     mutating func pick(_ m: String) {
         mode = m
-        if let d = ["light": 9.5, "medium": 6, "strong": 4.5][m] { (db, hz, us) = (d, 700, 280) }
+        if let d = Self.presets[m] { (db, hz, us) = (d, 700, 280) }
     }
+    /// A preset with values of one's own.
+    var adjusted: Bool { Self.presets[mode].map { (db, hz, us) != ($0, 700, 280) } ?? false }
     /// How far below the direct sound the other side is.
     var below: Double { mode == "mono" ? 0 : mode == "resistor" ? 20 * log10(1 + pow(10, res - src)) : db }
     var command: String {
