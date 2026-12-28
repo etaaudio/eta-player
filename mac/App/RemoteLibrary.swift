@@ -36,7 +36,7 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
         guard let a = album(id) else { return w.send(News(album: id, large: large)) }
         busy[me, default: 0] += 1
         Task {
-            let i = await large ? Cover.large(a.songs[0].url) : Cover.of(a.cover), t = i?.tiffRepresentation
+            let i = await large ? Cover.large(a.pictured) : Cover.of(a.cover), t = i?.tiffRepresentation
             w.send(News(picture: await Task.detached { t.flatMap(Remote.jpeg) }.value, album: id, large: large))
             if let n = busy[me] { busy[me] = n - 1 }
         }

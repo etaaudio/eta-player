@@ -15,6 +15,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Double-click on Genre or Format: by both | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
+| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | no |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
@@ -52,10 +53,13 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
+| Large covers are kept, too | yes | no |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
 | An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
