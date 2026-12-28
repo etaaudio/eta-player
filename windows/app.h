@@ -262,5 +262,6 @@ struct pane {
 int  pane_run(pane *p);                              /* until pane_close, whose result it returns; 0: a click beside it, or Esc */
 void pane_close(pane *p, int result);
 int  menu_at(HWND h, POINT p, const wchar_t *const *items, const int *ids, int n);
+bool pane_open(void);
 
 #endif

@@ -1117,8 +1117,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_SHELF: covers_news((news *)lp); redraw(); return 0;
     case WM_APP_DOING: covers_doing((wchar_t *)lp); redraw(); return 0;
     case WM_APP_RELEASE: update_answer(lp); redraw(); return 0;
-    case WM_APP_OUTS: panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
-    case WM_APP_RATES: panel_rates((unsigned)wp); redraw(); return 0;
+    case WM_APP_OUTS: if (!pane_open()) panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
+    case WM_APP_RATES: if (!pane_open()) panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:
         if (lp && (!*(char *)lp || (out_here && still_so((LONG)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
             static double told;
@@ -1131,7 +1131,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         free((char *)lp);
         return 0;
-    case WM_APP_NETS: panel_nets((char *)lp); redraw(); return 0;
+    case WM_APP_NETS: if (pane_open()) free((char *)lp); else panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
         if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();

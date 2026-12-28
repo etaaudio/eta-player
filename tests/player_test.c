@@ -147,6 +147,11 @@ static void receiver(void)
     press(MAIN, L"Receiver"); press(MAIN, L"Allow Delta"); UNTIL(asked(from, "rx pair dd"));   /* the status goes on listing it, as when the receiver is slow */
     check(UNTIL(!there(MAIN, L"Allow Delta")), "a computer that was allowed to pair doesn't go on asking");
     says(asks, "");
+    press(MAIN, L"Play To"); press(MAIN, L"Play To");
+    bool opens = UNTIL(there(MENU, L"Alpha"));
+    Sleep(300);   /* a second one would be there by now */
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
+    check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
     press(MAIN, L"Close the settings");
 }
 static void quick_clicks(void)
