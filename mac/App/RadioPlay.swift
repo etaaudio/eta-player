@@ -27,18 +27,24 @@ extension Player {
         guard asked == mine else { return }   // something else plays meanwhile
         switch n {
         case .ready(let format): begin(s, mine, format)
-        case .title(let t):
-            let of = { (old: Track) in Track(s, format: old.format, song: t) }
-            if let old = starting { starting = of(old) }
-            if queue.first?.station == s { queue = [of(queue[0])]; objectWillChange.send() }
+        case .title(let t): change(s) { Track($0.station!, format: $0.format, song: t) }
+        case .kbits(let k):
+            Stations.shared.real(s.id, k)
+            change(s) { old in var new = old; new.station!.real(s.id, k); return new }
         case .lost, .back: waiting = n == .lost
         case .over(let why):
             if let why { message = "\(s.name): \(why)"; stop() }
         }
     }
 
+    private func change(_ s: Station, _ f: (Track) -> Track) {
+        if let old = starting, old.station?.id == s.id { starting = f(old) }
+        if let old = queue.first, old.station?.id == s.id { queue = [f(old)]; objectWillChange.send() }
+    }
+
     private func begin(_ s: Station, _ mine: Int, _ format: String) {
         guard let radio, let t = starting else { return }
+        let s = t.station ?? s   // with its bitrate by now
         starting = Track(s, format: format, song: t.title == s.name ? "" : t.title)
         Directory.played(s)
         let send = send, moving = moving, here = here
