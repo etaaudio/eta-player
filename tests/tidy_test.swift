@@ -28,6 +28,10 @@ typealias ReleaseDates = ArtPicker
             write*) printf 'wrote\t2\ndone\twrite\n';;
             undo*) if [ -e 'ROOT/../whole' ]; then printf 'undone\t5\ndone\tundo\n'; else printf 'at\tmoved\t1\t5\n'; fi;;
             stop) printf 'failed\tundo\tstopped\n';;
+            key*) sleep 0.4; printf 'failed\tkey\tno-key\n';;
+            try*right) printf 'done\ttry\n';;
+            try*wrong) printf 'failed\ttry\tkey-refused\n';;
+            try*) exit;;
             esac
         done
         """#.replacingOccurrences(of: "ROOT", with: root).write(to: exe, atomically: true, encoding: .utf8)
@@ -68,5 +72,15 @@ typealias ReleaseDates = ArtPicker
         FileManager.default.createFile(atPath: dir.appendingPathComponent("whole").path, contents: nil)
         u.undo(); try await wait("a whole undo") { u.state == .idle }
         check(u.head == "Undone" && u.count == "5 files moved back" && told.count == 5, "says so: \(u.head), \(u.count)")
+
+        // The Discogs key stays in its field until ETA Meta has answered.
+        let k = tidy(nil)
+        func save(_ s: String) async throws { k.typed = s; k.saveKey(); try await wait("an answer") { k.key != .asking } }
+        k.openKey(); k.typed = "right"; k.saveKey(); check(k.key == .asking && k.typed == "right", "Save while it still looks for the old key: the new one stays")
+        try await wait("there was no old one") { k.key == .none }; check(k.typed == "right", "and is still there then")
+        try await save("ends"); check(k.key == .failed && k.typed == "ends", "ETA Meta ended: Save can be pressed again")
+        try await save("wrong"); check(k.key == .refused && k.typed.isEmpty, "refused: the field is free for another one")
+        try await save(" right\n"); check(k.key == .good && k.typed.isEmpty, "saved: it leaves the field")
+        k.typed = "right"; k.closeKey(); check(k.typed.isEmpty, "Back takes it out, too")
     }
 }

@@ -43,6 +43,7 @@ import SwiftUI
     @Published private(set) var key = Key.none
     @Published private(set) var keyPage = false
     @Published private(set) var keyThere = false
+    @Published var typed = ""                   // the key, in its field until ETA Meta has answered
     var written: ([String]) -> Void = { _ in }  // the library has to look again: files have moved, and songs or covers in these folders were written to
 
     private let exe: URL, settings: UserDefaults
@@ -153,8 +154,8 @@ import SwiftUI
     // MARK: the key for Discogs. It is only ever in its field, and on its way to ETA Meta, which keeps it
 
     func openKey() { guard online, state == .idle, eng == nil else { return }; keyPage = true; keyThere = false; askKey(.look) }
-    func closeKey() { guard keyPage else { return }; stopEngine(); keyPage = false }
-    func saveKey(_ k: String) { let k = k.trimmingCharacters(in: .whitespacesAndNewlines); if !k.isEmpty { askKey(.tryIt, k) } }
+    func closeKey() { guard keyPage else { return }; stopEngine(); keyPage = false; typed = "" }
+    func saveKey() { let k = typed.trimmingCharacters(in: .whitespacesAndNewlines); if !k.isEmpty { askKey(.tryIt, k) } }
     func removeKey() { if keyThere { askKey(.remove) } }
     private func askKey(_ a: Asked, _ k: String = "") {
         guard eng == nil else { return }
@@ -173,6 +174,7 @@ import SwiftUI
         else if why == "no-key" { keyThere = false; key = .none }
         else if ok || why == "busy" { keyThere = true; key = !ok ? .unsure : asked == .tryIt ? .good : .kept }
         else { key = .failed }
+        if asked == .tryIt, key != .failed { typed = "" }
     }
 
     // MARK: the engine
@@ -422,7 +424,6 @@ struct TidyView: View {
     @ObservedObject var t: Tidy
     let folders: [String]           // the library's
     @State private var sure = false // undo?
-    @State private var typed = ""   // the key, while it is typed
     @FocusState private var inKey: Bool
     @Environment(\.colorScheme) private var scheme
     private let ground: AnyView   // the player's colour
@@ -616,12 +617,12 @@ struct TidyView: View {
             Text("1.  Sign in at Discogs and press “Generate new token”.").fontWeight(.medium).padding(.top, 10)
             Button("Open discogs.com") { NSWorkspace.shared.open(URL(string: "https://www.discogs.com/settings/developers")!) }.buttonStyle(Filled())
             Text("2.  Copy the token and paste it here.").fontWeight(.medium).padding(.top, 10)
-            SecureField("Token", text: $typed).modifier(Paled()).focused($inKey).onSubmit(save)
+            SecureField("Token", text: $t.typed).modifier(Paled()).focused($inKey).onSubmit { t.saveKey() }
             HStack {
-                Button("Save", action: save).buttonStyle(Filled(main: true))
+                Button("Save") { t.saveKey() }.buttonStyle(Filled(main: true)).disabled(t.key == .asking)
                 if t.keyThere { Button("Remove Key") { t.removeKey() }.buttonStyle(Filled()) }
                 Spacer()
-                Button("Back") { typed = ""; t.closeKey() }.buttonStyle(Filled()).keyboardShortcut(.cancelAction)
+                Button("Back") { t.closeKey() }.buttonStyle(Filled()).keyboardShortcut(.cancelAction)
             }
             .controlSize(.large)
             Text(says).fontWeight(.medium).foregroundStyle(t.key == .refused || t.key == .failed ? AnyShapeStyle(warning) : AnyShapeStyle(.primary)).padding(.top, 6)
@@ -629,9 +630,8 @@ struct TidyView: View {
             DiscogsNotice()
         }
         .frame(maxWidth: 460, alignment: .leading)
-        .onAppear { inKey = true }.onDisappear { typed = "" }
+        .onAppear { inKey = true }
     }
-    private func save() { t.saveKey(typed); typed = "" }
 }
 
 /// What opens it, in the player's menu of folders: a section of its own, with the CD as an outline. Not there without ETA Meta.
