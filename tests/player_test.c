@@ -231,7 +231,7 @@ int main(int argc, char **argv)
     WSAStartup(MAKEWORD(2, 2), &w);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     SOCKET l = socket(AF_UNIX, SOCK_STREAM, 0);
-    snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", dir);
+    if (snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", dir) >= (int)sizeof a.sun_path) { printf("too long for a socket: %s\n", dir); return 2; }
     if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 8)) { printf("no socket at %s: %d\n", a.sun_path, WSAGetLastError()); return 2; }
     CreateThread(NULL, 0, eta_send, (void *)l, 0, NULL);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
