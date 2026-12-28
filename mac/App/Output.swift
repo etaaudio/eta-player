@@ -80,6 +80,7 @@ final class Here: @unchecked Sendable {
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
             if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
             if fresh, let out, Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
+            if fresh, !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
             if fresh, Self.precise { _ = talk("play modulator 7", 10_000) }
             if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
@@ -89,6 +90,9 @@ final class Here: @unchecked Sendable {
 
     /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
     func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
+
+    /// Long DSD songs that don't fit in memory load while they play.
+    func queue(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "album queue"); _ = talk("play album-queue \(on ? "on" : "off")") } }
 
     /// The sample rates an output says it has, of those the converter knows.
     static func rates(_ id: String) -> [Int] {

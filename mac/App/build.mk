@@ -27,7 +27,7 @@ OUTC := $(CC) -std=gnu11 -O2 -g -Wall -Wextra -target $(ARCH)-apple-macos14.0 -I
 	$(addprefix -I../eta-sender/eta-protocol/third_party/,monocypher sha-2)
 OUTSRC := App/OutputFiles.c $(SENDER)/Daemon/decode.c $(addprefix ../eta-sender/eta-protocol/common/,eta_decode.c eta_flac.c eta_format.c eta_proto.c)
 OUTPLAYER := ../eta-sender/linux/eta-send/player.c
-OUTNAMES := $(foreach f,open read seek close set_dop set_pcm,-Deta_dec_$f=out_dec_$f) -DSYS_setfsuid=0 -DSYS_setfsgid=0 -Wno-deprecated-declarations -Wno-pointer-sign
+OUTNAMES := $(foreach f,open open_part ready read seek close set_dop set_pcm,-Deta_dec_$f=out_dec_$f) -DSYS_setfsuid=0 -DSYS_setfsgid=0 -Wno-deprecated-declarations -Wno-pointer-sign
 
 app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	rm -rf "$(APP)" && mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/Install"

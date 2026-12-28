@@ -166,6 +166,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(p.busy, "an album that is still being read can be stopped"); p.stop(); check(!p.busy, "and is, at once"); p.message = nil
             await Task.detached { release(pipe.path) }.value; try await wait("an album from the NAS is read") { p.loading == 0 }
             check(p.message == nil && !p.busy && s.log == ["stop"], "it doesn't start after a Stop") }   // it can't be played: play(row:) would say so
+        do { let (p, s) = try await clicked(); s.sending = 0.2; p.play(row: 2); p.play(row: 2); try await pause(0.1); p.play(row: 2); try await pause(0.8)
+            check(s.log == ["start 2"] && p.playing?.id == p.tracks[2].id, "a double or triple click starts a song once: \(s.log)") }
+        do { let (p, _) = try await clicked(), n = p.tracks.count, two = [a, c].map { URL(fileURLWithPath: $0) }; p.play(album: two, from: 1); p.play(album: two, from: 1)
+            try await wait("both clicks' albums are read") { p.loading == 0 }; check(p.tracks.count == n + 2, "an album clicked twice joins the playlist once") }
         do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }
         UserDefaults.standard.removeObject(forKey: "playlist")
 
@@ -276,7 +280,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let chosen = ["modes dither", "modes dsd", "modes dsd x", "rates"]
         for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
         var asks = Set<String>()
-        away.ask = { if $0 != "status", $0 != "peers", $0 != "interfaces" { asks.insert($0) }; return ["ok": true] }
+        let one = NSLock()   // each command comes on a thread of its own
+        away.ask = { c in if c != "status", c != "peers", c != "interfaces" { one.withLock { _ = asks.insert(c) } }; return ["ok": true] }
         away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]
         let cross = Crossfeed.shared
         check(!cross.modes(away), "the modes are off at first")
