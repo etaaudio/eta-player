@@ -28,7 +28,7 @@ static view V;
 static HWND tips;
 static HICON icon_small;
 static UINT taskbar_created;
-static int cap_tracks, anchor_row = -1, queue[200], nqueue;   /* queue: the rows eta-send's queue came from; -1: removed */
+static int cap_tracks, anchor_row = -1, key_row, queue[200], nqueue;   /* key_row: where the arrow keys go on from; queue: the rows eta-send's queue came from; -1: removed */
 static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
 static double stopped_at = -9, stop_until;
 static bool awaited;   /* a song was asked for, and no status since says what became of it */
@@ -805,6 +805,7 @@ static void pick_row(int i)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (i < 0 || i >= ntracks) return;
+    key_row = i;
     if (stopped_row >= 0) stopped_row = i;
     if (shift && anchor_row >= 0) { int a = anchor_row < i ? anchor_row : i, z = anchor_row < i ? i : anchor_row; for (int k = 0; k < ntracks; k++) picked[k] = k >= a && k <= z; }
     else if (ctrl) { picked[i] = !picked[i]; anchor_row = i; }
@@ -814,7 +815,8 @@ static void pick_row(int i)
 static void row_menu(int i)
 {
     if (i < 0 || i >= ntracks) return;
-    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; if (stopped_row >= 0) stopped_row = i; redraw(); }
+    key_row = anchor_row = i;
+    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; if (stopped_row >= 0) stopped_row = i; redraw(); }
     const wchar_t *const t[] = { L"Play", L"Remove from Playlist\tDel" };
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r == 1) play_row(i); else if (r == 2) remove_rows(gone_picked, NULL);
@@ -899,7 +901,7 @@ static void mouse(UINT msg, LPARAM lp)
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
-        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else if (stopped_row >= 0) stopped_row = arg; }
+        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else { key_row = anchor_row = arg; if (stopped_row >= 0) stopped_row = arg; } }
         else if (id) drag(v, PRESS, x, y);
         redraw();
         break;
@@ -959,7 +961,7 @@ bool tab_key(view *v, WPARAM key)
         return true;
     }
     spot *s = v->ring && v->focus_id ? find(v, v->focus_id, v->focus_arg) : NULL;
-    if (!s) return v->ring && v->focus_id == P_STOP && key == VK_RETURN;   /* it went: another Enter plays nothing */
+    if (!s) return v->ring && v->focus_id && (v->focus_id < ID_COVERS || v->focus_id >= ID_PANEL) && key == VK_RETURN;   /* it went: another Enter plays nothing. For the covers Enter means the one in front */
     if (key == VK_ESCAPE) { v->ring = false; v->focus_id = 0; redraw(); return true; }
     int step = key == VK_RIGHT || key == VK_UP ? 1 : key == VK_LEFT || key == VK_DOWN ? -1 : 0;
     if (s->role == ROLE_RADIO && (key == VK_LEFT || key == VK_RIGHT) && covers_turn(v, s->id, step)) return true;
@@ -983,7 +985,6 @@ static void to_row(int i)
     if (y < scroll) scroll = y; else if (y + row_height() > scroll + see) scroll = y + row_height() - see;
     V.focus_id = P_ROW; V.focus_arg = i; V.ring = false;
 }
-static int key_row = 0;
 static bool key(WPARAM k)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
