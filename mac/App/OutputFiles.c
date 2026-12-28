@@ -1,6 +1,7 @@
 /* eta-send's player (player.c) with the Mac's decoder: Apple's own, as etad has it, so that ALAC, AAC and MP3 play here too.
  * build.mk gives player.c these names in place of eta_dec_*. SPDX-License-Identifier: MIT */
 #include "etad.h"
+#include "../../windows/lossy.h"
 #include "eta_decode.h"
 #include <fcntl.h>
 #include <stdlib.h>
@@ -71,8 +72,12 @@ eta_dec *out_dec_open(uint8_t *ram, size_t size, eta_phys *phys, uint32_t *rate,
         pipe[size - 9] = 0;
         free(ram);
         d = dec_open(station(pipe), &p, rate, frames, err, NULL);
-    } else d = dec_open_mem(ram, size, &p, rate, frames, err);
-    _Static_assert((int)ETA_SHM_PHYS_S24_3 == (int)ETA_PHYS_S24_3 && (int)ETA_SHM_PHYS_S32 == (int)ETA_PHYS_S32 && (int)ETA_SHM_PHYS_DSD32 == (int)ETA_PHYS_DSD32, "the same numbers");
+    } else {
+        bool pcm = size > 12 && (!memcmp(ram, "RIFF", 4) || !memcmp(ram, "RF64", 4) || !memcmp(ram, "FORM", 4) || !memcmp(ram, "caff", 4));   /* not exact, and yet not lossy: float */
+        d = dec_open_mem(ram, size, &p, rate, frames, err);
+        if (d && !pcm && !dec_exact(d) && p == ETA_SHM_PHYS_S24_3 && lossy_add(d)) p = ETA_SHM_PHYS_S24_4;
+    }
+    _Static_assert((int)ETA_SHM_PHYS_S24_3 == (int)ETA_PHYS_S24_3 && (int)ETA_SHM_PHYS_S24_4 == (int)ETA_PHYS_S24_4 && (int)ETA_SHM_PHYS_S32 == (int)ETA_PHYS_S32 && (int)ETA_SHM_PHYS_DSD32 == (int)ETA_PHYS_DSD32, "the same numbers");
     if (d) *phys = (eta_phys)p;
     return (eta_dec *)d;
 }
@@ -87,6 +92,12 @@ eta_dec *out_dec_open_part(int fd, eta_phys *phys, uint32_t *rate, uint64_t *fra
 uint32_t out_dec_ready(eta_dec *d) { return dec_ready((dec *)d); }
 void out_dec_set_dop(eta_dec *d) { dec_set_dop((dec *)d); }
 bool out_dec_set_pcm(eta_dec *d, eta_phys phys, uint32_t rate, bool dither) { return dec_set_pcm((dec *)d, phys, rate, dither); }
-uint32_t out_dec_read(eta_dec *d, uint8_t *out, uint32_t frames) { out_exact = dec_exact((dec *)d); return dec_read((dec *)d, out, frames); }
+uint32_t out_dec_read(eta_dec *d, uint8_t *out, uint32_t frames)
+{
+    out_exact = dec_exact((dec *)d);
+    uint32_t n = dec_read((dec *)d, out, frames);
+    if (lossy_is(d)) lossy_widen(out, n);
+    return n;
+}
 int out_dec_seek(eta_dec *d, uint64_t frame) { return dec_seek((dec *)d, frame); }
-void out_dec_close(eta_dec *d) { dec_close((dec *)d); }
+void out_dec_close(eta_dec *d) { lossy_gone(d); dec_close((dec *)d); }

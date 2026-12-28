@@ -225,10 +225,16 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         UserDefaults.standard.removeObject(forKey: "rates")
         var f = Feed(); f.on = true; f.pick("strong"); f.keep("x")
         check(Feed.of("x") == f && !Feed.of("y").on && f.command == "play feed 4.500 700 280", "crossfeed is remembered for its own output: \(f.command)")
-        f.hz = 900; f.keep("x"); check(Feed.of("x").mode == "strong" && Feed.of("x").adjusted && f.command == "play feed 4.500 900 280", "a preset keeps its name with values of one's own: \(f.command)")
-        f.mode = "custom"; f.db = 9; f.keep("x"); f = Feed.of("x"); check(f.mode == "light" && f.command == "play feed 9.000 900 280", "Custom of an earlier version: the nearest preset, sounding the same: \(f.mode) \(f.command)")
+        f.hz = 900; f.keep("x"); f = Feed.of("x"); check(f.mode == "custom" && f.command == "play feed 4.500 900 280", "a preset with values of one's own, of an earlier version, is Custom: \(f.mode) \(f.command)")
+        f.pick("low"); f.keep("x"); f = Feed.of("x"); check(f.shown == "low" && f.command == "play feed 9.500 700 280", "Low: \(f.command)")
+        f.pick("custom"); check(f.command == "play feed 4.500 900 280", "Custom comes back with its own values: \(f.command)")
+        f.on = false; check(f.shown == "off" && f.mode == "custom" && f.command == "play feed off", "Off keeps the mode"); f.on = true
+        for (old, now) in [("light", "low"), ("mono", "medium")] {   // as an earlier version kept them, without own
+            UserDefaults.standard.set(Data(#"{"on":true,"mode":"\#(old)","db":\#(old == "light" ? 9.5 : 6),"hz":700,"us":280,"res":1,"src":1}"#.utf8), forKey: "crossfeed x")
+            let was = Feed.of("x"); check(was.on && was.mode == now, "\(old) of an earlier version: \(was.mode)")
+        }
         f.pick("strong"); f.keep("x")
-        f.mode = "mono"; check(f.command == "play feed 0.000 0 0", "mono"); f.mode = "resistor"; check(f.command == "play feed 6.021 0 0", "a resistor at first: \(f.command)"); f.res = 6; f.src = 0; check(f.command == "play feed 120.000 0 0", "a resistor of 1 MΩ behind 1 Ω: \(f.command)")
+        f.mode = "resistor"; check(f.command == "play feed 6.021 0 0", "a resistor at first: \(f.command)"); f.res = 6; f.src = 0; check(f.command == "play feed 120.000 0 0", "a resistor of 1 MΩ behind 1 Ω: \(f.command)")
         h.choose(.init(id: "x", name: "My DAC"))
         try "".write(toFile: told, atomically: true, encoding: .utf8)
         _ = h.play([URL(fileURLWithPath: a)], start: 0)

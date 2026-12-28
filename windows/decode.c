@@ -7,9 +7,11 @@
  * ALAC comes out bit-exact (16- and 24-bit samples survive float); MP3, AAC and WMA are lossy, and the
  * window says so. ponytail: skipping ahead faster than the decoder (about 1 s a track) skips a track. */
 #include "app.h"
+#include "lossy.h"
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <propsys.h>
 #include <propvarutil.h>
 
 static CRITICAL_SECTION dec_mu, dec_one;   /* dec_one: one decode at a time, none twice */
@@ -76,7 +78,16 @@ static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LON
     bool ok = false;
     uint64_t frames = 0;
     UINT32 rate = 0, ch = 0;
+    bool exact = false;   /* not lossy: ALAC, WMA Lossless, FLAC, PCM, float */
     if (FAILED(MFCreateSourceReaderFromURL(src, NULL, &r))) return false;
+    if (SUCCEEDED(IMFSourceReader_GetNativeMediaType(r, S, 0, &t))) {
+        GUID is = { 0 };
+        IMFMediaType_GetGUID(t, &MF_MT_SUBTYPE, &is);
+        exact = is.Data1 == 0x6C61 || is.Data1 == 0x616C6163 || is.Data1 == 0x664C6143 /* "alac" and "fLaC", as MP4 has them */ || is.Data1 == 0x163 || is.Data1 == 0xF1AC || is.Data1 == 1 || is.Data1 == 3;
+        if (!gen) printf("%08lx %s\n", (unsigned long)is.Data1, exact ? "lossless" : "lossy");   /* --decode */
+        IMFMediaType_Release(t);
+    }
+    t = NULL;
     if (FAILED(MFCreateMediaType(&t))) goto out;
     IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
     IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, &MFAudioFormat_Float);
@@ -119,8 +130,9 @@ static bool mf_decode(const wchar_t *src, const wchar_t *dst, const volatile LON
         if (flags & MF_SOURCE_READERF_ERROR) break;
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { ok = frames > 0; break; }
     }
+    if (ok && !exact) ok = fwrite(LOSSY_MARK, 1, 8, f) == 8;   /* output.c plays it at four times its rate */
     if (ok) {   /* the header, now the length is known: PCM, 2 channels, 24-bit */
-        uint32_t data = (uint32_t)(frames * 6), v[] = { 36 + data, 16, 1 | 2 << 16, rate, rate * 6, 6 | 24 << 16, data };
+        uint32_t data = (uint32_t)(frames * 6), v[] = { 36 + data + (exact ? 0 : 8), 16, 1 | 2 << 16, rate, rate * 6, 6 | 24 << 16, data };
         memcpy(h, "RIFF", 4); memcpy(h + 4, &v[0], 4); memcpy(h + 8, "WAVEfmt ", 8); memcpy(h + 16, &v[1], 20);
         memcpy(h + 36, "data", 4); memcpy(h + 40, &v[6], 4);
         ok = !fseek(f, 0, SEEK_SET) && fwrite(h, 1, sizeof h, f) == sizeof h && !ferror(f);
@@ -256,6 +268,80 @@ int decode_check(const wchar_t *from, const wchar_t *to)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     return mf_decode(from, to, NULL, 0) ? 0 : 1;
+}
+
+/* ---- what Windows knows of a file ---- */
+
+/* PKEY_...: their names are only in some versions of MinGW's libraries. */
+#define MUSIC { 0x56A3372E, 0xCE9C, 0x11D2, { 0x9F, 0x0E, 0x00, 0x60, 0x97, 0xC6, 0x86, 0xF6 } }
+static const PROPERTYKEY TITLE = { { 0xF29F85E0, 0x4FF9, 0x1068, { 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9 } }, 2 }, ARTIST = { MUSIC, 2 }, ALBUM = { MUSIC, 4 }, YEAR = { MUSIC, 5 }, TRACK = { MUSIC, 7 }, GENRE = { MUSIC, 11 },
+    ALBUM_ARTIST = { MUSIC, 13 }, COMPOSER = { { 0x64440492, 0x4C8B, 0x11D1, { 0x8B, 0x70, 0x08, 0x00, 0x36, 0xB1, 0x1A, 0x03 } }, 19 }, TEMPO = { MUSIC, 35 };
+#undef MUSIC
+/* Several values stand as "Jazz; Fusion". Without tabs and line breaks: library.txt has one line for each song. False: it has none. */
+static bool property(IPropertyStore *p, const PROPERTYKEY *k, char *out, size_t cap)
+{
+    PROPVARIANT v = { 0 };
+    wchar_t w[500] = L"";
+    out[0] = 0;
+    if (FAILED(IPropertyStore_GetValue(p, k, &v))) return false;
+    if (v.vt == VT_LPWSTR && v.pwszVal) swprintf(w, N(w), L"%.490ls", v.pwszVal);
+    else if (v.vt == VT_UI4) swprintf(w, N(w), L"%lu", v.ulVal);
+    else if (v.vt == (VT_VECTOR | VT_LPWSTR)) for (ULONG i = 0; i < v.calpwstr.cElems; i++) {
+        size_t n = wcslen(w), l = wcslen(v.calpwstr.pElems[i]);
+        if (n + l + 3 > N(w)) break;
+        bool twice = false;   /* a file may have the artist in two places */
+        for (ULONG k = 0; k < i; k++) twice |= !wcscmp(v.calpwstr.pElems[k], v.calpwstr.pElems[i]);
+        if (twice) continue;
+        swprintf(w + n, N(w) - n, L"%ls%ls", n ? L"; " : L"", v.calpwstr.pElems[i]);
+    }
+    PropVariantClear(&v);
+    wchar_t *s = w, *e = w + wcslen(w);
+    for (wchar_t *c = w; *c; c++) if (*c < L' ') *c = L' ';
+    while (*s == L' ') s++;
+    while (e > s && e[-1] == L' ') *--e = 0;
+    return *utf8(s, out, cap);
+}
+static void fill_in(IPropertyStore *p, const PROPERTYKEY *k, char **to) { char u[1600]; if (!*to && property(p, k, u, sizeof u)) *to = _strdup(u); }
+
+/* For what eta_tags_read can't read, as WMA and AAC: format, length and the tags that are missing. False: Windows can't read it either. */
+bool ask_windows(const char *path, tags *t)
+{
+    static const struct { const GUID *is; const char *kind; bool lossless; } KINDS[] = { { &MFAudioFormat_MP3, "MP3", false }, { &MFAudioFormat_AAC, "AAC", false }, { &MFAudioFormat_WMAudioV8, "WMA", false },
+        { &MFAudioFormat_WMAudioV9, "WMA", false }, { &MFAudioFormat_WMAudio_Lossless, "WMA", true }, { &MFAudioFormat_ALAC, "ALAC", true }, { &MFAudioFormat_FLAC, "FLAC", true } };
+    const DWORD S = (DWORD)MF_SOURCE_READER_FIRST_AUDIO_STREAM, ALL = (DWORD)MF_SOURCE_READER_MEDIASOURCE;
+    wchar_t w[LONG_PATH];
+    IMFSourceReader *r = NULL;
+    IMFMediaType *m = NULL;
+    IPropertyStore *p = NULL;
+    PROPVARIANT v = { 0 };
+    GUID is;
+    UINT32 rate = 0, ch = 0, bits = 0;
+    HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(MFCreateSourceReaderFromURL(wide(path, w, N(w)), NULL, &r))) goto out;
+    if (SUCCEEDED(IMFSourceReader_GetNativeMediaType(r, S, 0, &m))) {
+        IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+        IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_NUM_CHANNELS, &ch);
+        IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
+        if (rate && SUCCEEDED(IMFMediaType_GetGUID(m, &MF_MT_SUBTYPE, &is)))
+            for (size_t i = 0; i < N(KINDS); i++) if (IsEqualGUID(&is, KINDS[i].is)) { strcpy(t->f.kind, KINDS[i].kind); t->f.bits = KINDS[i].lossless ? (int)bits : 0; }
+        IMFMediaType_Release(m);
+    }
+    if (!rate) goto out;
+    t->f.rate = (int)rate; t->f.channels = (int)ch;
+    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(r, ALL, &MF_PD_DURATION, &v)) && v.vt == VT_UI8) t->seconds = (double)v.uhVal.QuadPart / 1e7;
+    PropVariantClear(&v);
+    if (SUCCEEDED(IMFSourceReader_GetServiceForStream(r, ALL, &MF_PROPERTY_HANDLER_SERVICE, &IID_IPropertyStore, (void **)&p)) && p) {
+        char u[1600];
+        fill_in(p, &TITLE, &t->title); fill_in(p, &ARTIST, &t->artist); fill_in(p, &ALBUM, &t->album); fill_in(p, &ALBUM_ARTIST, &t->album_artist); fill_in(p, &GENRE, &t->genre); fill_in(p, &COMPOSER, &t->composer);
+        if (!t->year && property(p, &YEAR, u, sizeof u)) { int d = eta_date(u); t->year = d / 10000; t->day = d % 10000; }
+        if (!t->track && property(p, &TRACK, u, sizeof u)) t->track = atoi(u);
+        if (!t->bpm && property(p, &TEMPO, u, sizeof u)) { double b = atof(u); if (b >= 20 && b <= 400) t->bpm = b; }
+        IPropertyStore_Release(p);
+    }
+out:
+    if (r) IMFSourceReader_Release(r);
+    if (SUCCEEDED(com)) CoUninitialize();
+    return rate > 0;
 }
 
 /* Reads the part of the file with that minute, only so that Windows has it in memory: one file after the other, in one go, so that a hard disk need not jump between the songs that are heard side by side. */

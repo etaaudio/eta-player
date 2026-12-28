@@ -107,10 +107,11 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
-int out_feed(void);                                  /* its crossfeed, as in BAE: 0 off, else 1 to 5: light, medium, strong, mono, custom; below 0: off, and which it was */
+int out_feed(void);                                  /* its crossfeed, as in BAE: 1 low, 2 medium, 3 strong, 5 custom, 6 resistor; below 0: off, and which it was */
 void out_set_feed(int f);
-int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds */
-void out_set_feed_value(int i, int v);               /* and makes it custom */
+int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3, 4: the resistor and the source, powers of ten in ohms */
+void out_set_feed_value(int i, int v);               /* 0 to 2 make it custom */
+double out_feed_below(void);                         /* dB, the resistor's too */
 const char *out_feed_words(void);                    /* the command for it */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
@@ -130,6 +131,7 @@ bool plays_as(const char *path, const char *name);   /* name: the "track" of eta
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
 void play_files(const char *const *paths, int n, int start);
 int  decode_check(const wchar_t *from, const wchar_t *to);
+bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
 
 /* ---- scan.c ---- */
@@ -177,6 +179,7 @@ void covers_show_playing(void);                      /* its album by itself, wit
 void covers_sort(void);
 ink covers_floor(void);
 void search_open(bool on);
+bool search_holds(int id);                           /* a part of the open search: a click on anything else closes it */
 float search_place(float right, float edge);        /* how far its glass goes to the left now; edge: what stands there ends there */
 void search_draw(view *v, float right, float top, int id);   /* that glass, or only its icon */
 void results_draw(view *v, float right, float top);  /* what hangs below it while it is open */
@@ -241,7 +244,10 @@ bool rx_file(const char *path);                     /* a dropped update file; fa
 LRESULT access_object(view *v, WPARAM wp, LPARAM lp);
 void access_focus(view *v);
 /* ---- stage.c ---- */
-void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on);
+void stage_draw(view *v, box b, double db, double hz, double us, bool on);
+void resistor_draw(view *v, box b, double below, bool on);
+typedef enum { G_OFF, G_LOW, G_MEDIUM, G_STRONG, G_CUSTOM = 5, G_RESISTOR, G_AMOUNT, G_CUTOFF, G_DELAY, G_SOURCE } glyph;   /* the modes as out_feed has them */
+void glyph_draw(view *v, float x, float y, float w, glyph kind, ink c);   /* in the middle of it */
 
 /* ---- glass.c ---- */
 typedef struct pane pane;

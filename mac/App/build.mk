@@ -19,7 +19,7 @@ LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
 # "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
-TIDY := App/Tidy.swift App/CoverCopy.swift App/ArtPicker.swift App/AlbumInside.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift
+TIDY := App/Tidy.swift App/CoverCopy.swift App/ArtPicker.swift App/AlbumInside.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift App/OddNumbers.swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
 # This Mac's own outputs: Output.c with eta-send's player and etad's decoder. player.c gets OutputFiles.c's names for its decoder; the system calls only
 # Linux has are in a branch that never runs here (the files are the user's own), so any number does.
@@ -65,7 +65,7 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
-$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/convert.h ../windows/dsd.h)
+$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
@@ -124,6 +124,9 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/Tidy.swift; cat ../tests/tidy_test.swift; } > $(OUT)/tidy_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/MetaEngine.swift App/CoverCopy.swift $(TAGS) $(OUT)/tidy_test.swift -o $(OUT)/tidy_test
 	$(OUT)/tidy_test
+	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/OddNumbers.swift; cat ../tests/odd_numbers_test.swift; } > $(OUT)/odd_numbers_test.swift
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(filter-out %/CoverFlow.swift %/Covers.swift %/SearchBubble.swift,$(LIBRARY)) App/Cover.swift App/CoverHue.swift $(OUT)/LibraryCore.o $(OUT)/odd_numbers_test.swift -o $(OUT)/odd_numbers_test
+	$(OUT)/odd_numbers_test
 	$(MAKE) $(OUT)/Tell.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Moment.swift $(OUT)/Tell.swift ../tests/widget_test.swift -o $(OUT)/widget_test
 	$(OUT)/widget_test

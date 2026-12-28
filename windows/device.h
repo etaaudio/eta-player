@@ -51,6 +51,7 @@ static inline void asio_put(long type, eta_phys p, const uint8_t *in, int c, uin
         }
         uint32_t u = 0;   /* the sample at the top of 32 bits */
         for (uint32_t k = 0; k < b; k++) u |= (uint32_t)in[k] << (32 - 8 * b + 8 * k);
+        if (p == ETA_PHYS_S24_4) u <<= 8;
         int32_t v = (int32_t)u;
         float f = (float)(v / 256) / 8388608.0f;   /* 24 bits fit a float exactly */
         double d = v / 2147483648.0;
