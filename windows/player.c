@@ -104,13 +104,20 @@ float glide_place(glide_x *g, float to, double takes)   /* soon there: fast at f
     return g->at;
 }
 /* The playing album's colour, deep in dark mode and pale in light mode, so that text always reads the same: ETA's purple without a cover, grey for a cover without colour. */
+static double hue = 0.72;
 ink wash(void)
 {
     static glide g;
-    static double hue = 0.72;
     double found = 0.72;
     if (now_row < 0 || !art || cover_hue(tracks[now_row]->path, tracks[now_row]->changed, &found)) hue = found > 1 ? 0.72 : found;   /* not read yet: the colour stays */
     return glide_to(&g, hsv(hue < 0 ? 0 : hue, hue < 0 ? 0 : dark ? 0.75 : 0.34, dark ? 0.31 : 0.92), 0, 1);
+}
+ink calm(float turn)
+{
+    static glide g[3];
+    double h = hue + turn / 360;
+    wash();   /* finds the hue */
+    return glide_to(&g[turn > 0 ? 1 : turn < 0 ? 2 : 0], hsv(hue < 0 ? 0 : h - floor(h), hue < 0 ? 0 : dark ? 0.65 : 0.75, dark ? 0.88 : 0.55), 0, 1);
 }
 ink solid(float up) { return mix(browsing ? covers_floor() : wash(), dark ? grey(1, 1) : grey(up > 0 ? 1 : 0, 1), dark ? up : fminf(1, 6 * fabsf(up))); }
 
@@ -772,7 +779,7 @@ static void uninstall(void)
 
 /* ---- what clicks do ---- */
 
-static void crossfeed(void) { sound_show(V.w - 12 - PILL - 12, BAR); }   /* below the buttons, where they are once the receiver is closed */
+static void crossfeed(void) { sound_show(V.w - 12 - PILL - 12, BAR, V.h_ - BAR - BELOW); }   /* below the buttons, where they are once the receiver is closed */
 /* The three dots, as on the Mac: over the library they start with its folders. What the Mac has in its menu bar comes last. */
 static void more(void)
 {

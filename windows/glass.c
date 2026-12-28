@@ -12,8 +12,8 @@ void pane_close(pane *p, int result) { if (!p->done) { p->result = result; p->do
 static float paint(pane *p)
 {
     view *v = &p->v;
-    if (!view_begin(v, p->blurs ? rgba(0, 0, 0, 0) : solid(0.12f))) return 0;
-    glass_box(v, at(0, 0, v->w, v->h_), 8, fade(solid(dark ? 0.1f : 0.14f), p->blurs ? 0.5f : 1), dark, 1);
+    if (!view_begin(v, p->floor ? solid(dark ? 0.08f : 0.1f) : p->blurs ? rgba(0, 0, 0, 0) : solid(0.12f))) return 0;
+    if (!p->floor) glass_box(v, at(0, 0, v->w, v->h_), 8, fade(solid(dark ? 0.1f : 0.14f), p->blurs ? 0.5f : 1), dark, 1);
     float need = p->draw(p);
     view_end(v);
     access_focus(v);

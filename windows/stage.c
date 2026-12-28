@@ -1,59 +1,107 @@
-/* Where crossfeed puts the sound: BAE's drawing, from BAE Sender (app/BAEPlayer.swift, as mac/App/Crossfeed.swift has it); that copy leads.
+/* Crossfeed's drawings, from mac/App/Crossfeed.swift, which leads; that has them from BAE Sender (app/BAEPlayer.swift).
  * SPDX-License-Identifier: MPL-2.0
  *
- * Delay sets the width (through a 630 us head), amount how far sound leaves the head, cutoff how deep the stage goes. b: 300 x 172, or the same shape in another size. */
+ * All are pieces of coloured glass, in a room of 300 x 150. */
 #include "app.h"
 #include <math.h>
 
-typedef struct { double cx, half, bow; } room;
-static double hw(const room *r, double t) { return fmin(146, r->half * 1.12 * (1 + 0.25 * t)); }
-static double y_at(const room *r, double base, double pan, double t) { return base - r->bow * (1 + 0.4 * t) * (1 - pan * pan); }
+typedef struct { D2D1_POINT_2F p[33]; int n; float w; ink c; } piece;
+typedef struct { piece all[20]; int n; } pieces;
 
-void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on)
+static piece *put(pieces *s, float w, ink c) { piece *p = &s->all[s->n++]; p->n = 0; p->w = w; p->c = c; return p; }
+static void to(piece *p, double x, double y) { p->p[p->n++] = (D2D1_POINT_2F){ (float)x, (float)y }; }
+static void bar(pieces *s, double x, double y, double w, double h, ink c)   /* around x and y, its ends round */
 {
-    static const double DOTS[][2] = { { -0.95, 0.15 }, { -0.6, 0.55 }, { -0.3, 0.95 }, { 0, 0.3 }, { 0.05, 0.75 }, { 0.35, 1 }, { 0.65, 0.45 }, { 0.9, 0.1 },
-        { -0.15, 0.05 }, { 0.5, 0.8 }, { -0.8, 0.85 }, { 0.2, 0.5 }, { -0.45, 0.25 }, { 0.8, 0.7 }, { -0.05, 0.55 } };
-    const double RAD = 3.14159265358979 / 180, front = 146, deep = 88, sq = 18;
-    double k = b.w / 300, e = pow(fmin(1, pow(10, -(mono ? 0 : db) / 20) / 0.6), 0.7), angle = asin(fmin(1, us / 630)) / RAD, dull = hz > 0 ? fmin(1, 700 / hz) : 1, sin_a = sin(fmax(angle, 6) * RAD);
-    bool far_ = !mono && us > 630;
-    double depth = mono ? deep : deep * e * (0.6 + 0.4 * dull), back = front - depth;
-    room r = { 150, mono ? 16 : 132 * sin_a, mono ? 0 : e * 40 * pow(sin_a, 1.3) };
-    ink blue = on ? dark ? rgba(0.25f, 0.6f, 1, 1) : rgba(0, 0.42f, 0.9f, 1) : fg(0.5f), orange = dark ? rgba(1, 0.62f, 0.04f, 1) : rgba(0.75f, 0.4f, 0, 1), line = far_ && on ? orange : blue, soft = fg(0.6f);
-#define X(at_) (b.x + (float)((at_) * k))
-#define Y(at_) (b.y + (float)((at_) * k))
-    if (e > 0.02) {
-        D2D1_POINT_2F p[50];
-        for (int i = 0; i <= 24; i++) {
-            double pan = -1 + i / 12.0;
-            p[i] = (D2D1_POINT_2F){ X(r.cx + pan * hw(&r, 0)), Y(y_at(&r, front + 7, pan, 0)) };
-            p[49 - i] = (D2D1_POINT_2F){ X(r.cx + pan * hw(&r, 1)), Y(y_at(&r, back, pan, 1)) };
-        }
-        float E = (float)e;
-        shape(v, p, 50, Y(back - r.bow), Y(front), fade(blue, 0.06f * E), fade(blue, 0.28f * E), grey(1, 0.7f * E), fade(blue, 0.3f * E));
+    double thick = fmin(w, h), dx = fmax((w - thick) / 2, 0.01), dy = (h - thick) / 2;
+    piece *p = put(s, (float)thick, c);
+    to(p, x - dx, y - dy); to(p, x + dx, y + dy);
+}
+static void liquid(view *v, box b, pieces *s)
+{
+    enum { LAYERS = 16 };
+    float k = b.w / 300, size = dark ? 17 : 6, down = dark ? 0 : 3, much = dark ? 0.3f : 0.2f;
+    for (int i = 0; i < s->n; i++) for (int j = 0; j < s->all[i].n; j++) { D2D1_POINT_2F *p = &s->all[i].p[j]; p->x = b.x + p->x * k; p->y = b.y + p->y * k; }
+    for (int i = 0; i < s->n; i++) {   /* the glow around them; in the light it is the shadow of coloured glass */
+        piece q = s->all[i];
+        for (int j = 0; j < q.n; j++) q.p[j].y += down;
+        for (int l = 0; l < LAYERS; l++) stroke(v, q.p, q.n, q.w * k + 2 * size * (1 - (float)l / LAYERS), fade(q.c, much * 2 * (float)(l + 1) / (LAYERS * (LAYERS + 1))));
     }
-    double sx = mono ? 0 : r.half * (0.3 + 0.7 * e), sp = sx / fmax(1, hw(&r, 0));
-    wchar_t deg[20];
-    swprintf(deg, N(deg), L"%d\u00b0", (int)lround(angle));
+    for (int i = 0; i < s->n; i++) glass_line(v, s->all[i].p, s->all[i].n, s->all[i].w * k, fade(s->all[i].c, dark ? 0.8f : 0.7f), k);
+}
+
+/* Where the sound sits: you at the front, the speakers, and the sound in layers behind them. Delay sets the width (through a 630 us head), amount and cutoff
+ * how many layers: two for light, four for medium, six for strong. Mono: all of it, from the one speaker. */
+void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on, ink calm)
+{
+    const double RAD = 3.14159265358979 / 180;
+    double e = pow(fmin(1, pow(10, -(mono ? 0 : db) / 20) / 0.6), 0.7), angle = asin(fmin(1, us / 630)) / RAD, sin_a = sin(fmax(angle, 6) * RAD), half = mono ? 0 : 132 * sin_a;
+    double rows = mono ? 6 : fmax(1, 6 * pow(e, 2.7) * (0.6 + 0.4 * fmin(1, 700 / fmax(hz, 1)))), bow = mono ? 7 : 20 * pow(sin_a, 1.3), step = 15;   /* the last row fades in */
+    double front = 122 - fmax(0, 122 - 18 - step * (rows - 1) - bow - 9) / 2;   /* a shallow stage is in the middle of its room */
+    ink soft = fg(0.7f), tone = on ? calm : soft;
+    pieces s = { .n = 0 };
+    bar(&s, 150, front + 19, 13, 13, soft);   /* you */
     for (int side = -1; side <= 1; side += 2) {
-        double x = r.cx + side * sx, y = y_at(&r, front, sp, 0) + (1 - e) * 14;
-        box s = at(X(x - sq / 2), Y(y - sq / 2), (float)(sq * k), (float)(sq * k));
-        round_box(v, s, (float)(6 * k), fade(line, 0.25f));
-        round_line(v, s, (float)(6 * k), 1.2f, mix(line, grey(1, 1), 0.4f));
-        if (side > 0 && !mono) { if (x > 265) text(v, at(X(x) - 30, s.y + s.h + 1, 60, 14), deg, 11, REGULAR, CENTRE, soft); else text(v, at(s.x + s.w + 5, s.y, 40, s.h), deg, 11, REGULAR, LEFT, soft); }
+        bar(&s, 150 + side * half, front, 20, 10, !mono && us > 630 && on ? dark ? rgba(1, 0.62f, 0.04f, 1) : rgba(0.75f, 0.4f, 0, 1) : fg(on ? 0.85f : 0.5f));
+        if (mono) break;
     }
-    for (int i = 0; i < (int)N(DOTS); i++) {
-        double p = DOTS[i][0] * 0.92, d = DOTS[i][1];
-        double xo = r.cx + p * hw(&r, d), yo = y_at(&r, front - 2 - d * (depth - 8), p, d), xi = r.cx + DOTS[i][0] * 20, yi = front + 16 - d * 6;
-        double rr = (3 + i % 3) * (0.6 + 0.4 * e), x = xi + (xo - xi) * e, y = yi + (yo - yi) * e;
-        circle(v, X(x), Y(y), (float)(rr * k), fade(blue, 0.5f + (float)(i % 4) * 0.12f));
-        circle(v, X(x - rr * 0.3), Y(y - rr * 0.35), (float)(rr * k * 0.45), grey(1, 0.5f));
+    for (int r = 0; r < 6; r++) {
+        double t = r / 5.0, seen = fmin(1, (rows - r - 0.3) / 0.7), wide_ = mono ? 42 + 20 * t : fmin(144, half * (1 + 0.15 * t)), y = front - 18 - step * r;
+        if (seen <= 0) break;
+        piece *p = put(&s, 8, fade(tone, (float)((1 - 0.65 * t) * seen)));
+        for (int i = 0; i <= 32; i++) { double x = i / 16.0 - 1; to(p, 150 + wide_ * x, y - bow * (1 - x * x)); }
     }
-#undef X
-#undef Y
-    const wchar_t *says = !on ? L"off" : e < 0.05 ? L"inside your head" : mono ? L"one source, full depth" : e < 0.6 ? L"opening up" : L"wide and deep";
-    float half = b.w / 2;
-    text(v, at(b.x, b.y, half, 16), L"Width", 11, REGULAR, LEFT, soft);
-    text(v, at(b.x, b.y + 15, half, 20), e < 0.05 ? L"Between your ears" : mono ? L"Centre" : F(L"\u00b1%ls", deg), 14, SEMIBOLD, LEFT, far_ && on ? orange : fg(on ? 1 : 0.6f));
-    text(v, at(b.x + half, b.y, half, 16), L"Stage", 11, REGULAR, RIGHT, soft);
-    text(v, at(b.x + half, b.y + 15, half, 20), says, 14, SEMIBOLD, RIGHT, fg(on ? 1 : 0.6f));
+    liquid(v, b, &s);
+}
+
+/* The sound of one side, the resistor it has to go through, and what is left of it on the other side. */
+void resistor_draw(view *v, box b, double below, bool on, ink calm)
+{
+    static const double SOUND[] = { 0.5, 0.8, 0.6, 1, 0.7, 0.9, 0.6 };
+    double y = 65, left = pow(10, -below / 40);   /* half as tall at -12 dB; nothing but dots: silence */
+    float k = b.w / 300;
+    ink soft = fg(0.7f), tone = on ? calm : soft;
+    pieces s = { .n = 0 };
+    for (int i = 0; i < (int)N(SOUND); i++) {
+        bar(&s, 12 + i * 12, y, 7, 70 * SOUND[i], tone);
+        bar(&s, 216 + i * 12, y, 7, fmax(7, 70 * SOUND[i] * left), fade(tone, (float)(0.35 + 0.65 * left)));
+    }
+    piece *p = put(&s, 5, fg(on ? 0.85f : 0.5f));
+    to(p, 98, y); to(p, 112, y);
+    for (int i = 0; i < 6; i++) to(p, 118 + i * 11, y + (i % 2 ? 14 : -14));
+    to(p, 179, y); to(p, 200, y); to(p, 192, y - 8); to(p, 200, y); to(p, 192, y + 8);
+    liquid(v, b, &s);
+    const wchar_t *const T[] = { L"One side", L"Resistor", below < 0.05 ? L"Other side 0 dB" : F(L"Other side \u2212%d dB", (int)lround(below)) };
+    static const float AT[] = { 48, 148, 246 };
+    for (int i = 0; i < 3; i++) text(v, at(b.x + (AT[i] - 54) * k, b.y + (float)(y + 40) * k, 108 * k, 20 * k), T[i], 12, REGULAR, CENTRE, soft);
+}
+
+/* Arrows from both sides, and the sound where they meet: the more crossfeed, the more of it, and in mono it is all there is. A resistor and sliders for the
+ * others, and the same hand for the sliders' icons. Around x and y, in a room of 44 x 28. */
+void glyph_draw(view *v, float x, float y, float wide_, int what, ink c)
+{
+    float k = wide_ / 44, thick = fmaxf(2, 1.4f / k) * k;
+#define AT(a, b) { x + ((a) - 22) * k, y + ((b) - 14) * k }
+#define LINE(...) do { D2D1_POINT_2F l_[] = { __VA_ARGS__ }; stroke(v, l_, (int)N(l_), thick, c); } while (0)
+#define BAR(a, b, w_, h_) round_box(v, at(x + ((a) - 22) * k, y + ((b) - 14) * k, (w_) * k, (h_) * k), 99, c)
+    if (what <= GLYPH_MONO) {
+        int n = 2 * what + 1;
+        float half = (float)(n - 1) / 2;
+        bool mono = what == GLYPH_MONO;
+        for (int i = 0; i < n; i++) { float off = (float)i - half, tall = mono ? 22 : 10 + 6 * half - 5 * fabsf(off); BAR(20.5f + off * 5, 14 - tall / 2, 3, tall); }
+        for (int side = -1; !mono && side <= 1; side += 2) {
+            float tip = 22 + (float)side * (half * 5 + 6), back = tip + (float)side * 3.6f;
+            LINE(AT(22 + (float)side * 20, 14), AT(tip, 14)); LINE(AT(back, 10.4f), AT(tip, 14), AT(back, 17.6f));
+        }
+    } else if (what == GLYPH_AMOUNT || what == GLYPH_CUTOFF) {
+        static const float TALL[2][4] = { { 6, 11, 16, 22 }, { 22, 22, 14, 6 } };
+        for (int i = 0; i < 4; i++) { float h = TALL[what == GLYPH_CUTOFF][i]; BAR(9 + (float)i * 7.5f, 25 - h, 4, h); }
+    } else if (what == GLYPH_DELAY) {   /* here at once, there later */
+        BAR(6, 3, 4, 22); BAR(34, 3, 4, 22);
+        for (int i = 0; i < 3; i++) BAR(14.3f + (float)i * 6, 12.3f, 3.4f, 3.4f);
+    } else if (what == GLYPH_SOURCE) {
+        BAR(5, 3, 4, 22); BAR(12, 8, 4, 12); LINE(AT(22, 14), AT(39, 14)); LINE(AT(33, 8), AT(39, 14), AT(33, 20));
+    } else LINE(AT(4, 14), AT(9, 14), AT(12, 8.5f), AT(17, 19.5f), AT(22, 8.5f), AT(27, 19.5f), AT(32, 8.5f), AT(35, 14), AT(40, 14));
+#undef AT
+#undef LINE
+#undef BAR
 }

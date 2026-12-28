@@ -36,6 +36,7 @@ extern bool twice;         /* the mouse button that is down, or just was: the se
 
 double now_s(void);
 ink fg(float a);           /* the text's colour: 1, 0.6 for what is less important */
+ink calm(float turn);      /* the playing cover's colour, for what is set or shown in it; turn: that many degrees further round the colour wheel */
 ink wash(void);            /* the colour behind everything, on its way to the playing cover's */
 ink solid(float up);       /* the same, a little towards the text's: for what floats over other things */
 typedef struct { ink from, to; double since; bool set; } glide;
@@ -108,10 +109,13 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
-int out_feed(void);                                  /* its crossfeed, as in BAE: 0 off, else 1 to 5: light, medium, strong, mono, custom; below 0: off, and which it was */
+int out_feed(void);                                  /* its crossfeed, as in BAE: 1 to 5: light, medium, strong, mono, resistor; below 0: off, and which it was */
 void out_set_feed(int f);
-int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds */
-void out_set_feed_value(int i, int v);               /* and makes it custom */
+int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3: the resistor and 4: the source, as powers of ten in ohms */
+void out_set_feed_value(int i, int v);
+void out_feed_reset(int kind);                       /* a preset with its own values again; the others keep theirs */
+bool out_feed_adjusted(void);                        /* a preset with values of the user's own */
+double out_feed_below(void);                         /* how far below the direct sound the other side is, in dB */
 const char *out_feed_words(void);                    /* the command for it */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
@@ -194,7 +198,7 @@ void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
 bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
 void sound_switch(void);
-void sound_show(float right, float top);             /* the glass window with crossfeed: its upper right corner in the window */
+void sound_show(float right, float top, float room);   /* the glass window with crossfeed: its upper right corner in the window, and how much height there is */
 void panel_show(bool on);
 extern bool panel_open;
 float panel_room(void);                              /* 0 closed, 1 open, and between while it moves */
@@ -242,13 +246,17 @@ bool rx_file(const char *path);                     /* a dropped update file; fa
 LRESULT access_object(view *v, WPARAM wp, LPARAM lp);
 void access_focus(view *v);
 /* ---- stage.c ---- */
-void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on);
+enum { GLYPH_LIGHT, GLYPH_MEDIUM, GLYPH_STRONG, GLYPH_MONO, GLYPH_RESISTOR, GLYPH_AMOUNT, GLYPH_CUTOFF, GLYPH_DELAY, GLYPH_SOURCE };
+void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on, ink calm);   /* b: twice as wide as high */
+void resistor_draw(view *v, box b, double below, bool on, ink calm);
+void glyph_draw(view *v, float x, float y, float wide_, int what, ink c);
 
 /* ---- glass.c ---- */
 typedef struct pane pane;
 struct pane {
     HWND owner;
     POINT at;                                        /* its corner, on the screen; or in the */
+    bool floor;                                      /* on the window's colour: nothing shines through */
     bool middle, lives;                              /* middle of its owner; lives: drawn again and again */
     const wchar_t *name;
     float w, scroll, tall;

@@ -188,6 +188,11 @@ static void quick_clicks(void)
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
     mouse(WM_LBUTTONDOWN, L"Crossfeed", 0.5); mouse(WM_LBUTTONUP, L"Crossfeed", 0.5);
     check(UNTIL(there(MENU, L"Medium")), "a click on the headphones does");
+    from = nheard;
+    press(MENU, L"Resistor");
+    check(UNTIL(asked(from, "play feed 6.021 0 0")), "Resistor turns crossfeed on, with neither cutoff nor delay");
+    press(MENU, L"Strong");
+    check(UNTIL(asked(from, "play feed 4.5 700 280")), "and Strong has its own values");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)

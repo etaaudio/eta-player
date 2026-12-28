@@ -790,6 +790,83 @@ static void four(view *v, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c, D2D
     }
     ID2D1PathGeometry_Release(g);
 }
+/* Lines with round ends, and what is made of glass (stage.c). */
+static ID2D1StrokeStyle *round_ends(void)
+{
+    static ID2D1StrokeStyle *s;
+    D2D1_STROKE_STYLE_PROPERTIES p = { D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10, D2D1_DASH_STYLE_SOLID, 0 };
+    if (!s && FAILED(ID2D1Factory_CreateStrokeStyle(d2d, &p, NULL, 0, &s))) s = NULL;
+    return s;
+}
+static ID2D1PathGeometry *line_through(const D2D1_POINT_2F *p, int n)
+{
+    ID2D1PathGeometry *g = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &g))) return NULL;
+    if (FAILED(ID2D1PathGeometry_Open(g, &k))) { ID2D1PathGeometry_Release(g); return NULL; }
+    ID2D1GeometrySink_BeginFigure(k, p[0], D2D1_FIGURE_BEGIN_HOLLOW);
+    ID2D1GeometrySink_AddLines(k, p + 1, (UINT32)(n - 1));
+    ID2D1GeometrySink_EndFigure(k, D2D1_FIGURE_END_OPEN);
+    ID2D1GeometrySink_Close(k);
+    ID2D1GeometrySink_Release(k);
+    return g;
+}
+void stroke(view *v, const D2D1_POINT_2F *p, int n, float w, ink c)
+{
+    ID2D1PathGeometry *g = line_through(p, n);
+    if (!g) return;
+    ID2D1RenderTarget_DrawGeometry(v->t, (ID2D1Geometry *)g, with(v, c), w, round_ends());
+    ID2D1PathGeometry_Release(g);
+}
+void glass_line(view *v, const D2D1_POINT_2F *p, int n, float w, ink c, float light)
+{
+    ID2D1PathGeometry *g = line_through(p, n), *body = NULL;
+    ID2D1GeometrySink *k = NULL;
+    if (!g) return;
+    if (SUCCEEDED(ID2D1Factory_CreatePathGeometry(d2d, &body)) && SUCCEEDED(ID2D1PathGeometry_Open(body, &k))) {
+        ID2D1GeometrySink_SetFillMode(k, D2D1_FILL_MODE_WINDING);
+        ID2D1PathGeometry_Widen(g, w, round_ends(), NULL, 0.1f, (ID2D1SimplifiedGeometrySink *)k);
+        ID2D1GeometrySink_Close(k);
+        ID2D1GeometrySink_Release(k);
+        ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)body, with(v, c), NULL);
+        for (int side = 1; side >= -1; side -= 2) {   /* what of it isn't covered by itself, moved a little: its edge towards the light, and the other one */
+            ID2D1PathGeometry *e = NULL;
+            D2D1_MATRIX_3X2_F m = { 0 };
+            m._11 = m._22 = 1; m._31 = 0.7f * light * (float)side; m._32 = 1.5f * light * (float)side;
+            if (FAILED(ID2D1Factory_CreatePathGeometry(d2d, &e))) break;
+            if (SUCCEEDED(ID2D1PathGeometry_Open(e, &k))) {
+                ID2D1PathGeometry_CombineWithGeometry(body, (ID2D1Geometry *)body, D2D1_COMBINE_MODE_EXCLUDE, &m, 0.1f, (ID2D1SimplifiedGeometrySink *)k);
+                ID2D1GeometrySink_Close(k);
+                ID2D1GeometrySink_Release(k);
+                ID2D1RenderTarget_FillGeometry(v->t, (ID2D1Geometry *)e, with(v, grey(1, (side > 0 ? 0.6f : 0.18f) * fminf(1, 1.4f * c.a))), NULL);
+            }
+            ID2D1PathGeometry_Release(e);
+        }
+    }
+    if (body) ID2D1PathGeometry_Release(body);
+    ID2D1PathGeometry_Release(g);
+}
+void glow(view *v, float x, float y, float rx, float ry, const D2D1_GRADIENT_STOP *s, int n)
+{
+    ID2D1GradientStopCollection *c = NULL;
+    ID2D1RadialGradientBrush *b = NULL;
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES p = { { x, y }, { 0, 0 }, rx, ry };
+    D2D1_ELLIPSE e = { { x, y }, rx, ry };
+    if (FAILED(v->t->lpVtbl->CreateGradientStopCollection(v->t, s, (UINT32)n, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c))) return;
+    if (SUCCEEDED(ID2D1RenderTarget_CreateRadialGradientBrush(v->t, &p, NULL, c, &b))) { ID2D1RenderTarget_FillEllipse(v->t, &e, (ID2D1Brush *)b); ID2D1RadialGradientBrush_Release(b); }
+    ID2D1GradientStopCollection_Release(c);
+}
+void edge_light(view *v, box b, float r, float a)
+{
+    ID2D1GradientStopCollection *c = NULL;
+    ID2D1LinearGradientBrush *l = NULL;
+    D2D1_GRADIENT_STOP s[] = { { 0, grey(1, 0.85f * a) }, { 0.5f, grey(1, 0.08f * a) }, { 1, grey(1, 0.45f * a) } };
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES p = { { b.x, b.y }, { b.x + b.w, b.y + b.h } };
+    D2D1_ROUNDED_RECT q = rounded(inset(b, 0.5f), r);
+    if (FAILED(v->t->lpVtbl->CreateGradientStopCollection(v->t, s, 3, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &c))) return;
+    if (SUCCEEDED(ID2D1RenderTarget_CreateLinearGradientBrush(v->t, &p, NULL, c, &l))) { ID2D1RenderTarget_DrawRoundedRectangle(v->t, &q, (ID2D1Brush *)l, 1, NULL); ID2D1LinearGradientBrush_Release(l); }
+    ID2D1GradientStopCollection_Release(c);
+}
 void shape(view *v, const D2D1_POINT_2F *p, int n, float y0, float y1, ink top, ink bottom, ink edge_top, ink edge_bottom)
 {
     ID2D1PathGeometry *g = NULL;

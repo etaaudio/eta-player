@@ -78,6 +78,10 @@ void ring(view *v, float x, float y, float r, float width, ink c);
 void shadow(view *v, box b, float r, float size, float down, float dark);
 void glass_box(view *v, box b, float r, ink c, bool dark, float a);   /* c with light on its edges; flat in the middle, for a text field. a: how much of it is there */
 void shape(view *v, const D2D1_POINT_2F *p, int n, float y0, float y1, ink top, ink bottom, ink edge_top, ink edge_bottom);   /* n corners, its colours from y0 down to y1 */
+void stroke(view *v, const D2D1_POINT_2F *p, int n, float width, ink c);   /* a line through n points, with round ends */
+void glass_line(view *v, const D2D1_POINT_2F *p, int n, float width, ink c, float light);   /* the same of glass; light: how wide the light on its edges is, 1 is little */
+void glow(view *v, float x, float y, float rx, float ry, const D2D1_GRADIENT_STOP *s, int n);   /* a round place whose colour changes from its middle outwards */
+void edge_light(view *v, box b, float r, float a);                    /* light on the edge of glass: bright at the upper left, and again a little at the lower right */
 void clip_push(view *v, box b);
 void clip_pop(view *v);
 
