@@ -46,6 +46,7 @@ typedef struct {
     int nspots, cap;
     int hot_id, hot_arg, down_id, down_arg, focus_id, focus_arg;   /* under the mouse, pressed, and with the keyboard */
     bool ring;             /* the keyboard was used: show where it is */
+    bool clear;            /* what is behind the window shows through it */
     unsigned target;       /* another number for each render target: pictures belong to one */
     box clip[8];
     int nclip;
@@ -76,6 +77,7 @@ void wheel(view *v, float x, float y, float r);                       /* all the
 void ring(view *v, float x, float y, float r, float width, ink c);
 void shadow(view *v, box b, float r, float size, float down, float dark);
 void glass_box(view *v, box b, float r, ink c, bool dark, float a);   /* c with light on its edges; flat in the middle, for a text field. a: how much of it is there */
+void shape(view *v, const D2D1_POINT_2F *p, int n, float y0, float y1, ink top, ink bottom, ink edge_top, ink edge_bottom);   /* n corners, its colours from y0 down to y1 */
 void clip_push(view *v, box b);
 void clip_pop(view *v);
 
