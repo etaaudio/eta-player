@@ -49,10 +49,21 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
+| Large covers are kept, too | yes | no |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
+| In a folder below Unsorted the songs that don't say their album are one mix, with a cover made of theirs; the others are under their album, and songs of 20 minutes or more stand alone | yes | to do |
+| The releases of an album (MFSL, anniversary or remaster, original) are one, with a slider between them; songs a release lacks come from the others | yes | to do |
+| Albums with the same songs, or with the same album and artist in their tags, are one, whatever their covers; below Unsorted/Mixes the album is enough | yes | to do |
+| Songs in Unsorted that belong to no album are one, "Singles", the last in every order | yes | to do |
+| Songs in Unsorted without any tags are one album, "Unsorted", with Tidy Up Library's icon over its songs | yes | to do |
+| Songs that don't say their album count as part of the one they are beside, if at least half of the folder is that album or the folder has its name; it shows Tidy Up Library's icon | yes | to do |
+| Tidy Up Library's Sort offers to move songs without tags and loose pictures to the album with the same cover, or with a song of the same title and length, with an ETA Meta that knows "matches" | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
+| It also finds the album of songs without tags and of loose pictures by their look, for sorting later | yes | no |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
