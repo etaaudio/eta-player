@@ -193,6 +193,22 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "play feed 6.021 0 0")), "Resistor turns crossfeed on, with neither cutoff nor delay");
     press(MENU, L"Strong");
     check(UNTIL(asked(from, "play feed 4.5 700 280")), "and Strong has its own values");
+    thing t;
+    LONG x, y, w, h;
+    from = nheard;
+    if (!check(UNTIL(see(MENU, L"Amount", &t)), "with its sliders")) return;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + 1, y + h / 2 };
+    ScreenToClient(t.h, &p);
+    PostMessageW(t.h, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y)); PostMessageW(t.h, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+    check(UNTIL(asked(from, "play feed 15.0 700 280")), "a slider all to the left is the least crossfeed");
+    press(MENU, L"Low"); UNTIL(asked(from, "play feed 9.5 700 280"));
+    from = nheard;
+    press(MENU, L"Custom");
+    check(UNTIL(asked(from, "play feed 15.0 700 280")), "which made it Custom, and that keeps its values while another one is chosen");
+    press(MENU, L"Off");
+    check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "Off turns it off, and there is nothing to set");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)

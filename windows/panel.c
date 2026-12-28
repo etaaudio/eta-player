@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSS, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -25,7 +25,7 @@ static double let_in_until;
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
 static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
-static const wchar_t *FEEDS[5] = { L"Light", L"Medium", L"Strong", L"Mono", L"Resistor" };   /* out_feed's */
+static const wchar_t *FEEDS[6] = { L"Off", L"Low", L"Medium", L"Strong", L"Custom", L"Resistor" };   /* out_feed's, after Off */
 static int buffer = 50000, cycle = 500, min_us = 10000, usb, usb_most, rate, dsd_rate, wifi = -1, ahead = -1;
 static double level, ppm;
 static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], notice[300];
@@ -511,17 +511,14 @@ static void knob_set(int i, int to)
     unsent = true;
 }
 static float kinds_x, kinds_w;
-/* Choosing one turns crossfeed on. A preset chosen again is as at first, but not if that only turns it on. */
-static void kind_set(int kind)
-{
-    if (crossed() || kind != abs(out_feed())) out_feed_reset(kind);
-    cross_set(kind);
-}
+/* Off keeps the kind for the next time; any other turns crossfeed on. */
+static int kind_shown(void) { return crossed() ? abs(out_feed()) : 0; }
+static void kind_set(int kind) { cross_set(kind ? kind : -abs(out_feed())); }
 static void sound_drag(pane *p, int id, float x)
 {
     (void)p;
     for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) knob_set(i, KNOB[i].from + (int)lroundf((x - knobs[i].x - 10) / (knobs[i].w - 20) * (float)(KNOB[i].to - KNOB[i].from)));
-    if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w) + 1; k = k < 1 ? 1 : k > 5 ? 5 : k; if (k != abs(out_feed())) kind_set(k); }
+    if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w); k = k < 0 ? 0 : k > 5 ? 5 : k; if (k != kind_shown()) kind_set(k); }
 }
 /* The Mac's (mac/App/Crossfeed.swift): soft lights in the album's colour, frosted panes on them, and clear glass on those. */
 static void lights(view *v)
@@ -570,43 +567,40 @@ static float sound_draw(pane *p)
 {
     view *v = &p->v;
     static glide_x lens_at;
-    bool can = sound_can(), on = can && crossed();
-    int kind = abs(out_feed());
+    bool on = sound_can() && crossed();
+    int kind = abs(out_feed()), shown = kind_shown();
     float x = 14, in = v->w - 28, y = 14;
-    ink tint = calm(0), red = rgba(1, 0.42f, 0.341f, 1);
+    ink tint = calm(0);
     feed_send(false);
     lights(v);
-    lens(v, x + 18, y + 18, 18);
-    spot *s = spot_add(v, at(x, y, 36, 36), R_CROSS, 0, ROLE_CHECK, L"Crossfeed. For headphones. DSD songs play without it");
-    s->on = on; s->off = !can;
-    if (can && is_hot(v, R_CROSS, 0)) circle(v, x + 18, y + 18, 18, fg(0.08f));
-    icon(v, x + 18, y + 18, 0xE7F6, 18, on ? red : fg(can ? 1 : 0.4f));
-    text(v, at(x + 46, y, in - 46, 20), L"Crossfeed", 15, SEMIBOLD, LEFT, fg(1));
-    text(v, at(x + 46, y + 19, in - 46, 17), !can ? L"Not available" : !on ? L"Off. Choose one to turn it on" : out_feed_adjusted() ? F(L"%ls, adjusted. Click it again to reset", FEEDS[kind - 1]) : FEEDS[kind - 1], 12, REGULAR, LEFT, fg(0.7f));
-    y += 48;
-    if (!can) return y + para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.7f)) + 14;
+    if (!sound_can()) {
+        text(v, at(x, y, in, 20), L"Crossfeed", 15, SEMIBOLD, LEFT, fg(1));
+        y += 26;
+        return y + para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.7f)) + 14;
+    }
 
-    float w = kinds_w = (in - 6) / N(FEEDS);
+    float w = kinds_w = (in - 6) / N(FEEDS), wide_ = fminf(36, w - 12);
     box all = at(x, y, in, 36);
     kinds_x = x + 3;
     round_box(v, all, 18, fg(0.09f));
     edge_light(v, all, 18, dark ? 0.35f : 0.8f);
-    box g = at(x + 3 + w * glide_place(&lens_at, (float)kind - 1, 0.2), y + 3, w, 30);
+    box g = at(x + 3 + w * glide_place(&lens_at, (float)shown, 0.2), y + 3, w, 30);
     round_box(v, g, 15, grey(1, dark ? 0.2f : 0.9f));
     edge_light(v, g, 15, dark ? 0.5f : 1);
     for (int i = 0; i < (int)N(FEEDS); i++) {
         box b = at(x + 3 + w * (float)i, y + 3, w, 30);
-        bool is = kind == i + 1;
-        spot_add(v, b, R_CROSSKIND, i + 1, ROLE_RADIO, FEEDS[i])->on = is;
-        if (!is && is_hot(v, R_CROSSKIND, i + 1)) round_box(v, b, 15, fg(0.06f));
-        glyph_draw(v, b.x + w / 2, b.y + 15, is ? 43 : 36, GLYPH_LIGHT + i, is && on ? mix(tint, grey(1, 1), dark ? 0.35f : 0) : fg(1));   /* the glass is a lens */
+        bool is = shown == i;
+        spot_add(v, b, R_CROSSKIND, i, ROLE_RADIO, FEEDS[i])->on = is;
+        if (!is && is_hot(v, R_CROSSKIND, i)) round_box(v, b, 15, fg(0.06f));
+        glyph_draw(v, b.x + w / 2, b.y + 15, is ? 1.2f * wide_ : wide_, GLYPH_OFF + i, is && on ? mix(tint, grey(1, 1), dark ? 0.35f : 0) : fg(1));   /* the glass is a lens */
     }
     y += 48;
-    box st = at(x, y, in, (in - 24) / 2 + 24), room = inset(st, 12);
+    box room = at(x + 12, y + 12, in - 24, (in - 24) / 2), st = at(x, y, in, room.h + 24 + 28);
     well(v, st);
-    if (kind == 5) resistor_draw(v, room, out_feed_below(), on, tint); else stage_draw(v, room, kind == 4, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on, tint);
+    if (kind == 5) resistor_draw(v, room, out_feed_below(), on, tint); else stage_draw(v, room, out_feed_value(0) / 10.0, out_feed_value(1), out_feed_value(2), on, tint);
+    text(v, at(x, room.y + room.h + 8, in, 20), FEEDS[shown], 15, SEMIBOLD, CENTRE, fg(1));
     y += st.h;
-    if (kind != 4) {
+    if (on) {   /* off, there is nothing to set */
         int from = kind == 5 ? 3 : 0, n = kind == 5 ? 2 : 3;
         y += 12;
         well(v, at(x, y, in, 24 + 50 * (float)n - 10));
@@ -619,7 +613,7 @@ static void sound_press(pane *p, int id, int arg) { panel_click(&p->v, id, arg);
 static void sound_key(pane *p, WPARAM k) { tab_key(&p->v, k); }
 void sound_show(float right, float top, float room)
 {
-    float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 330) + 52));   /* the drawing grows with it, and all of it stays above the player; 330: all but the drawing */
+    float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 310) + 52));   /* the drawing grows with it, and all of it stays above the player; 310: all but the drawing */
     POINT to = { (LONG)((right - wide_) * k), (LONG)(top * k) };
     ClientToScreen(win, &to);
     pane p = { .owner = win, .at = to, .floor = true, .lives = true, .name = L"Crossfeed", .w = wide_, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
@@ -1091,7 +1085,6 @@ void panel_click(view *v, int id, int arg)
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
-    case R_CROSS: cross_set(crossed() ? -abs(out_feed()) : abs(out_feed())); break;
     case R_CROSSKIND: kind_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;

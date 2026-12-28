@@ -36,7 +36,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed for headphones, as in BAE, for each such output | yes | yes |
 | Crossfeed's window with the stage and settings of one's own | yes | yes |
 | Crossfeed as a resistor between the two sides | yes | yes |
-| Crossfeed's modes: Off, Low, Medium, Strong, Custom and Resistor; on Windows still Light, Medium, Strong, Mono and Resistor, and off with a click on the headphones | yes | to do |
+| Crossfeed's modes: Off, Low, Medium, Strong, Custom and Resistor | yes | yes |
 | Album Queue: long DSD songs that don't fit in the computer's memory load while they play | yes | yes |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | to do |

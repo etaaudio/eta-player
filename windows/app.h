@@ -109,12 +109,10 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
-int out_feed(void);                                  /* its crossfeed, as in BAE: 1 to 5: light, medium, strong, mono, resistor; below 0: off, and which it was */
+int out_feed(void);                                  /* its crossfeed, as in BAE: 1 to 5: low, medium, strong, custom, resistor; below 0: off, and which it was */
 void out_set_feed(int f);
 int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3: the resistor and 4: the source, as powers of ten in ohms */
-void out_set_feed_value(int i, int v);
-void out_feed_reset(int kind);                       /* a preset with its own values again; the others keep theirs */
-bool out_feed_adjusted(void);                        /* a preset with values of the user's own */
+void out_set_feed_value(int i, int v);               /* a preset becomes custom */
 double out_feed_below(void);                         /* how far below the direct sound the other side is, in dB */
 const char *out_feed_words(void);                    /* the command for it */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
@@ -246,8 +244,8 @@ bool rx_file(const char *path);                     /* a dropped update file; fa
 LRESULT access_object(view *v, WPARAM wp, LPARAM lp);
 void access_focus(view *v);
 /* ---- stage.c ---- */
-enum { GLYPH_LIGHT, GLYPH_MEDIUM, GLYPH_STRONG, GLYPH_MONO, GLYPH_RESISTOR, GLYPH_AMOUNT, GLYPH_CUTOFF, GLYPH_DELAY, GLYPH_SOURCE };
-void stage_draw(view *v, box b, bool mono, double db, double hz, double us, bool on, ink calm);   /* b: twice as wide as high */
+enum { GLYPH_OFF, GLYPH_LOW, GLYPH_MEDIUM, GLYPH_STRONG, GLYPH_CUSTOM, GLYPH_RESISTOR, GLYPH_AMOUNT, GLYPH_CUTOFF, GLYPH_DELAY, GLYPH_SOURCE };
+void stage_draw(view *v, box b, double db, double hz, double us, bool on, ink calm);   /* b: twice as wide as high */
 void resistor_draw(view *v, box b, double below, bool on, ink calm);
 void glyph_draw(view *v, float x, float y, float wide_, int what, ink c);
 

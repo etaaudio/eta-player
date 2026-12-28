@@ -603,44 +603,40 @@ int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
 void out_set_rate(int r) { set_setting(rate_key(), r); }
 static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_here ? out_id : L"receiver"); return k; }
 static const int FEED[3] = { 95, 60, 45 };   /* the presets, in tenths of a dB, all with 700 Hz and 280 us */
-static const wchar_t *own_key(int i) { static const wchar_t *const T[] = { L"amount", L"cutoff", L"delay", L"resistor", L"source" }; static wchar_t k[230]; swprintf(k, N(k), L"%ls %ls", feed_key(), T[i]); return k; }
-void out_set_feed(int f) { set_setting(feed_key(), f == 5 ? 6 : f == -5 ? -6 : f); }   /* 5 was Custom */
-static void from_custom(int f)   /* of an earlier version: the nearest preset, with its own values */
-{
-    static const wchar_t *const T[] = { L"dB", L"Hz", L"us" };
-    static const int FIRST[] = { 60, 700, 280 };
-    wchar_t k[230];
-    int is[3], near_ = 0;
-    for (int i = 0; i < 3; i++) { swprintf(k, N(k), L"%ls %ls", feed_key(), T[i]); is[i] = setting(k, FIRST[i]); set_setting(own_key(i), is[i]); }
-    for (int i = 1; i < 3; i++) if (abs(FEED[i] - is[0]) < abs(FEED[near_] - is[0])) near_ = i;
-    out_set_feed(f < 0 ? -near_ - 1 : near_ + 1);
-}
+static const wchar_t *own_key(int i) { static const wchar_t *const T[] = { L"dB", L"Hz", L"us", L"resistor", L"source" }; static wchar_t k[230]; swprintf(k, N(k), L"%ls %ls", feed_key(), T[i]); return k; }   /* Custom's, and the resistor's */
+static int preset_value(int f, int i) { return i == 0 ? FEED[f - 1] : i == 1 ? 700 : 280; }
+static void own_from(int f) { for (int i = 0; i < 3; i++) set_setting(own_key(i), preset_value(f, i)); }
 int out_feed(void)
 {
-    int f = setting(feed_key(), -2);
-    if (abs(f) == 5) { from_custom(f); f = setting(feed_key(), -2); }
-    return f == 6 ? 5 : f == -6 ? -5 : f >= -4 && f <= 4 && f ? f : -2;
+    static const int KINDS[] = { 1, 2, 3, 2, 4, 5 };   /* as it is kept; 4 was Mono: Medium now */
+    int f = setting(feed_key(), -2), is = abs(f) >= 1 && abs(f) <= 6 ? KINDS[abs(f) - 1] : 2;
+    return f > 0 && f <= 6 ? is : -is;
+}
+void out_set_feed(int f)
+{
+    int was = abs(out_feed());
+    if (abs(f) == 4 && was <= 3 && setting(own_key(0), -1) < 0) own_from(was);   /* Custom for the first time: it begins with what was heard */
+    set_setting(feed_key(), f > 3 ? f + 1 : f < -3 ? f - 1 : f);
 }
 int out_feed_value(int i)
 {
     static const int FIRST[] = { 60, 700, 280, 1, 1 };   /* 10 and 10 ohms: -6 dB, as Medium */
     int f = abs(out_feed());
-    return setting(own_key(i), i == 0 && f <= 3 ? FEED[f - 1] : FIRST[i]);
+    return i < 3 && f <= 3 ? preset_value(f, i) : setting(own_key(i), FIRST[i]);
 }
-void out_set_feed_value(int i, int v) { set_setting(own_key(i), v); }
-void out_feed_reset(int kind) { if (kind <= 3) { out_set_feed_value(0, FEED[kind - 1]); out_set_feed_value(1, 700); out_set_feed_value(2, 280); } }
-bool out_feed_adjusted(void) { int f = abs(out_feed()); return f <= 3 && (out_feed_value(0) != FEED[f - 1] || out_feed_value(1) != 700 || out_feed_value(2) != 280); }
-double out_feed_below(void)
+void out_set_feed_value(int i, int v)
 {
-    int f = abs(out_feed());
-    return f == 4 ? 0 : f == 5 ? 20 * log10(1 + pow(10, out_feed_value(3) - out_feed_value(4))) : out_feed_value(0) / 10.0;
+    int f = out_feed();
+    if (i < 3 && abs(f) <= 3) { own_from(abs(f)); out_set_feed(f < 0 ? -4 : 4); }
+    set_setting(own_key(i), v);
 }
+double out_feed_below(void) { return abs(out_feed()) == 5 ? 20 * log10(1 + pow(10, out_feed_value(3) - out_feed_value(4))) : out_feed_value(0) / 10.0; }
 const char *out_feed_words(void)
 {
     static char w[60];
     int f = out_feed();
     if (f < 0) return "play feed off";
-    if (f > 3) snprintf(w, sizeof w, "play feed %.3f 0 0", out_feed_below()); else snprintf(w, sizeof w, "play feed %.1f %d %d", out_feed_below(), out_feed_value(1), out_feed_value(2));
+    if (f == 5) snprintf(w, sizeof w, "play feed %.3f 0 0", out_feed_below()); else snprintf(w, sizeof w, "play feed %.1f %d %d", out_feed_below(), out_feed_value(1), out_feed_value(2));
     return w;
 }
 static DWORD WINAPI rate_lister(void *arg)
