@@ -170,6 +170,15 @@ static void at_start(void)
     if (!check(UNTIL(library_has("Invader\tNingen\tSekai\t")), "and its tags") || !wma) library_line("tagged.wma");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
+static void close_settings(void)   /* on GitHub's computers the press is lost now and then, and nobody knows why yet: the log says when */
+{
+    for (int i = 0; i < 3; i++) {
+        press(MAIN, L"Close the settings");
+        for (int k = 0; k < 100; k++) { if (there(MAIN, L"Receiver")) return; Sleep(20); }
+        printf("     the settings are still open after \"Close the settings\", time %d\n", i + 1);
+    }
+    check(false, "the settings close");
+}
 static void receiver(void)
 {
     int from = nheard;
@@ -182,7 +191,7 @@ static void receiver(void)
     Sleep(300);   /* a second one would be there by now */
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
     check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
-    press(MAIN, L"Close the settings");
+    close_settings();
 }
 static void quick_clicks(void)
 {
