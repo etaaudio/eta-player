@@ -107,12 +107,6 @@ static uint32_t no_dop;        /* the lowest rate at which the device refused Do
 static _Atomic bool by_dop;    /* the user says that the device knows DoP */
 /* DSD as DoP at this rate: only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
-/* What eta_dec_set_pcm makes of DSD at this word rate: 88.2 or 96 kHz; 0: nothing. */
-static uint32_t dsd_pcm(uint32_t word)
-{
-    uint32_t to = word % 48000 ? 88200 : 96000;
-    return word >= to && word % to == 0 ? to : 0;
-}
 static bool altered(void) { return turned() || (convert && (fed || conv_is_dsd(only))); }
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
