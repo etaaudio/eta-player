@@ -20,6 +20,6 @@ export ETA_SIGNING_P12_PASSWORD
 p12() { openssl pkcs12 -legacy -in "$d/p12" -passin env:ETA_SIGNING_P12_PASSWORD "$@" 2>/dev/null; }   # -legacy: as macOS writes and reads them
 p12 -nokeys -clcerts >"$d/cert" || fail "secret ETA_SIGNING_P12 can't be opened: not a .p12, or ETA_SIGNING_P12_PASSWORD isn't its password"
 got=$(sha1 <"$d/cert")
-[ "$got" = "$want" ] && [ "$(sha256 <"$d/cert")" = "$want256" ] || fail "secret ETA_SIGNING_P12 holds another certificate ($got), not ETA's ($want)"
+[ "$got $(sha256 <"$d/cert")" = "$want $want256" ] || fail "secret ETA_SIGNING_P12 holds another certificate ($got), not ETA's ($want)"
 [ "$(p12 -nocerts -nodes | openssl pkey -pubout 2>/dev/null)" = "$(openssl x509 -in "$d/cert" -noout -pubkey)" ] || fail "secret ETA_SIGNING_P12 has no key for its certificate"
 echo "ok: the secrets hold the key of $(openssl x509 -in "$d/cert" -noout -subject), SHA-1 $got, and ETA Player knows it"
