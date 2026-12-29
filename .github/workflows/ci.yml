@@ -108,8 +108,11 @@ jobs:
     if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
     name: macOS
     permissions: { contents: read, statuses: write }
-    runs-on: macos-26   # Liquid Glass needs the macOS 26 SDK
+    # Intel: it starts within a minute. GitHub is short of arm64 Macs, and a job that waits for one takes up one of the
+    # organization's 5 Mac jobs, so it holds up the others too. The app is built for Apple Silicon here, and ci-apple-silicon.yml runs the tests there.
+    runs-on: macos-15-intel
     timeout-minutes: 60
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # Liquid Glass needs the macOS 26 SDK
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
@@ -117,9 +120,8 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }   # to look up what the parts passed already
         run: |
           command -v flac >/dev/null || brew install flac
-          rustup target list --installed | grep -x x86_64-apple-darwin >/dev/null || rustup target add x86_64-apple-darwin
           sh tests/mac.sh
-      - run: make -C mac app && ditto -c -k --keepParent "mac/build/ETA Player.app" eta-player-mac.zip
+      - run: make -C mac app ARCH=arm64 && ditto -c -k --keepParent "mac/build/ETA Player.app" eta-player-mac.zip
       - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
         with: { name: eta-player-mac, path: eta-player-mac.zip }
       - id: report-sha   # a pull request's own commit, not GitHub's merge of it: packaging/mac-updates.sh looks there
