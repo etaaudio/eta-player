@@ -1,6 +1,6 @@
 // The listening log: which songs were played on this Mac, when and for how long. It stays on this Mac, in one file. SPDX-License-Identifier: MIT
 //
-// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared.stats(for:)`.
+// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared`: `stats(for:)` has the song's plays and today's time, `top(_:)` the songs played most.
 import AppKit
 import Combine
 import SwiftUI
@@ -25,6 +25,8 @@ import SwiftUI
         let today: TimeInterval   // seconds, of all songs
     }
 
+    struct Top: Equatable { let title, artist: String, plays: Int, seconds: TimeInterval }
+
     /// The song that plays or played last. It is in `plays`, as the last one, once enough of it was heard.
     private struct Now {
         var play: Play, at: Double
@@ -47,9 +49,18 @@ import SwiftUI
     /// Nil: show no stats, as the log is paused or empty. A song has 0 plays until it counts as one.
     // ponytail: a song that plays over midnight belongs to the day it began
     func stats(for song: Track?, on day: Date = .now) -> Stats? {
-        guard !paused, !plays.isEmpty else { return nil }
-        let key = song.map(Play.key)
-        return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (Calendar.current.isDate($1.start, inSameDayAs: day) ? $1.seconds : 0) })
+        guard !paused, !plays.isEmpty, let today = Calendar.current.dateInterval(of: .day, for: day) else { return nil }
+        let key = song.map(Play.key), hours = today.start ..< today.end   // the interval's own contains() takes the next midnight, too
+        return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (hours.contains($1.start) ? $1.seconds : 0) })
+    }
+
+    /// The songs played most since the log began, each with the title and artist of its latest play. Of two with as many plays the one heard longer comes first, then it goes by title and artist. None while the log is paused.
+    func top(_ most: Int) -> [Top] {
+        guard !paused else { return [] }
+        return Array(Dictionary(grouping: plays, by: \.key).values
+            .map { p in Top(title: p.last!.title, artist: p.last!.artist, plays: p.count, seconds: p.reduce(0) { $0 + $1.seconds }) }
+            .sorted { ($1.plays, $1.seconds, $0.title, $0.artist) < ($0.plays, $0.seconds, $1.title, $1.artist) }
+            .prefix(most))
     }
 
     /// Stops recording, or goes on with it. What is there stays.
