@@ -15,7 +15,7 @@
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
        T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_PICK, T_NEXT, T_PREV, T_END, T_PATH,
-       T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK };
+       T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK, T_QUICK };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
@@ -31,6 +31,7 @@ static engine *eng;
 static state is;
 static int step = -1, wait_for;   /* wait_for: orders without an end yet */
 static bool opened, stopping, moved_any, moved_last;   /* moved_last: the last change moved files, so an undo writes into none */
+static bool quick;   /* started with Quick Scan: open goes with "quick", and dupes only glances at the songs */
 static bool on[STEPS];
 static bool keep_note, missed;   /* missed: in this step something couldn't be checked */
 static wchar_t archive_at[60];
@@ -184,7 +185,7 @@ static void next_step(bool skip)
     keep_note = missed = false;
     archive_at[0] = 0; closed = 0;
     wait_for = 0;
-    if (!opened) ORDER("open", utf8(folder, f, sizeof f));
+    if (!opened) { if (quick) ORDER("open", utf8(folder, f, sizeof f), "quick"); else ORDER("open", utf8(folder, f, sizeof f)); }
     if (greeted || !step_online(step)) step_order();   /* else once its version is known */
     enter(LOOKING);
 }
@@ -261,6 +262,13 @@ static void key_open(void)
     key_order(K_LOOK, NULL);
     if (key_edit) SetFocus(key_edit);
 }
+static void start(void);
+static void start_quick(bool q)
+{
+    if (eng) return;
+    quick = q;
+    start();
+}
 static void start(void)
 {
     if (eng) return;
@@ -300,7 +308,8 @@ static void do_it(void)
 static const wchar_t *reason(const char *r)
 {
     static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later." },
-        { "no-folder", L"Can't find the folder." }, { "unread", L"Nothing was moved, because some of the folder can't be read." }, { "unfinished", UNFINISHED } };
+        { "no-folder", L"Can't find the folder." }, { "unread", L"Nothing was moved, because some of the folder can't be read." }, { "unfinished", UNFINISHED },
+        { "not-same", L"Nothing was moved. A song that the quick scan took for a copy isn't the same. Start again without Quick Scan to see which." } };
     for (size_t i = 0; i < N(R); i++) if (!strcmp(R[i].r, r)) return R[i].t;
     return F(L"It didn't work (%ls).", W(r));
 }
@@ -1553,7 +1562,11 @@ static void hear(answer *a)
     else if (!strcmp(f[0], "again") && n > 1) swprintf(count, N(count), L"MusicBrainz is busy. Trying %.20ls again\u2026", W(f[1]));   /* as many albums, after a wait */
     else if (!strcmp(f[0], "twice") && n > 5) {
         item *i = item_of(atoi(f[1]), true);
-        if (i) { i->songs = atoi(f[2]); i->bytes = atof(f[3]); lstrcpynW(i->head, R(f[4]), N(i->head)); swprintf(i->sub, N(i->sub), L"%d song%ls, %.1f MB. Stays in %.400ls", i->songs, i->songs == 1 ? L"" : L"s", i->bytes / 1e6, R(f[5])); }
+        if (i) {
+            bool guess = n > 6 && !strcmp(f[6], "quick");   /* a quick scan: only the start and the end were compared; not ticked beforehand */
+            i->songs = atoi(f[2]); i->bytes = atof(f[3]); lstrcpynW(i->head, R(f[4]), N(i->head)); i->doubt = guess; i->on = !guess;
+            swprintf(i->sub, N(i->sub), L"%ls%d song%ls, %.1f MB. Stays in %.400ls", guess ? L"Probably the same: only the start and the end were compared. " : L"", i->songs, i->songs == 1 ? L"" : L"s", i->bytes / 1e6, R(f[5]));
+        }
     } else if (!strcmp(f[0], "merge") && n > 6) {
         item *i = item_of(atoi(f[1]), true);
         if (i) {
@@ -2249,9 +2262,10 @@ static void paint(void)
         if (page == DATES && job == D_UNDO) button_if(v, at(x - 70, 350, 140, 28), T_UNDO, stopping ? L"Stopping\u2026" : L"Stop", false, !stopping);
         else if (page == DATES ? ngone || unfinished : changes || unfinished) button_if(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo", unfinished, page == DATES ? is == IDLE : is != DOING && !loading);
     } else button(v, at(x - 60, 308, 120, 34), T_START, is == IDLE ? L"Start" : stopping ? L"Stopping\u2026" : L"Stop", is == IDLE);
-    if (is == IDLE && !page) button(v, at(x - 70, 350, 140, 28), T_UNDO, L"Undo Last Move", false);
+    if (is == IDLE && !page) button(v, at(x - 70, 348, 140, 28), T_QUICK, L"Quick Scan", false);
+    if (is == IDLE && !page) button(v, at(x - 70, 382, 140, 28), T_UNDO, L"Undo Last Move", false);
     const wchar_t *says = page && unfinished && !note[0] ? UNFINISHED : note;
-    if (says[0]) para(v, 20, 388, 220, says, 12, REGULAR, CENTRE, 5, warn());
+    if (says[0]) para(v, 20, 418, 220, says, 12, REGULAR, CENTRE, 5, warn());
     wchar_t *cut = wcsrchr(folder, '\\');
     box f = { 20, v->h_ - 48, 220, 32 };
     if (is == IDLE && !page) { spot *s = spot_add(v, f, T_FOLDER, 0, ROLE_BUTTON, L"Choose the folder"); lstrcpynW(s->tip, folder, N(s->tip)); if (is_hot(v, T_FOLDER, 0)) round_box(v, f, 8, fg(0.08f)); }
@@ -2300,9 +2314,15 @@ void tidy_press(int id, int arg)
     case T_KEY_SAVE: key_save(); break;
     case T_KEY_REMOVE: if (key_there && !eng) key_order(K_REMOVE, ""); break;
     case T_KEY_BACK: key_close(); break;
+    case T_QUICK:
+        if (is != IDLE || page) break;
+        key_close();
+        d_forget();
+        start_quick(true);
+        break;
     case T_START:
         key_close();
-        if (is == IDLE) { d_forget(); start(); }
+        if (is == IDLE) { d_forget(); quick = false; start(); }
         else if (is == REVIEW) { wcscpy(result[step], L"Skipped"); finish(L"Stopped", L"Earlier changes stay"); }
         else if (!stopping) { stopping = true; engine_send(eng, "stop", NULL); }
         break;

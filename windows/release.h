@@ -124,6 +124,8 @@ typedef struct { char title[120], note[460]; const char *button; bool red, busy;
 /* Where each system's releases are. Others can't be updated over the network yet. */
 static inline const char *rel_repo(const char *system) { return !strcmp(system, "beta-os") ? "etaaudio/beta-os" : NULL; }
 static inline const char *rel_system(const char *s) { return !strcmp(s, "beta-os") ? "\316\262ETA OS" : !strcmp(s, "lyte-os") ? "Lyte OS" : !strcmp(s, "ode-os") ? "ODE" : s; }
+/* A βETA OS file that brings another system to put beside it (beta-os kernel/other.h): front is its first n bytes, of size in all */
+static inline bool rel_brings_other(const unsigned char *front, size_t n, unsigned long long size) { return (n >= 196 && !memcmp(front + 180, "ETA-WITH-OTHER-1", 16)) || size > 180 + (16u << 20); }
 static inline bool rel_runs(const char *state) { return state[0] && strcmp(state, "done") && strcmp(state, "failed"); }
 static inline bool rel_begins(const rel_rx *r, double now) { return r->getting || (r->started > 0 && now - r->started < 4); }   /* eta-send's update says it a moment later */
 /* What came of a check, and of a download that eta-send has now. A dropped file makes the row anew: then an answer to something older is for nobody. */
