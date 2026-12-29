@@ -134,14 +134,14 @@ void tone_put(const bae_settings *s)
     to_hex(s, h);
     set_setting_words(key(L"bae", k), h);
 }
-static bool wanted(void) { wchar_t k[240]; return setting(key(L"bae on", k), 0); }
-bool tone_on(void) { return out_here && setting(L"convert", 1) && wanted(); }
+static bool wanted(void) { wchar_t k[240]; return setting(L"convert", 1) && setting(key(L"bae on", k), 0); }   /* as crossfeed, it needs Convert When Needed */
+bool tone_on(void) { return out_here && wanted(); }
 void tone_switch(bool on)
 {
     wchar_t k[240];
     set_setting(key(L"bae on", k), on);
     tell(L"", false);
-    run("play bae");   /* out_ask adds the rest */
+    tone_send();
 }
 
 /* Convolution's file: a copy, as the one that was chosen may go. Each output has its own, with a new name every time: the player reads a file again only when its path is another. */
@@ -188,11 +188,28 @@ void tone_set_response(const char *from)   /* NULL: none */
 
 /* ---- the player ---- */
 
+/* A slider moves faster than a build is made: one command waits at most, and says what is set when it is its turn. */
+static volatile LONG waits;
+static DWORD WINAPI send_it(void *arg)
+{
+    char r[8192];
+    (void)arg;
+    if (!ask_within(10000, "play bae", r, sizeof r) && out_here && !jbool(r, "ok")) tone_heard(r);
+    InterlockedExchange(&waits, 0);   /* also if it never came to its turn */
+    return 0;
+}
+void tone_send(void)
+{
+    if (InterlockedExchange(&waits, 1)) return;
+    HANDLE t = CreateThread(NULL, 0, send_it, NULL, 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&waits, 0);
+}
 char *tone_words(void)   /* to free */
 {
     size_t cap = 6 * LONG_PATH + 2 * sizeof(bae_settings) + 40;
     char *c = malloc(cap), f[3 * LONG_PATH], r[3 * LONG_PATH] = "";
     wchar_t h[2 * sizeof(bae_settings) + 1], w[LONG_PATH];
+    InterlockedExchange(&waits, 0);
     if (!c) return NULL;
     if (!wanted()) return strcpy(c, "play bae off");
     bae_settings s = tone_get();
@@ -291,7 +308,7 @@ void tone_news(LPARAM lp)
         break;
     case PRESET:
         if (!here) break;
-        if (n->ok) { bae_settings s = tone_get(); bae_take(&s, &n->s); tone_put(&s); if (tone_on()) run("play bae"); }
+        if (n->ok) { bae_settings s = tone_get(); bae_take(&s, &n->s); tone_put(&s); if (tone_on()) tone_send(); }
         tell(n->ok ? L"Preset pasted" : n->text, !n->ok);
         break;
     case LINK:

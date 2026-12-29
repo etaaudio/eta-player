@@ -19,8 +19,8 @@ enum { BAE_PIECE = 512 };   /* frames at a time */
 
 /* ---- the guard ---- */
 
-typedef struct { double pole, up, gain, x[2], y[2]; } bae_guard;
-static inline bae_guard bae_guard_new(double rate) { return (bae_guard){ .pole = exp(-2 * 3.14159265358979323846 * 3 / rate), .up = 1 - exp(-1 / (0.2 * rate)), .gain = 1 }; }
+typedef struct { double rate, pole, up, gain, x[2], y[2]; } bae_guard;
+static inline bae_guard bae_guard_new(double rate) { return (bae_guard){ .rate = rate, .pole = exp(-2 * 3.14159265358979323846 * 3 / rate), .up = 1 - exp(-1 / (0.2 * rate)), .gain = 1 }; }
 /* One frame: no DC (a high-pass at 3 Hz) and no peak above the ceiling (down at once, up again in 0.2 s). false: that is no sound.
  * ponytail: without looking ahead, as BAE's own limiter comes first and holds the same ceiling; look ahead if somebody hears this one with that one off. */
 static inline bool bae_guard_frame(bae_guard *g, double s[2])
@@ -70,6 +70,7 @@ typedef struct {
     /* both */
     _Atomic(bae_build *) pending, spent;
     atomic_bool wrong;      /* the library gave something that is no sound */
+    atomic_uint tail;       /* frames that still sound after the song, in the last build: the response, and what it is late by. 0 when off */
     /* the others */
     atomic_bool on;
     bool failed;            /* it was turned off because of that */
@@ -108,7 +109,9 @@ static inline bae_build *bae_make(bae_tone *t, uint32_t rate)
     if (!b) return NULL;
     if (!(b->dsp = t->lib.dsp_new((float)rate, &t->s, t->ir))) { free(b); return NULL; }
     t->made++;
-    b->rest = rate + t->lib.dsp_tail(b->dsp);
+    uint32_t tail = t->lib.dsp_tail(b->dsp);
+    b->rest = rate + tail;
+    t->tail = tail + rate / 50;
     b->guard = bae_guard_new(rate);
     return b;
 }
@@ -139,7 +142,7 @@ static inline bool bae_set(bae_tone *t, const bae_settings *s)
         t->failed = false;
     } else if (!(b = calloc(1, sizeof *b))) return false;
     bae_free(t, atomic_exchange(&t->spent, NULL));
-    t->on = s != NULL;
+    if (!(t->on = s != NULL)) t->tail = 0;
     if (t->rate) b = atomic_exchange(&t->pending, b);   /* one that was never heard comes back */
     bae_free(t, b);
     return true;
@@ -188,7 +191,10 @@ static inline bool bae_frame(bae_build *b, const double *v, uint32_t i, double s
     b->still = s[0] == 0 && s[1] == 0 ? b->still + (b->still < 1u << 30) : 0;
     s[0] = b->l[i]; s[1] = b->r[i];
     if (!bae_guard_frame(&b->guard, s)) return false;
-    if (b->still > b->rest) s[0] = s[1] = 0;   /* silence is silence again */
+    if (b->still > b->rest) {   /* silence is silence again, in 0.1 s: a narrow bell may still ring */
+        double w = fmax(0, 1 - (b->still - b->rest) / (0.1 * b->guard.rate));
+        s[0] *= w; s[1] *= w;
+    }
     return true;
 }
 /* n frames (at most BAE_PIECE), left and right in turn. whole[i]: that frame is as it was; false after a change here. */
@@ -201,6 +207,7 @@ static inline void bae_run(bae_tone *t, double *v, bool *whole, uint32_t n)
         else { t->warm = t->next->dsp ? t->rate / 20 : 0; t->fade = len; }
     }
     if (!t->now && !t->next && !t->ease) return;
+    if (!t->now && !t->ease) { t->last[0] = v[0]; t->last[1] = v[1]; }   /* dry until here */
     bae_wet(t, t->now, v, n); bae_wet(t, t->next, v, n);
     for (uint32_t i = 0; i < n; i++) {
         double a[2], b[2];

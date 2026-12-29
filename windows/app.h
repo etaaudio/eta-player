@@ -134,13 +134,14 @@ tone_is tone_there(void);                            /* looks on a thread the fi
 void tone_download(void);
 const wchar_t *tone_told(bool *wrong);               /* L"": nothing to say */
 bae_settings tone_get(void);
-void tone_put(const bae_settings *s);                /* `play bae` tells the player */
+void tone_put(const bae_settings *s);                /* tone_send tells the player */
 bool tone_on(void);
 void tone_switch(bool on);
 const wchar_t *tone_response(void);                  /* the file's name; L"": none */
 void tone_set_response(const char *from);
 void tone_copy(void);                                /* a preset link, to the clipboard and from it */
 void tone_paste(void);
+void tone_send(void);                                /* tells the player what is set */
 char *tone_words(void);                              /* the command for all of it, on any thread; to free */
 void tone_heard(const char *j);                      /* the player's answer to that, on any thread */
 void tone_news(LPARAM lp);

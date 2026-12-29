@@ -79,7 +79,8 @@ static bool sha256(const uint8_t *b, size_t n, uint8_t out[32])
     return CC_SHA256(b, (CC_LONG)n, out) != NULL;
 #endif
 }
-/* This CMS signature is of these bytes, and by the certificate with this fingerprint. Who vouches for that isn't asked. */
+/* This CMS signature is of these bytes, and by the certificate with this fingerprint. Who vouches for that isn't asked.
+ * One that brings its own bytes is refused: macOS checks those and not ours, so any signature ETA ever made would do for anything. */
 static bool cms_by(const uint8_t *cms, size_t n, const uint8_t *of, size_t len, const uint8_t want[32])
 {
     uint8_t got[32];
@@ -89,20 +90,26 @@ static bool cms_by(const uint8_t *cms, size_t n, const uint8_t *of, size_t len, 
     const BYTE *parts[] = { of };
     DWORD lens[] = { (DWORD)len };
     PCCERT_CONTEXT cert = NULL;
-    if (CryptVerifyDetachedMessageSignature(&how, 0, cms, (DWORD)n, 1, parts, lens, &cert) && cert) ok = sha256(cert->pbCertEncoded, cert->cbCertEncoded, got) && !memcmp(got, want, 32);
+    DWORD own = 1;
+    HCRYPTMSG m = CryptMsgOpenToDecode(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, 0, 0, NULL, NULL);
+    bool bare = m && CryptMsgUpdate(m, cms, (DWORD)n, TRUE) && (!CryptMsgGetParam(m, CMSG_CONTENT_PARAM, 0, NULL, &own) || !own);
+    if (m) CryptMsgClose(m);
+    if (bare && CryptVerifyDetachedMessageSignature(&how, 0, cms, (DWORD)n, 1, parts, lens, &cert) && cert) ok = sha256(cert->pbCertEncoded, cert->cbCertEncoded, got) && !memcmp(got, want, 32);
     if (cert) CertFreeCertificateContext(cert);
 #else
     CMSDecoderRef d = NULL;
-    CFDataRef what = CFDataCreate(NULL, of, (CFIndex)len), der = NULL;
+    CFDataRef what = CFDataCreate(NULL, of, (CFIndex)len), der = NULL, own = NULL;
     SecPolicyRef any = SecPolicyCreateBasicX509();
     SecCertificateRef cert = NULL;
     size_t signers = 0;
     CMSSignerStatus is = kCMSSignerInvalidSignature;
     if (what && any && !CMSDecoderCreate(&d) && !CMSDecoderUpdateMessage(d, cms, n) && !CMSDecoderSetDetachedContent(d, what) && !CMSDecoderFinalizeMessage(d) &&
+        !CMSDecoderCopyContent(d, &own) && !own &&
         !CMSDecoderGetNumSigners(d, &signers) && signers == 1 && !CMSDecoderCopySignerStatus(d, 0, any, false, &is, NULL, NULL) && is == kCMSSignerValid &&
         !CMSDecoderCopySignerCert(d, 0, &cert) && cert && (der = SecCertificateCopyData(cert)))
         ok = sha256(CFDataGetBytePtr(der), (size_t)CFDataGetLength(der), got) && !memcmp(got, want, 32);
     if (der) CFRelease(der);
+    if (own) CFRelease(own);
     if (cert) CFRelease(cert);
     if (d) CFRelease(d);
     if (any) CFRelease(any);
@@ -274,6 +281,7 @@ static const char *load(bae_tone *t, const char *folder, const addon_signer *by)
         t->lib.file = LoadLibraryExW(w, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
         for (size_t i = 0; t->lib.file && i < sizeof NAMES / sizeof *NAMES; i++) { FARPROC a = GetProcAddress(t->lib.file, NAMES[i]); memcpy(to[i], &a, sizeof a); }
 #else
+        /* ponytail: between the check and this a program of the same user could change the file; one that can do that can change this process too */
         t->lib.file = dlopen(p, RTLD_NOW | RTLD_LOCAL);
         for (size_t i = 0; t->lib.file && i < sizeof NAMES / sizeof *NAMES; i++) *to[i] = dlsym(t->lib.file, NAMES[i]);
 #endif
@@ -304,24 +312,23 @@ static void reply(char *out, size_t cap, bool ok, const char *key, const char *s
     for (; *says && n + 4 < cap; says++) out[n++] = *says == '"' ? '\'' : *says == '\\' ? '/' : (unsigned char)*says < 32 ? ' ' : *says;
     snprintf(out + n, cap - n, "\"}");
 }
-/* The response for Convolution: a WAV file, or none. NULL: it is there, else why not. */
+/* The response for Convolution: a WAV file, or none. NULL: it is there, else why not, and then there is none. */
 static const char *response(bae_tone *t, const char *path)
 {
     static char why[200];
     if (!strcmp(path, t->ir_path)) return NULL;
-    bae_ir *ir = NULL;
+    if (t->ir) t->lib.ir_free(t->ir);   /* builds have copies */
+    t->ir = NULL; t->ir_path[0] = 0;
     if (path[0]) {
         FILE *f = strlen(path) < sizeof t->ir_path ? opened(path) : NULL;
         size_t n;
         uint8_t *b = all_of(f, BAE_IR_MAX_BYTES, &n);
         if (f) fclose(f);
         snprintf(why, sizeof why, "The impulse response can't be read, or is larger than 16 MB.");
-        if (b) ir = t->lib.ir_parse(b, n, why, sizeof why);
+        if (b) t->ir = t->lib.ir_parse(b, n, why, sizeof why);
         free(b);
-        if (!ir) return why;
+        if (!t->ir) return why;
     }
-    if (t->ir) t->lib.ir_free(t->ir);   /* builds have copies */
-    t->ir = ir;
     snprintf(t->ir_path, sizeof t->ir_path, "%s", path);
     return NULL;
 }
@@ -347,7 +354,9 @@ void bae_command(bae_tone *t, char *line, char *out, size_t cap, const addon_sig
         if (r < 0) reply(out, cap, false, "error", text);
         else { char hex[2 * sizeof s + 1]; bae_own(&s); to_hex(&s, hex); reply(out, cap, true, "settings", hex); }
     } else if (!strcmp(f[0], "link")) {   /* link, the folder, settings: a link with them */
-        bool ok = from_hex(f[2], &s) && t->lib.preset_format(&s, text, sizeof text) >= 0;
+        bool ok = from_hex(f[2], &s);
+        if (ok) bae_own(&s);
+        ok = ok && t->lib.preset_format(&s, text, sizeof text) >= 0;
         reply(out, cap, ok, ok ? "link" : "error", ok ? text : "These settings don't fit the BAE add-on.");
     } else reply(out, cap, false, "error", "bae: off, on, preset or link");
     if (bae_tidy(t)) unload(t);

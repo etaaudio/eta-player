@@ -148,7 +148,7 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
     }
 }
 /* The stream can end: the next song needs another one, or Stop was pressed, and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || ((S.other || freed) && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || ((S.other || freed) && S.silent > S.tail + T.tail) || S.silent > 5ull * S.out + T.tail; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed && !T.on); }

@@ -503,7 +503,7 @@ static void feed_send(bool all)
 {
     if (!(unsent || tone_unsent) || (!all && now_s() - sent_at < 0.05)) return;
     if (unsent && crossed()) run("%s", out_feed_words());
-    if (tone_unsent && out_here && tone_runs()) run("play bae");
+    if (tone_unsent && out_here && tone_runs()) tone_send();
     unsent = tone_unsent = false; sent_at = now_s();
 }
 enum { KNOBS = 5 };

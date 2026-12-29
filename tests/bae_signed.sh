@@ -40,6 +40,8 @@ make a one; echo more >> a/$LIB; no check a "$fp"
 make a one; echo two > a/$LIB; echo "$(sum < a/$LIB)  $LIB" > a/SHA256SUMS; no check a "$fp"   # a new sum for another library
 make a one; rm a/SHA256SUMS.sig; no check a "$fp"
 make a one; make b two; cp b/SHA256SUMS.sig a/; no check a "$fp"   # another release's signature
+make a one; cp cd signed; echo two > a/$LIB; signed a them 0   # the right certificate's signature, with what it signed inside, for another SHA256SUMS
+openssl cms -sign -binary -nodetach -in signed -signer us.crt -inkey us.key -outform DER -md sha256 -out cms; ./test wrap cd cms a/SHA256SUMS.sig; no check a "$fp"
 make a one; openssl cms -sign -binary -in us.crt -signer us.crt -inkey us.key -outform DER -out cms; ./test wrap cd cms a/SHA256SUMS.sig; no check a "$fp"   # a signature of something else
 for n in 0 4 11 27 40 100 700; do make a one; dd if=a/SHA256SUMS.sig of=cut bs=1 count=$n 2>/dev/null; cp cut a/SHA256SUMS.sig; no check a "$fp"; done
 echo "ok   bae: only what the right certificate signed is taken"

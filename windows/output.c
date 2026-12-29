@@ -238,7 +238,7 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
     }
 }
 /* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || (S.other && S.silent > S.tail + T.tail) || S.silent > 5ull * S.out + T.tail; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
 static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed && !T.on); }
@@ -787,7 +787,7 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
     if (child && !had && !bae) {
         char *w = tone_words();
-        if (w && strcmp(w, "play bae off") && talk(10000, w, all, sizeof all)) tone_heard(all);
+        if (w && strcmp(w, "play bae off")) tone_heard(talk(10000, w, all, sizeof all) ? all : "");
         free(w);
     }
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
@@ -800,7 +800,8 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
     if (child && !strcmp(cmd, "play stop")) { let_go(); snprintf(out, cap, "{\"ok\":true}"); }   /* also when the last song has just ended */
-    if (bae) { if (child) tone_heard(all); snprintf(out, cap, "{\"ok\":true}"); }   /* what is wrong shows in its row */
+    if (bae) { if (child || strcmp(cmd, "play bae off")) tone_heard(child ? all : ""); snprintf(out, cap, "{\"ok\":true}"); }   /* what is wrong shows in its row */
+    if (child && !strncmp(cmd, "play convert ", 13) && (tone = tone_words())) talk(10000, tone, all, sizeof all);   /* BAE needs it: without it its library isn't loaded */
     free(tone);
     LeaveCriticalSection(&one);
     return 0;

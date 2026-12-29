@@ -7,7 +7,7 @@
 #define PI 3.14159265358979323846
 
 /* What the test's library does: its settings' gain says it. */
-enum { SAME, OFFSET, LOUD, ONE_SIDED, NOT_A_NUMBER, ENDLESS, WILD, HALF };
+enum { SAME, OFFSET, LOUD, ONE_SIDED, NOT_A_NUMBER, ENDLESS, WILD, HALF, RINGS, NEVER };
 struct Dsp { int what; uint32_t at; };
 static int alive, feeds;   /* builds; settings that came with BAE's crossfeed on */
 static Dsp *dsp_new(float fs, const bae_settings *s, const bae_ir *ir) { (void)fs; (void)ir; feeds += s->feed != BAE_FEED_OFF; if (s->gain_db < 0) return NULL; Dsp *d = calloc(1, sizeof *d); assert(d); d->what = (int)s->gain_db; alive++; return d; }
@@ -24,6 +24,8 @@ static float does(Dsp *d, float x)
     case ENDLESS: return late ? INFINITY : 0.8f * x;
     case WILD: return late ? 1e30f : 0.8f * x;
     case HALF: return 0.5f * x;
+    case RINGS: return x + 0.1f * sinf(2 * (float)PI * 10 * (float)d->at / 48000);   /* for ever */
+    case NEVER: return NAN;
     }
     return x;
 }
@@ -108,6 +110,10 @@ int main(void)
         assert(peak(30 * CONV_PIECE, 40 * CONV_PIECE) < 0.46);
         stop();
     }
+    song(100, 0.9, 0); start(HALF); play(0, 20);   /* on, off, and then a library that is wrong from its first frame */
+    assert(bae_set(&T, NULL)); play(20, 47);
+    s = with(NEVER); assert(bae_set(&T, &s)); play(47, 80);
+    assert(jump(0, 80 * CONV_PIECE) < 1.5 * STEP); stop();
     puts("ok   bae: NaN, Inf and wild values are caught, and the music goes on dry");
 
     /* on, other settings, off, also in the middle of a fade: no step larger than the tone's own and the fade's */
@@ -126,6 +132,11 @@ int main(void)
     song(100, 0.5, 0); memset(in + sizeof in / 4, 0, 3 * sizeof in / 4);
     start(OFFSET); play(0, PIECES);
     assert(peak(ALL - CONV_PIECE, ALL) == 0);
+    stop();
+    song(100, 0, 0); start(RINGS); play(0, PIECES);
+    assert(peak(0, ALL / 2) > 0.09 && peak(ALL - CONV_PIECE, ALL) == 0 && jump(0, ALL) < 1.5 * 0.1 * 2 * PI * 10 / RATE);   /* faded, not cut */
+    stop(); start(OFFSET);
+    assert(T.tail >= RATE / 50);
     s = with(-5);
     assert(!bae_set(&T, &s) && T.on && T.s.gain_db == OFFSET);
     stop();

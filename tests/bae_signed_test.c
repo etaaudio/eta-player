@@ -74,8 +74,11 @@ int main(int argc, char **argv)
         assert(has(r, "\"ok\":false") && !T.lib.file);
         s.bmode = 1; s.sat_on = 1; s.gain_db = -3; s.feed = BAE_FEED_STRONG; HEX();
         DO("link\t%s\t%s", argv[2], set);
-        char link[1200] = "";
+        char link[1200] = "", plain[1200] = "";
         assert(sscanf(r, "{\"ok\":true,\"link\":\"%1199[^\"]", link) == 1);
+        s.feed = BAE_FEED_OFF; HEX();
+        DO("link\t%s\t%s", argv[2], set);
+        assert(sscanf(r, "{\"ok\":true,\"link\":\"%1199[^\"]", plain) == 1 && !strcmp(link, plain));   /* BAE's own crossfeed isn't in one either */
         DO("preset\t%s\t%s", argv[2], link);
         bae_settings back;
         assert(has(r, "\"settings\":\""));
@@ -88,6 +91,11 @@ int main(int argc, char **argv)
         s.conv_on = 1; s.conv_norm = 0; s.harm_kind = 1; s.drive_db = 12; s.gain_db = 20; s.guard = 0; HEX();
         DO("on\t%s\t%s\t%s", argv[2], set, argv[4]);
         assert(has(r, "\"response\":\"") && T.on && T.lib.file && T.s.feed == BAE_FEED_OFF && T.s.os == BAE_OS_AUTO);
+        assert(T.ir);
+        DO("on\t%s\t%s\t%s/SHA256SUMS", argv[2], set, argv[2]);
+        assert(has(r, "\"no_response\"") && T.on && !T.ir);   /* no WAV: the one before doesn't go on under its name */
+        DO("on\t%s\t%s\t%s", argv[2], set, argv[4]);
+        assert(T.ir && T.tail > 0);
         bae_open(&T, 48000);
         double v[2 * BAE_PIECE], most = 0, dc = 0;
         bool whole[BAE_PIECE];
