@@ -61,6 +61,7 @@ void play_row(int row);
 void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
+void to_covers(void);                                /* from the playlist or an open album */
 void show_artist(const char *name);
 enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
@@ -98,6 +99,7 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
 bool run_now(char *cmd);                             /* on this thread; cmd is freed. False: it failed */
 void poll_start(void);
 
@@ -168,7 +170,7 @@ extern bool finding;
 void covers_news(news *n);
 void covers_doing(wchar_t *text);
 void covers_draw(view *v, box b, float below);       /* below: how much of its end the player covers */
-bool covers_order(view *v, float x, float y, float right);
+void covers_order(view *v, float x, float y, float right);   /* the switch for the order, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */

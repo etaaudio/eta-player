@@ -165,6 +165,8 @@ void run_turn(char *cmd, LONG n, double from)
 static DWORD WINAPI run_thread(void *arg) { run_now(arg); return 0; }
 static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n, 0); return 0; }
 
+void stop_now(void) { stop_thread((void *)(LONG_PTR)turn_take()); }
+
 static void run_owned(char *cmd)
 {
     LONG n = cmd && !strcmp(cmd, "play stop") ? turn_take() : 0;

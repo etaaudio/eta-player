@@ -151,6 +151,7 @@ import SwiftUI
         n.mode = e.mode(want)?.name
         let tell = e.tell
         n.trouble = tell.kind == .bad && p.here == nil ? "\(tell.title). \(tell.text)" : nil
+        n.stop = p.busy
         let list = p.tracks.map { Song(id: $0.id.uuidString, title: $0.title, artist: $0.artist, format: $0.format, seconds: $0.seconds, playable: $0.playable) }
         if n != sent || list != songs { broadcast(News(now: n, songs: list == songs ? nil : list)) }
         if n.files.cover != sent.files.cover { picture(.files, n.files.cover, t?.url) }
@@ -221,6 +222,7 @@ import SwiftUI
         case (.play, .files):
             pauseMusic()
             if p.player != nil { p.run("play resume") } else { p.playPause(selected: nil) }
+        case (.stop, .files): if p.busy { p.stop() }   // also a song on its way, which has no player yet
         case (_, .files) where p.player == nil: break   // nothing to steer
         case (.pause, .files): p.run("play pause")
         case (.next, .files): p.run("play next")
