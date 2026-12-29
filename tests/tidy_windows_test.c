@@ -20,6 +20,7 @@
 static char dir[MAX_PATH];
 static PROCESS_INFORMATION it;
 static int bad;
+#define UNTAGGED "Glass Harbor - Northern Lines"   /* a folder with songs without tags */
 
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 
@@ -41,7 +42,12 @@ static int eta_meta(void)
         if (!strcmp(l, "open") && cut) { printf("failed\topen\tunfinished\n"); continue; }
         if (!strcmp(l, "try")) Sleep(1500);
         if (!strcmp(l, "dupes")) printf("twice\t1\t3\t9000000\t/B\t/A\n");
-        if (!strcmp(l, "arts")) printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\n");
+        if (!strcmp(l, "arts")) {
+            char at[MAX_PATH];
+            GetCurrentDirectoryA(sizeof at, at);
+            for (char *c = at; *c; c++) if (*c == '\\') *c = '/';
+            printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\nart\t2\tnone\t\t\t\t%s/Music/" UNTAGGED "\nart\t3\tnone\t\tGlass Harbor\tTide Tables\t/Music/Tide Tables\n", at);
+        }
         if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tMiles\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
@@ -172,13 +178,17 @@ static bool library_has(const char *name)
     if (f) fclose(f);
     return strstr(all, name) != NULL;
 }
+static void silence(const char *name)
+{
+    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
+    put(name, wav, sizeof wav);
+}
 static void look(const wchar_t *file)   /* the library finds this one, new */
 {
     char n[MAX_PATH], u[40];
-    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
     snprintf(u, sizeof u, "%ls", file);
     snprintf(n, sizeof n, "Music\\%s", u); CreateDirectoryA(n, NULL);
-    snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); put(n, wav, sizeof wav);
+    snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); silence(n);
     press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
     snprintf(n, sizeof n, "%s.wav", u); UNTIL(library_has(n));
 }
@@ -198,6 +208,52 @@ static void covers(void)
     check(there(MAIN, L"Show all albums"), "it stays when the library has something new");
     press(MAIN, L"Show all albums");
 }
+static const unsigned char RED[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 120, 38, 34, 2, 0, 2, 242, 1, 15, 75, 191, 222, 14, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 },
+                           BLUE[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 16, 17, 121, 6, 0, 1, 78, 1, 15, 71, 190, 240, 23, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 },   /* one pixel each */
+                           CHOSEN[] = { 0, 0, 0, 24, 116, 69, 88, 116, 67, 111, 109, 109, 101, 110, 116, 0, 69, 84, 65, 32, 99, 104, 111, 115, 101, 110, 32, 99, 111, 118, 101, 114, 217, 248, 67, 32 };   /* what Album Art puts behind a PNG's first 33 bytes */
+static void song_in(const char *folder, const char *album)   /* a song with a red picture inside */
+{
+    static const unsigned char wav[48] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\4\0\0";
+    unsigned char b[300];
+    char p[MAX_PATH];
+    size_t n = 66, l = strlen(album);
+    memset(b, 0, sizeof b);
+    memcpy(b, wav, sizeof wav); memcpy(b + 48, "id3 ", 4); memcpy(b + 56, "ID3\3", 4);
+    memcpy(b + n, "TALB", 4); b[n + 7] = (unsigned char)(l + 1); memcpy(b + n + 11, album, l); n += 11 + l;
+    memcpy(b + n, "APIC", 4); b[n + 7] = 13 + sizeof RED; memcpy(b + n + 11, "image/png\0\3", 11); memcpy(b + n + 23, RED, sizeof RED); n += 23 + sizeof RED;
+    b[64] = (unsigned char)((n - 66) >> 7); b[65] = (n - 66) & 127; b[52] = (unsigned char)(n - 56); b[4] = (unsigned char)(n - 8);
+    snprintf(p, sizeof p, "Music\\%s", folder); CreateDirectoryA(p, NULL);
+    snprintf(p, sizeof p, "Music\\%s\\%s.wav", folder, album); put(p, b, n);
+}
+static bool shows(const char *folder, const char *album, bool blue)   /* the colour the library has for its cover */
+{
+    static char all[100000];
+    char id[100];
+    FILE *f = fopen("ETA\\library.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    snprintf(id, sizeof id, "\\Music\\%s\t%s\t", folder, album);
+    const char *at = strstr(all, id);
+    double hue = at ? atof(at + strlen(id)) : -1;
+    return blue ? hue > 0.55 && hue < 0.75 : (hue >= 0 && hue < 0.1) || hue > 0.9;
+}
+static void folder_covers(void)   /* a blue cover.png beside songs with a red picture inside */
+{
+    unsigned char chosen[sizeof BLUE + sizeof CHOSEN];
+    memcpy(chosen, BLUE, 33); memcpy(chosen + 33, CHOSEN, sizeof CHOSEN); memcpy(chosen + 33 + sizeof CHOSEN, BLUE + 33, sizeof BLUE - 33);
+    song_in("Alone", "one"); put("Music\\Alone\\cover.png", BLUE, sizeof BLUE);
+    song_in("Broken", "one"); put("Music\\Broken\\cover.png", BLUE, 20);
+    song_in("Shared", "one"); song_in("Shared", "two"); put("Music\\Shared\\cover.png", BLUE, sizeof BLUE);
+    song_in("Picked", "one"); song_in("Picked", "two"); put("Music\\Picked\\cover.png", chosen, sizeof chosen);
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(shows("Alone", "one", true)), "cover.png in an album's folder goes before the picture in the song");
+    check(UNTIL(shows("Broken", "one", false)), "but not one that can't be opened");
+    check(UNTIL(shows("Shared", "one", false) && shows("Shared", "two", false)), "nor where albums share the folder");
+    check(UNTIL(shows("Picked", "one", true) && shows("Picked", "two", true)), "there only one chosen in Album Art does");
+    song_in("Alone", "two");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(shows("Alone", "one", false) && shows("Alone", "two", false)), "and an album is looked at again once another one shares its folder");
+}
 static void lost(void)   /* the mouse is taken away in the middle of a drag, as by Alt+Tab */
 {
     #define KEY(k) PostMessageW(FindWindowW(MAIN, NULL), WM_KEYDOWN, k, 0)
@@ -211,6 +267,29 @@ static void lost(void)   /* the mouse is taken away in the middle of a drag, as 
     check(UNTIL(still() == was), "the bubble on the slab isn't held any more");
     place(L"Sort by Tempo", WM_LBUTTONDOWN, 0.5); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.2); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.6); LOST();
     check(UNTIL(still() == was), "nor the switch for the order");
+}
+static bool albums(const wchar_t *of)   /* " of 10": how many the slab says there are */
+{
+    thing t;
+    if (!see(MAIN, SLAB, &t)) return false;
+    IAccessible_Release(t.a);
+    const wchar_t *at = wcsstr(t.name, of);
+    return at && (!at[wcslen(of)] || at[wcslen(of)] == L',');
+}
+static void editions(void)   /* an album and its mono edition, by their folders' names */
+{
+    static const char *const DIRS[] = { "Music\\Nobody - Echo", "Music\\Nobody - Echo [Mono]" }, *const SONGS[] = { "One", "Two", "Three" };
+    char n[MAX_PATH];
+    for (int d = 0; d < 2; d++) {
+        CreateDirectoryA(DIRS[d], NULL);
+        for (int i = 0; i < 3; i++) { snprintf(n, sizeof n, "%s\\%s.wav", DIRS[d], SONGS[i]); silence(n); }
+    }
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(albums(L" of 10")), "two editions of an album are one");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 11")), "the button beside the orders shows each by itself");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 10")), "and as one again");
 }
 static bool chosen(const wchar_t *name)
 {
@@ -276,10 +355,31 @@ static void key(void)
     check(UNTIL(can(L"Save")), "and on again after it");
     press(TIDY, L"Back");
 }
+static BOOL CALLBACK find_text(HWND h, LPARAM arg)   /* a field that shows has this in it: then it is NULL */
+{
+    const wchar_t **want = (const wchar_t **)arg;
+    wchar_t t[300] = L"";
+    if (IsWindowVisible(h)) SendMessageW(h, WM_GETTEXT, sizeof t / sizeof *t, (LPARAM)t);
+    if (*want && !wcscmp(t, *want)) *want = NULL;
+    return TRUE;
+}
+static bool field_has(const wchar_t *text) { EnumChildWindows(FindWindowW(TIDY, NULL), find_text, (LPARAM)&text); return !text; }
+static void names(void)   /* an album without tags: its songs, and an artist and titles from its names */
+{
+    press(TIDY, L"" UNTAGGED);
+    check(UNTIL(there(TIDY, L"Quiet Room, 0:02") && there(TIDY, L"Paper Moons, 0:02")), "an album shows its songs");
+    check(UNTIL(field_has(L"Glass Harbor") && field_has(L"Northern Lines")), "the artist and the title come from its names");
+    check(there(TIDY, L"Search for the title " UNTAGGED), "the folder's name is another title");
+    press(TIDY, L"Search for the title Tide Tables");
+    check(UNTIL(field_has(L"Tide Tables")), "and so is another album by the same artist");
+    press(TIDY, L"Back");
+}
 static void album_art(void)
 {
     char p[MAX_PATH + 20];
-    press(TIDY, L"Open Album Art"); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
+    CreateDirectoryA("Music\\" UNTAGGED, NULL);
+    silence("Music\\" UNTAGGED "\\01 Quiet Room.wav"); silence("Music\\" UNTAGGED "\\02 Paper Moons.wav");
+    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
     snprintf(p, sizeof p, "%s\\cover.png", dir);
     UNTIL(box()); Sleep(500);
     bool is = UNTIL(typed(p));
@@ -318,7 +418,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); moves(); release_dates(); key(); album_art(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
-static void le(FILE *f, uint32_t v, int n) { for (int i = 0; i < n; i++) fputc((int)(v >> 8 * i & 255), f); }
+static void le(FILE *f, uint64_t v, int n) { for (int i = 0; i < n; i++) fputc((int)(v >> 8 * i & 255), f); }
 static uint8_t *song(const char *path, uint32_t rate, uint32_t bytes, uint32_t frames)
 {
     uint32_t size = frames * 2 * bytes, x = 1;

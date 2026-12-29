@@ -976,8 +976,8 @@ struct Room<Icons: View>: ViewModifier, Animatable {
     let icons: Icons
     var animatableData: CGFloat { get { room } set { room = newValue } }
     func body(content: Content) -> some View {
-        content.opacity(room * 2 - 1).frame(width: 140 + (364 - 140) * room, alignment: .trailing)
-            .overlay(alignment: .trailing) { icons.opacity(0.87).fixedSize().modifier(Pill()).padding(.trailing, 4).opacity(1.2 - room * 6).allowsHitTesting(false).accessibilityHidden(true) }
+        content.opacity(Double(room) * 2 - 1).frame(width: 140 + (364 - 140) * room, alignment: .trailing)
+            .overlay(alignment: .trailing) { icons.opacity(0.87).fixedSize().modifier(Pill()).padding(.trailing, 4).opacity(1.2 - Double(room) * 6).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }
 
