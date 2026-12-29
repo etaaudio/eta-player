@@ -28,25 +28,31 @@ import SwiftUI
     private var number = 0                             // only the last one asked for counts
     private var jobs: [Bool: Task<Void, Never>] = [:]  // the last of the add-on, and of the library's shuffle, which doesn't wait for a slow add-on
     private var known: [MixSong]?                      // the library, for as long as the radio is on
-    nonisolated private static let many = 25, few = 5
+    nonisolated private static let many = 25, few = 5, limit = 10.0   // seconds, for reading the files
 
     // MARK: what plays
 
     /// The song that plays or is on its way. Not simply the one of the last status: that may be late and still show one that was skipped.
     var current: Track? {
-        guard let p, let t = p.starting ?? (p.player == nil ? nil : hearing.id.flatMap { track($0) }) else { return nil }
+        guard let p, let t = p.starting ?? (p.player == nil && (answers || p.stopped != nil) ? nil : hearing.id.flatMap { track($0) }) else { return nil }
         return t.station == nil ? t : nil
     }
+    /// Without an answer from the player the song most likely plays on.
+    private var answers: Bool { p?.status["ok"] as? Bool != false }
     private func track(_ id: Track.ID) -> Track? { p?.queue.first { $0.id == id } ?? p?.tracks.first { $0.id == id } }
 
     /// From each status, or without one: this song has just begun.
     func heard(_ t: Track?, _ player: [String: Any]?) {
+        guard player != nil || answers else { return }
         let before = hearing.id, t = t?.station == nil ? t : nil
         let was = hearing.status(t?.id, at: player?["position_s"] as? Double ?? 0, of: player?["duration_s"] as? Double ?? 0, playing: player == nil || player?["state"] as? String == "playing", now: .now)
         if hearing.id != before { turned(was) }
     }
     /// Next was pressed, or a song's end was near: `t` plays now.
-    func next(to t: Track?) { turned(hearing.next(to: t?.id, now: .now)) }
+    func next(to t: Track?) {
+        turned(hearing.next(to: t?.id, now: .now))
+        if t == nil, on != nil, let mood = finding { fetch(mood) }   // stopped: what it finds now plays at once
+    }
     /// The user went elsewhere: the song that is left was neither skipped nor heard to its end.
     func jumped() { hearing.back() }
 
@@ -60,12 +66,17 @@ import SwiftUI
             log(e, t, mood)
             if case .skip = kind { return fetch(finding ?? mood) }   // the song that plays now is still of the old choice, and isn't cut off
         }
-        if finding == nil, hearing.id != nil, ahead.count < Self.few, let mood = on?.mood { fetch(mood, append: true) }
+        refill()
+    }
+    /// Looks for more while there are only a few to come.
+    func refill() {
+        if finding == nil, current != nil, ahead.count < Self.few, let mood = on?.mood { fetch(mood, append: true) }
     }
 
     // MARK: its place in the playlist
 
-    func has(_ t: Track) -> Bool { on.map { $0.songs.contains(t.id) || $0.seed?.url == t.url } ?? false }
+    /// Also the song that played last: another one may have begun while the first were looked for.
+    func has(_ t: Track) -> Bool { on.map { $0.songs.contains(t.id) || $0.seed?.url == t.url || $0.played.last == t.url.path } ?? false }
     /// The row after its last song. Nil: it has none in the playlist.
     var end: Int? { on.flatMap { s in p?.tracks.lastIndex { s.songs.contains($0.id) } }.map { $0 + 1 } }
     /// The song its songs stand below: the one that plays, or that played last.
@@ -86,7 +97,7 @@ import SwiftUI
 
     /// The songs to come leave the playlist, and it goes on below the song that plays.
     func stop() {
-        number += 1; finding = nil; note = nil; known = nil
+        number += 1; finding = nil; note = nil; known = nil; jobs = [:]
         guard let p, on != nil else { return }
         let t = current, gone = Set(ahead.map(\.id))
         on = nil
@@ -114,19 +125,47 @@ import SwiftUI
 
     /// What the radio plays next, as far as it can be played. Slow.
     private nonisolated static func songs(_ j: Job, _ library: [MixSong]?, _ addOn: () throws -> URL) throws -> [Track] {
-        let paths: [String]
+        var all: [Track] = []
         if let mood = j.mood.engine {
-            paths = try SuggestAddon.ask(addOn(), .init(seed: j.seed?.url.path ?? "", mood: mood, count: many, played: j.played, feedback: j.events))
+            let paths = try SuggestAddon.ask(addOn(), .init(seed: j.seed?.url.path ?? "", mood: mood, count: many, played: j.played, feedback: j.events)), found = playable(paths, by: .now + limit)
+            all = paths.compactMap { found[$0] }
         } else {
             guard let library, !library.isEmpty else { throw SuggestAddon.Failure.library }
             let told = Set(j.events.map(\.path) + [j.after?.url.path].compactMap { $0 }), some = Dictionary(library.lazy.filter { told.contains($0.path) }.map { ($0.path, $0) }) { a, _ in a }
-            let after = j.after.map { t in some[t.url.path] ?? MixSong(path: t.url.path, title: t.title, artist: t.artist, album: t.album, genre: "", bpm: nil) }
+            var after = j.after.map { t in some[t.url.path] ?? MixSong(path: t.url.path, title: t.title, artist: t.artist, album: t.album, genre: "", bpm: nil) }
             var chance = SystemRandomNumberGenerator()
-            paths = Shuffle.pick(many, from: library, after: after, used: Set(j.played), taste: Taste(j.events, in: some), using: &chance).map(\.path)
+            let taste = Taste(j.events, in: some), end = Date.now + limit
+            var from = library, used = Set(j.played), gone: Set<String>
+            repeat {
+                let picked = Shuffle.pick(many - all.count, from: from, after: after, used: used, taste: taste, using: &chance), found = playable(picked.map(\.path), by: end)
+                gone = []
+                var gap = false
+                for s in picked {
+                    guard let t = found[s.path] else { gone.insert(s.path); gap = true; continue }
+                    if gap, let after, s.near(after) { continue }   // the song that stood between them can't be played
+                    gap = false; after = s; used.insert(s.path); all.append(t)
+                }
+                from.removeAll { gone.contains($0.path) }
+            } while !gone.isEmpty && all.count < many && end > .now
         }
-        let all = sideBySide(paths) { Track(URL(fileURLWithPath: $0, isDirectory: false)) }.filter(\.playable)
         if all.isEmpty { throw SuggestAddon.Failure.failed }
         return all
+    }
+
+    /// Those of these files that can be played. One that doesn't answer in time, on a drive that has gone, can't: its thread is left to wait alone.
+    private nonisolated static func playable(_ paths: [String], by end: Date) -> [String: Track] {
+        final class Found: @unchecked Sendable { let lock = NSLock(); var tracks: [String: Track] = [:] }
+        let found = Found(), done = DispatchSemaphore(value: 0), paths = Set(paths)
+        for path in paths {
+            Thread.detachNewThread {
+                let t = Track(URL(fileURLWithPath: path, isDirectory: false))
+                if t.playable { found.lock.withLock { found.tracks[path] = t } }
+                done.signal()
+            }
+        }
+        let limit = DispatchTime.now() + max(0, end.timeIntervalSinceNow)
+        for _ in paths where done.wait(timeout: limit) == .timedOut { break }
+        return found.lock.withLock { found.tracks }
     }
 
     private func came(_ found: Result<[Track], Error>, _ library: [MixSong]?, _ j: Job) {
@@ -136,12 +175,13 @@ import SwiftUI
         if on == nil, p.asked != j.asked, let t, t.url != j.seed?.url { return }   // another song was chosen before the radio began
         var s = on ?? Session(mood: j.mood, seed: j.seed, played: j.played)
         if let t { s.hears(t) }
-        let new = ((try? found.get()) ?? []).filter { !s.played.contains($0.url.path) || j.played.contains($0.url.path) }   // without what was played while they were looked for
+        var new = ((try? found.get()) ?? []).filter { !s.played.contains($0.url.path) || j.played.contains($0.url.path) }   // without what was played while they were looked for
         if new.isEmpty {
             var why = SuggestAddon.Failure.failed
             if case .failure(let e as SuggestAddon.Failure) = found { why = e }
             note = why.said; return
         }
+        if j.mood == .shuffle, let t = (j.append ? ahead.last : nil) ?? t, let i = new.firstIndex(where: { !MixSong.near($0.artist, t.artist) && !MixSong.near($0.album, t.album) }) { new.removeFirst(i) }   // another song than they were chosen for may play now
         if s.mood != j.mood { (s.mood, s.seed) = (j.mood, j.seed) }
         let gone = j.append ? [] : Set(ahead.map(\.id)), into = p.spot((j.append ? ahead.last : nil) ?? here).map { $0 + 1 }
         var rows = p.tracks.filter { !gone.contains($0.id) }   // all of them are below `into`
@@ -150,6 +190,7 @@ import SwiftUI
         known = library ?? known
         p.tracks = rows; on = s; p.save()
         if let t { if !j.append { p.owe(t) } }   // after an append the player's queue is right, only shorter
+        else if p.player != nil { note = "Added to your playlist" }   // the player has a song this window doesn't know, which isn't cut off
         else if p.asked == j.asked, p.opening != p.asked, let i = rows.firstIndex(where: { $0.id == new[0].id }) { p.play(row: i) }   // unless Stop was pressed meanwhile
     }
 }

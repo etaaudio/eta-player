@@ -16,6 +16,10 @@ struct RadioEvent: Equatable, Sendable {
 
 struct MixSong: Equatable, Sendable {
     var path, title, artist, album, genre: String, bpm: Double?
+
+    /// The same artist or the same album. No name is never the same as another.
+    func near(_ o: MixSong) -> Bool { Self.near(artist, o.artist) || Self.near(album, o.album) }
+    static func near(_ a: String, _ b: String) -> Bool { !a.isEmpty && a.lowercased() == b.lowercased() }
 }
 
 // MARK: - The library's songs, from the file that MusicLibrary writes (`Columns` in eta-library/Library.swift)

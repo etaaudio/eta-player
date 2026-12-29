@@ -275,7 +275,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         if cmd == "play next", let t = rings.current {
             let i = queue.firstIndex { $0.id == t.id }.map { $0 + 1 }, to = i.flatMap { $0 < queue.count ? queue[$0] : nil }
             if led, starting != nil || right(t) == t.id || to == nil {   // the player's own next song isn't the right one. This one is left anyway, so a new start costs nothing
-                let row = below(t), to = row.map { tracks[$0] }
+                let row = below(t).flatMap { rings.on == nil || rings.finding == nil || rings.has(tracks[$0]) ? $0 : nil }, to = row.map { tracks[$0] }   // nil: its songs are still looked for, and start when they come
                 if let row { go(row) } else { stop() }
                 return rings.next(to: to)
             }
@@ -347,6 +347,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         tracks.removeAll { ids.contains($0.id) }
         if led, let t = rings.current { owe(t) }
         save()
+        rings.refill()
     }
 
     /// Takes a folder's songs off the playlist, also those still to be read: these would be waited for, on a NAS that is off for ever.

@@ -695,6 +695,45 @@ extension PlaylistTest {
             check(asked()["played"] as? [String] == [old[1], URL(fileURLWithPath: library[10].path), URL(fileURLWithPath: library[11].path)].map(\.path) && ((asked()["feedback"] as? [[String: Any]])?.first?["event"] as? String) == "skip", "and it hears of a skip: \(asked())")
             check(names(p) == ["old0.wav", "old1.wav"] + (10..<16).map { "s\($0).wav" } + ["old2.wav", "old3.wav"], "songs that were played don't come again: \(names(p))")
         }
+        // Files that are gone, or never answer
+        do { let (p, _) = try await tuned()
+            let some = (0..<60).map { i in MixSong(path: i % 3 == 2 ? "/gone/\(i).wav" : library[i].path, title: "\(i)", artist: "Artist \(i % 15)", album: "Album \(i)", genre: "", bpm: nil) }, by = Dictionary(uniqueKeysWithValues: some.map { ($0.path, $0.artist) })
+            p.rings.library = { some }
+            for _ in 0..<20 { p.rings.start(.shuffle); try await until(p) { p.rings.finding == nil }
+                let a = p.tracks.compactMap { by[$0.url.path] }
+                check(a.count == 25 && zip(a, a.dropFirst()).allSatisfy { $0 != $1 }, "songs that are gone leave no artist twice in a row: \(a)") }
+        }
+        do { let (p, _) = try await tuned(), pipe = dir.appendingPathComponent("hangs.wav"); mkfifo(pipe.path, 0o600)
+            p.rings.library = { [MixSong(path: pipe.path, title: "", artist: "", album: "", genre: "", bpm: nil)] }; p.rings.start(.shuffle); try await rest(0.3); p.rings.stop()
+            p.rings.library = { library }; p.rings.start(.shuffle); try await until(p) { p.rings.on != nil }
+            check(p.rings.on != nil, "a file that never answers doesn't hold up the next radio")
+            try FileHandle(forUpdating: pipe).close()
+        }
+        // What plays is never cut off, also if the window doesn't know it, or the player doesn't answer once
+        do { let (p, d) = try await tuned(nil); _ = d.send([(name: "other.wav", fd: -2)].map { ($0.name, dup(2)) }, 0); await p.poll()?.value
+            p.rings.start(.shuffle); try await until(p) { p.rings.on != nil && p.starting == nil }; try await rest(0.2)
+            check(d.said == ["start other.wav"] && p.rings.note != nil, "a song from elsewhere plays on: \(d.said)")
+        }
+        do { let (p, d) = try await tuned(); p.rings.library = { Thread.sleep(forTimeInterval: 0.4); return library }
+            p.ask = { _ in ["ok": false, "error": "didn't answer"] }; await p.poll()?.value; p.rings.start(.shuffle); try await rest(0.2); p.ask = { d.ask($0) }
+            try await until(p) { p.rings.on != nil && p.starting == nil }; try await rest(0.2)
+            check(d.said == ["start old1.wav"] && names(p).prefix(2) == ["old0.wav", "old1.wav"] && p.rings.has(p.tracks[2]), "a status that doesn't come: \(d.said)")
+        }
+        // Another song has begun before the first ones are found
+        do { let (p, d) = try await tuned(); p.rings.library = { Thread.sleep(forTimeInterval: 0.4); return library }
+            p.rings.start(.shuffle); d.goes(to: 99); await p.poll()?.value; d.ends(); await p.poll()?.value; try await until(p) { p.rings.on != nil }
+            p.stop(); try await rest(0.2); p.playPause(selected: nil); try await until(p) { p.starting == nil && p.player != nil }
+            check(p.rings.on != nil && p.playing?.title == "old2" && p.rings.has(p.tracks[3]), "Stop and Play after that: \(names(p))")
+        }
+        // Its songs are taken off, or run out while more are looked for
+        do { let (p, d) = try await begun(), gone = Set(p.tracks[3...26].map(\.id)); p.remove(gone); try await until(p) { p.rings.finding == nil }
+            check(p.tracks.count { p.rings.has($0) } > 5, "others come for those taken off: \(names(p))")
+            d.goes(to: 99.8); try await until(p) { d.said.count == 3 && p.starting == nil }
+            check(p.rings.on != nil && p.playing?.id == p.tracks[3].id && !gone.contains(p.tracks[3].id), "and play next: \(d.said)")
+        }
+        do { let (p, d) = try await begun(); p.rings.library = { nil }; p.remove(Set(p.tracks[4...26].map(\.id))); p.run("play next"); p.run("play next"); try await until(p) { p.starting == nil && p.rings.finding == nil && p.player != nil }
+            check(p.rings.on != nil && p.playing.map { p.rings.has($0) } == true && !d.said.contains("start old2.wav"), "Next past its last song waits for more: \(d.said)")
+        }
         for k in ["playlist", "lastPlayed"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }
