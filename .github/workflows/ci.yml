@@ -80,7 +80,7 @@ jobs:
 
   # Of windows/, the Mac uses only convert.h, device.h, dsd.h and lossy.h (mac/App/build.mk), so the others are named here.
   scope:
-    uses: etaaudio/eta-protocol/.github/workflows/mac-scope.yml@6fdc4ab3161a7bb0052effe31c7b622aceda0b59
+    uses: etaaudio/eta-protocol/.github/workflows/mac-scope.yml@6e7d8d8dd23cd499dea41ae8fe89b2657f9fe3fb
     with:
       ignore: >-
         *.md .github/workflows/[!c]*
@@ -103,7 +103,7 @@ jobs:
 
   macos:
     needs: scope
-    # GitHub's Mac. If none comes within 15 minutes, ci-mac-again.yml asks again, for the other image.
+    # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again, for the other image.
     if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
     name: macOS (x86_64)
     # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: macos-arm64 runs the tests there.
