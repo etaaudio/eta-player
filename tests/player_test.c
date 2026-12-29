@@ -344,6 +344,57 @@ static void tidy_up(void)
     check(UNTIL(!runs()), "OK: it closes");
 }
 
+/* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
+static void put(const char *name, const void *p, size_t n);
+static char all[20000];
+static const char *said(const char *what)
+{
+    FILE *f = fopen("said.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return strstr(all, what);
+}
+static int answers(void) { int n = 0; for (const char *c = said("{\"ok\":"); c; c = strstr(c + 1, "{\"ok\":")) n++; return n; }
+static bool told(HANDLE to, const char *cmd) { DWORD k; int n = answers(); return WriteFile(to, cmd, (DWORD)strlen(cmd), &k, NULL) && UNTIL(answers() > n); }   /* one at a time, as the window does */
+static void dsd_song(const char *const set[3], const char *becomes, const char *never, const char *what)
+{
+    SECURITY_ATTRIBUTES mine = { sizeof mine, NULL, TRUE };
+    HANDLE in, to, out = CreateFileA("said.txt", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &mine, CREATE_ALWAYS, 0, NULL);
+    PROCESS_INFORMATION p;
+    char play[MAX_PATH + 40], cmd[] = "eta-player.exe --play-here none";
+    if (out == INVALID_HANDLE_VALUE || !CreatePipe(&in, &to, &mine, 0)) { check(false, what); return; }
+    SetHandleInformation(to, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA s = { .cb = sizeof s, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in, .hStdOutput = out, .hStdError = out };
+    bool ok = CreateProcessA("eta-player.exe", cmd, NULL, NULL, TRUE, 0, NULL, dir, &s, &p);
+    CloseHandle(in); CloseHandle(out);
+    if (!ok) { CloseHandle(to); check(false, what); return; }
+    for (int i = 0; i < 3 && set[i]; i++) ok = ok && told(to, set[i]);
+    snprintf(play, sizeof play, "play files 0\t%s\\Music\\d.dsf\n", dir);
+    ok = ok && told(to, play) && UNTIL(told(to, "status\n") && said(becomes)) && !said(never);
+    CloseHandle(to);   /* its input ends, and so does it */
+    if (WaitForSingleObject(p.hProcess, 5000) != WAIT_OBJECT_0) TerminateProcess(p.hProcess, 1);
+    CloseHandle(p.hThread); CloseHandle(p.hProcess);
+    if (!check(ok, what)) { said(""); printf("       said %.1500s\n", all); }
+}
+static void dsd_here(void)
+{
+    enum { BLOCKS = 4 };
+    static unsigned char d[92 + BLOCKS * 8192] = "DSD \x1C\0\0\0\0\0\0\0" "\x5C\x80\0\0\0\0\0\0" "\0\0\0\0\0\0\0\0" "fmt \x34\0\0\0\0\0\0\0" "\1\0\0\0\0\0\0\0\2\0\0\0\2\0\0\0"
+        "\0\x11\x2B\0\1\0\0\0" "\0\0\2\0\0\0\0\0" "\0\x10\0\0\0\0\0\0" "data\x0C\x80\0\0\0\0\0\0";   /* DSD64, of silence */
+    memset(d + 92, 0x69, sizeof d - 92);
+    put("Music\\d.dsf", d, sizeof d);
+    static const char PCM[] = "2822400 Hz made into PCM, with dither", DOP[] = "sending DoP", SKIP[] = "This DSD song was skipped. To play it, turn on Convert When Needed";
+    dsd_song((const char *[3]){ "play convert on\n" }, PCM, DOP, "a DSD song on this PC's output is made into PCM, with dither");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n" }, DOP, PCM, "as DoP if the user chose it");
+    dsd_song((const char *[3]){ "play convert on\n", "play only 64\n" }, DOP, PCM, "or chose DSD for every song");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play volume 50\n" }, PCM, DOP, "but turned down, as PCM");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play only 48000\n" }, PCM, DOP, "and as PCM where only 48 kHz is to go");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play dsd auto\n" }, PCM, DOP, "and as PCM once DoP is chosen no more");
+    dsd_song((const char *[3]){ "play dsd dop\n" }, DOP, SKIP, "DoP needs no converting");
+    dsd_song((const char *[3]){ NULL }, SKIP, DOP, "without either it is skipped, and that is said");
+    remove("Music\\d.dsf"); remove("said.txt");
+}
+
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(60000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
@@ -383,6 +434,7 @@ int main(int argc, char **argv)
     if (snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", dir) >= (int)sizeof a.sun_path) { printf("too long for a socket: %s\n", dir); return 2; }
     if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 8)) { printf("no socket at %s: %d\n", a.sun_path, WSAGetLastError()); return 2; }
     CreateThread(NULL, 0, eta_send, (void *)l, 0, NULL);
+    dsd_here();
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
