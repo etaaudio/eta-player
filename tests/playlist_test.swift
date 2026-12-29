@@ -842,6 +842,26 @@ extension PlaylistTest {
             d.goes(to: 99); await p.poll()?.value; d.goes(to: 99.8); try await until(p) { !p.busy }; try await rest(0.2)
             check(d.said.last == "stop" && p.startsAt(p.tracks[2]) == 0, "a song that ended with the playlist has no place: \(p.startsAt(p.tracks[2]))")
         }
+        // A library of fewer songs than the radio asks for: no row twice, and it goes on.
+        do { let (p, _) = try await tuned(), small = Array(library[..<8]); p.rings.library = { small }
+            p.rings.start(.shuffle); try await until(p) { p.rings.on != nil }
+            for _ in 0..<6 { p.run("play next"); try await until(p) { p.starting == nil && p.rings.finding == nil } }
+            check(Set(p.tracks.map(\.id)).count == p.tracks.count && p.rings.on != nil && p.playing.map { p.rings.has($0) } == true && log.count >= 4, "a small library gives each row an id of its own, and the radio goes on: \(names(p)) \(log)")
+        }
+        // An output of this Mac, where no etad runs.
+        do { let says = dir.appendingPathComponent("own.json"), own = dir.appendingPathComponent("own"), before = Here.shared.program
+            func say(_ i: Int?, _ at: Double = 1) throws { try (#"{"ok":true,"stuck":false,"trouble":"","trouble_at":0,"volume":0.5,"exact":true,"player":"# + (i.map { #"{"state":"playing","track":"x.wav","index":\#($0),"count":27,"format":"S16","rate":44100,"position_s":\#(at),"duration_s":100.0}"# } ?? "null") + "}\n").write(to: says, atomically: true, encoding: .utf8) }
+            try "#!/bin/sh\nwhile IFS= read -r l; do case \"$l\" in status) cat '\(says.path)';; *) echo '{\"ok\":true}';; esac; done\n".write(to: own, atomically: true, encoding: .utf8); chmod(own.path, 0o755)
+            try say(1); Here.shared.program = own; Here.shared.choose(.init(id: "x", name: "My DAC"))
+            let (p, _) = try await tuned(nil); p.ask = { _ in ["ok": false, "error": "isn't running"] }
+            p.play(row: 1); try await until(p) { p.starting == nil && p.playing != nil }
+            p.rings.start(.shuffle); try await until(p) { p.rings.on != nil }
+            try say(2); p.run("play next"); try await until(p) { p.starting == nil && p.playing?.id == p.tracks[2].id }
+            try say(3, 99); await p.poll()?.value; try say(4); await p.poll()?.value
+            check(log == ["listen \(p.tracks[3].title) shuffle"] && p.rings.current?.id == p.tracks[4].id, "on this Mac's output without etad the radio follows the songs: \(log)")
+            try say(nil); await p.poll()?.value
+            check(p.rings.current == nil, "and knows when the music there has ended")
+            p.rings.stop(); Here.shared.choose(nil); Here.shared.program = before }
         for k in ["playlist", "lastPlayed", "lastPlace"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

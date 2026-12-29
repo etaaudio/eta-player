@@ -37,13 +37,13 @@ import SwiftUI
         guard let p, let t = p.starting ?? (p.player == nil && (answers || p.stopped != nil) ? nil : hearing.id.flatMap { track($0) }) else { return nil }
         return t.station == nil ? t : nil
     }
-    /// Without an answer from the player the song most likely plays on.
-    private var answers: Bool { p?.status["ok"] as? Bool != false }
+    /// Without an answer from etad the song most likely plays on. An output of this Mac answers by itself, also where no etad runs.
+    private var answers: Bool { p?.here != nil || p?.status["ok"] as? Bool != false }
     private func track(_ id: Track.ID) -> Track? { p?.queue.first { $0.id == id } ?? p?.tracks.first { $0.id == id } }
 
     /// From each status, or without one: this song has just begun, at `from`.
     func heard(_ t: Track?, _ player: [String: Any]?, from: Double = 0) {
-        guard player != nil || answers else { return }
+        guard player != nil || t != nil || answers else { return }
         let before = hearing.id, t = t?.station == nil ? t : nil
         let was = hearing.status(t?.id, at: player?["position_s"] as? Double ?? from, of: player?["duration_s"] as? Double ?? 0, playing: player == nil || player?["state"] as? String == "playing", now: .now)
         if hearing.id != before { turned(was) }
@@ -141,9 +141,10 @@ import SwiftUI
                 for s in picked {
                     guard let t = found[s.path] else { gone.insert(s.path); gap = true; continue }
                     if gap, let after, s.near(after) { continue }   // the song that stood between them can't be played
+                    guard !all.contains(where: { $0.id == t.id }) else { break }   // a small library: each song once for now, more come later
                     gap = false; after = s; used.insert(s.path); all.append(t)
                 }
-                from.removeAll { gone.contains($0.path) }
+                let taken = Set(all.map(\.url.path)); from.removeAll { gone.contains($0.path) || taken.contains($0.path) }
             } while !gone.isEmpty && all.count < many && end > .now
         }
         if all.isEmpty { throw SuggestAddon.Failure.failed }
@@ -181,9 +182,9 @@ import SwiftUI
         }
         if j.mood == .shuffle, let t = (j.append ? ahead.last : nil) ?? t, let i = new.firstIndex(where: { !MixSong.near($0.artist, t.artist) && !MixSong.near($0.album, t.album) }) { new.removeFirst(i) }   // another song than they were chosen for may play now
         if s.mood != j.mood { (s.mood, s.seed) = (j.mood, j.seed) }
-        let gone = j.append ? [] : Set(ahead.map(\.id)), into = p.spot((j.append ? ahead.last : nil) ?? here).map { $0 + 1 }
-        var rows = p.tracks.filter { !gone.contains($0.id) }   // all of them are below `into`
-        rows.insert(contentsOf: new, at: into ?? rows.count)
+        let gone = j.append ? [] : Set(ahead.map(\.id)), into = p.spot((j.append ? ahead.last : nil) ?? here).map { $0 + 1 } ?? p.tracks.count
+        var rows = p.tracks[..<into].filter { !gone.contains($0.id) }   // all of them are below `into`
+        rows += new + p.tracks[into...].filter { !gone.contains($0.id) }
         s.songs.formUnion(new.map(\.id))
         known = library ?? known
         p.tracks = rows; on = s; p.save()
