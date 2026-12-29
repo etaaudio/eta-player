@@ -141,6 +141,7 @@ static struct {
     eta_phys q;                 /* what the device gets: the song's own (p, rate), or what C makes of it */
     uint32_t out, only;
     int order;
+    bool undithered;
 } S;
 static conv C;                  /* C.h: it converts */
 static volatile bool convert;   /* the user wants to hear what the device can't take as it is, */
@@ -148,10 +149,14 @@ static volatile int loud = 100;   /* and at this volume */
 static volatile uint32_t only;   /* the user's sample rate: nothing else is asked of the device. A screen may say that it takes 44.1 kHz too, and then is silent: nothing tells, so the window starts it with 48000. 0: the song's own, if it can be */
 static bool barred(uint32_t rate) { return only && !conv_is_dsd(only) && rate != only; }
 static volatile int modulator;   /* how DSD is made: BAE_SDM_STANDARD or BAE_SDM_PRECISION */
+static volatile bool undithered;   /* Dither is off: a lossy song (lossy.h) plays as any other */
+static bool lossy_song(eta_phys p) { return p == ETA_PHYS_S24_4 && !undithered; }
 static volatile bool fed;        /* crossfeed, */
 static eta_feed cross;        /* like this; `turn` guards it */
+static volatile int filter;      /* the ETA Filter's switch: FILTER_AUTO, FILTER_ON or FILTER_OFF */
 static volatile uint32_t to_rate, to_dsd; static volatile int to_bits;   /* for the window; 0: nothing is converted */
 static volatile bool whole;     /* C.whole: at full volume it is as it was */
+static volatile bool to_lossy;  /* what is converted is a lossy song (lossy.h) */
 
 
 static void say(const char *fmt, ...)
@@ -177,7 +182,7 @@ static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr
 static void begin(eta_phys p, uint32_t rate)
 {
     conv_close(&C);
-    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false; S.only = only; S.order = modulator;
+    S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false; S.only = only; S.order = modulator; S.undithered = undithered;
     S.lead = (int32_t)(rate / 5);
     S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
 }
@@ -188,6 +193,7 @@ static bool begin_as(eta_phys p, uint32_t rate, eta_phys q, uint32_t out, bool d
     S.lead = (int32_t)(out / 5);
     S.mark = 0;
     if (!conv_open(&C, p, rate, q, out)) return false;
+    if (S.undithered && p == ETA_PHYS_S24_4 && q == ETA_PHYS_S24_3 && rate == out) C.whole = true;
     if (dsd) { conv_to_dsd(&C, S.order); S.mark = 0xFA; }
     return true;
 }
@@ -197,7 +203,7 @@ static volatile bool by_dop;     /* the user says that the device knows DoP */
 /* WASAPI: DSD as DoP at this rate, only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
 static void dsd_changed(void) { if (!out_is_asio(dev_id)) player_dsd_changed(); }   /* the next DSD song asks again. An ASIO driver gets DSD as it is, whatever is set */
-static bool altered(void) { return turned() || (convert && (fed || conv_is_dsd(only))); }
+static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || lossy_song(p) || filter_runs(filter, false, true))); }   /* a lossy song gets dither */
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
 static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
@@ -206,6 +212,7 @@ static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
     uint32_t r, k = 0;
     EnterCriticalSection(&turn);
     C.cross.on = fed; C.cross.feed = cross;
+    C.filter.on = filter_runs(filter, lossy_song(S.p), convert);
     if (player_want(&p, &r) && p == S.p && r == S.rate && !dop_due()) { k = player_read(b, n); if (dop_due()) k = conv_before_dop(b, k); }
     S.other = player_want(&p, &r) && (p != S.p || r != S.rate || dop_due());
     LeaveCriticalSection(&turn);
@@ -231,10 +238,11 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
     }
 }
 /* The stream can end: the next song needs another one and this one is played, or nothing came for 5 s, and other programs may have the device. */
-static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
+static bool over(void) { return quit || S.only != only || (C.h && S.p == ETA_PHYS_S24_4 && S.undithered != undithered) || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered(S.p)) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
-static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
-static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed); }
+static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; to_lossy = lossy_song(S.p); }
+static bool filtered(void) { return to_rate && filter_runs(filter, to_lossy, convert); }
+static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed && !filtered()); }
 static void started(void) { EnterCriticalSection(&turn); trouble[0] = 0; shows(); LeaveCriticalSection(&turn); }
 static volatile uint32_t rates;   /* bits of CONV_RATE, from an ASIO driver */
 static uint32_t refused;   /* a rate the driver doesn't have: no need for a second try */
@@ -477,15 +485,15 @@ out:
 /* The song in another form, the nearest that the device takes. false: it takes none of them. */
 static bool converted(eta_phys p, uint32_t rate, bool by_asio)
 {
-    static struct { eta_phys p, q; uint32_t rate, out, only; bool dsd; } last;   /* what worked is tried first */
-    if (last.only != only) last.rate = 0;
-    last.only = only;
+    static struct { eta_phys p, q; uint32_t rate, out, only; bool dsd, undithered; } last;   /* what worked is tried first */
+    if (last.only != only || last.undithered != undithered) last.rate = 0;
+    last.only = only; last.undithered = undithered;
     refused = 0;
     for (int i = last.rate == rate && last.p == p ? -1 : 0; !quit; i++) {
         eta_phys q = last.q;
         uint32_t out = last.out;
         bool dsd = last.dsd;
-        if (i >= 0 && !conv_try_as(only, rate, p == ETA_PHYS_S24_4, i, &q, &out, &dsd)) return false;
+        if (i >= 0 && !conv_try_as(only, rate, lossy_song(p), i, &q, &out, &dsd)) return false;
         if (barred(out)) continue;
         if (out == refused || !begin_as(p, rate, q, out, dsd) || !(by_asio ? asio_play() : wasapi_play())) continue;
         last.p = p; last.q = q; last.rate = rate; last.out = out; last.dsd = dsd;
@@ -499,9 +507,9 @@ static bool converted(eta_phys p, uint32_t rate, bool by_asio)
 /* The beginning of the player's object, with what the song is converted to. j: player_json's answer, "null" or "{...". */
 static const char *with_form(const char *j)
 {
-    static char t[140];
+    static char t[200];
     if (j[0] != '{') return "";
-    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,\"to_dsd\":%u,\"crossfeed\":%s,", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100, (unsigned)to_dsd, to_rate && fed ? "true" : "false");
+    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,\"to_dsd\":%u,\"crossfeed\":%s,\"filter\":%s,\"filter_installed\":%s,", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100, (unsigned)to_dsd, to_rate && fed ? "true" : "false", filtered() ? "true" : "false", eta_filter_installed() ? "true" : "false");
     return t;
 }
 static DWORD WINAPI answers(void *arg)
@@ -534,6 +542,17 @@ static DWORD WINAPI answers(void *arg)
         else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); dsd_changed(); strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play dsd ", 9)) { by_dop = !strcmp(line + 9, "dop"); dsd_changed(); strcpy(r, "{\"ok\":true}"); }   /* else auto. From the next song */
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play dither ", 12)) {   /* auto or off */
+            bool off = !strcmp(line + 12, "off"), known = off || !strcmp(line + 12, "auto");
+            if (known) undithered = off;
+            strcpy(r, known ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"dither: auto or off\"}");
+        }
+        else if (!strncmp(line, "play filter ", 12)) {   /* auto, on or off */
+            int f = 3;
+            while (f-- && strcmp(line + 12, FILTER_WORDS[f])) {}
+            if (f >= 0) filter = f;
+            strcpy(r, f >= 0 ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"filter: auto, on or off\"}");
+        }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
             eta_feed f;
             bool on, known = eta_feed_parse(line + 10, &on, &f);
@@ -565,6 +584,7 @@ int out_process(const wchar_t *id)
     done = CreateEventW(NULL, TRUE, FALSE, NULL);
     beat = awake_ms();
     player_init();
+    eta_filter_load(NULL, NULL);   /* the ETA Filter add-on, if it is there and from ETA */
     HANDLE t = CreateThread(NULL, 0, answers, NULL, 0, NULL);
     if (!t) return 1;
     bool by_asio = out_is_asio(id);
@@ -584,7 +604,7 @@ int out_process(const wchar_t *id)
         LeaveCriticalSection(&turn);
         if (no_way) say("%s", convert ? "ETA Player couldn't convert this DSD song. It was skipped." : "This DSD song was skipped. To play it, turn on Convert When Needed under Play To, or choose DoP if your DAC supports it.");
         if (!due) { pump(20); continue; }
-        bool dop = is_dop(), dsd = dop || p == ETA_PHYS_DSD32, full = dsd ? !turned() : !altered(), by_c = convert && !dsd;
+        bool dop = is_dop(), dsd = dop || p == ETA_PHYS_DSD32, full = dsd ? !turned() : !altered(p), by_c = convert && !dsd;
         if (by_c && song_bits(p) <= 24 && converted(p, r, by_asio)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
         if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (by_asio ? asio_play() : wasapi_play()) continue; }
         if (by_c && song_bits(p) > 24 && converted(p, r, by_asio)) continue;
@@ -620,7 +640,15 @@ static bool screen;
 static uint32_t asio_has;   /* bits of CONV_RATE that an ASIO driver said it has: only while it plays */
 static const wchar_t *rate_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"rate %ls", out_id); return k; }   /* each output has its own */
 int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
-void out_set_rate(int r) { set_setting(rate_key(), r); }
+int out_rate_own(void) { int r = out_rate(); return screen && r == 48000 ? 0 : r; }
+void out_set_rate(int r) { set_setting(rate_key(), r >= 0 ? r : screen ? 48000 : 0); }
+static const wchar_t *off_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"dsp off %ls", out_here ? out_id : L"receiver"); return k; }
+bool out_off(void) { return setting(off_key(), 0); }
+void out_set_off(bool off) { set_setting(off_key(), off); }
+static const wchar_t *filter_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"filter %ls", out_id); return k; }
+int out_filter(void) { int f = setting(filter_key(), FILTER_AUTO); return f == FILTER_ON || f == FILTER_OFF ? f : FILTER_AUTO; }
+void out_set_filter(int f) { set_setting(filter_key(), f); }
+bool out_filter_there(int said) { return eta_filter_there(said); }
 static const wchar_t *dop_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"dop %ls", out_id); return k; }
 bool out_dop(void) { return setting(dop_key(), 0); }
 void out_set_dop(bool on) { set_setting(dop_key(), on); }
@@ -754,13 +782,16 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
         return 0;
     }
     char turn_to[40];
-    if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }   /* each command has its own thread: the one that comes last says what is set by then */
-    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play dsd ", 9) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
+    if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }
+    if (!strcmp(cmd, "play dither")) cmd = out_off() ? "play dither off" : "play dither auto";   /* each command has its own thread: the one that comes last says what is set by then */
+    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play dsd ", 9) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play filter ", 12) || !strncmp(cmd, "play dither ", 12) || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
     if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && out_dop()) talk(10000, "play dsd dop", all, sizeof all);
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
+    if (child && !had && out_off()) talk(10000, "play dither off", all, sizeof all);
+    if (child && !had && out_filter() != FILTER_AUTO) { snprintf(turn_to, sizeof turn_to, "play filter %s", FILTER_WORDS[out_filter()]); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
     if (child && !had && !setting(L"album queue", 1)) talk(10000, "play album-queue off", all, sizeof all);
     if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */

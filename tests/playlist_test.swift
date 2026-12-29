@@ -5,7 +5,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
-        for k in ["lastPlayed", "lastPlace", "output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
+        for k in ["lastPlayed", "lastPlace", "output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x", "filter x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
@@ -333,6 +333,12 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         UserDefaults.standard.removeObject(forKey: "volume")
         let words = try String(contentsOfFile: told, encoding: .utf8)
         check(words == "play volume 40\nplay convert on\nplay files 0\t\(a)\nplay files 0\t\(a)\nplay volume 40\nplay convert off\n", "to convert or not is said once at the start, and when it changes: \(words)")
+        UserDefaults.standard.set(false, forKey: "filter x"); h.filter(); h.choose(.init(id: "x", name: "My DAC"))
+        let bassOff = try String(contentsOfFile: told, encoding: .utf8).hasSuffix("play filter off\n")
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0)
+        check(try bassOff && String(contentsOfFile: told, encoding: .utf8).hasPrefix("play filter off\n"), "the ETA Filter, switched off, is off before the next first song too")
+        UserDefaults.standard.removeObject(forKey: "filter x")
         h.rate(96000)
         check(Here.rate("x") == 96000 && Here.rate("y") == 0, "a sample rate is remembered for its own output")
         h.choose(.init(id: "x", name: "My DAC"))
@@ -413,6 +419,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(r.quality == "Bit-perfect · 16-bit / 44.1 kHz", "and what is, still is")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "s.wav", "bit_perfect": false, "crossfeed": true, "to_rate": 44_100, "to_bits": 24]]
         check(r.quality == "Crossfeed · Dithered to 24-bit / 44.1 kHz", "crossfeed on its way to a receiver: \(r.quality ?? "-")")
+        r.status = ["player": ["format": "24-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": false, "filter": true, "to_rate": 44_100, "to_bits": 24]]
+        check(r.quality == "AAC · ETA Filter · Dithered to 24-bit / 44.1 kHz", "the ETA Filter shows: \(r.quality ?? "-")")
         r.status = ["player": ["format": "24-bit packed", "rate": 88_200, "track": "d.dsf", "dsd_rate": 11_289_600, "dop": false, "bit_perfect": false]]
         check(r.quality == "DSD256 · Converted to PCM, 24-bit / 88.2 kHz", "DSD for a DAC that takes none: \(r.quality ?? "-")")
 
@@ -431,7 +439,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(!there.wrappedValue.on, "and then what the service says counts")
 
         // The switch in the bar: crossfeed, dither and the DSD mode together, and off, as ETA is when it is new.
-        let chosen = ["modes dither", "modes dsd", "modes dsd x", "rates"]
+        let chosen = ["modes dither", "modes dsd", "modes dsd x", "modes filter x", "dsp off x", "dsp off receiver", "rates"]
         for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
         var asks = Set<String>()
         let one = NSLock()   // each command comes on a thread of its own
@@ -446,8 +454,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         away.status = ["crossfeed": "6 700 280", "dither": "on", "dsd": "dop"]; asks = []
         cross.setModes(away, false)
         try await Task.sleep(for: .milliseconds(400))
-        check(asks == ["play feed off", "dither auto", "dsd auto"], "off: all as when new: \(asks)")
-        away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]; asks = []
+        check(asks == ["play feed off", "dither off", "dsd auto"], "off: nothing changes the sound any more, and lossy songs get no dither either: \(asks)")
+        away.status = ["crossfeed": "off", "dither": "off", "dsd": "auto"]; asks = []
         cross.setModes(away, true)
         try await Task.sleep(for: .milliseconds(400))
         check(asks == ["play feed 6.000 700 280", "dither on", "dsd dop"], "on again: the DSD mode chosen before: \(asks)")
@@ -455,11 +463,24 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         away.status = ["crossfeed": "off", "dither": "on", "dsd": "auto"]
         check(cross.modes(away), "dither alone counts as on")
         let rows = cross.effects(away)
-        check(rows.map(\.id) == ["crossfeed", "dither", "dsd", "eta filter"] && rows[1].on && rows[1].value == "On" && !rows[3].ready, "the DSP window: each effect of a receiver, dither on, the ETA Filter not yet: \(rows.map(\.id))")
+        check(rows.map(\.id) == ["crossfeed", "dither", "dsd", "eta filter"] && rows[1].on && rows[1].value == "On" && !rows[3].ready && rows[3].value == "Coming soon", "the DSP window: each effect of a receiver, dither on, the ETA Filter not there yet: \(rows.map(\.id))")
         asks = []
         if case .choice(let now, _) = rows[1].control { now.wrappedValue = "off" }
         try await Task.sleep(for: .milliseconds(300))
         check(asks == ["dither off"], "its dither menu tells the service: \(asks)")
+
+        // Off right after On: the status is still from before both, and Off counts all the same.
+        try await Task.sleep(for: .milliseconds(2200))
+        for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
+        away.status = ["crossfeed": "off", "dither": "auto", "dsd": "auto"]
+        cross.setModes(away, true); try await Task.sleep(for: .milliseconds(300)); asks = []
+        cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300))
+        check(asks.isSuperset(of: ["play feed off", "dither off"]) && !cross.modes(away), "off right after on: \(asks)")
+        // Dither that the user had switched off stays off.
+        try await Task.sleep(for: .milliseconds(2200))
+        away.status = ["crossfeed": "6 700 280", "dither": "off", "dsd": "auto"]; asks = []
+        cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300))
+        check(asks == ["play feed off"], "off doesn't bring dither back: \(asks)")
 
         // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
         let air = Player(); air.ask = { _ in ["ok": true] }
@@ -546,7 +567,55 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check((UserDefaults.standard.dictionary(forKey: "rates") as? [String: Int])?["x"] == 128 && cross.of(ours).wrappedValue.on, "on: DSD and crossfeed are back")
         let here = cross.effects(ours)
         check(here.map(\.id) == ["crossfeed", "dither", "volume", "rate", "eta filter"] && here[3].value == "DSD128" && here[1].on, "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
+
+        // The ETA Filter: it lights the bar's button when it runs by itself, and the switch turns it off too. Each output keeps its switch.
+        cross.of(ours).wrappedValue.on = false   // the checks before left it on, and Crossfeed.shared remembers it without its default
+        for k in ["convert", "crossfeed x", "filter x", "rates"] { UserDefaults.standard.removeObject(forKey: k) }
+        let lossy: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": true, "filter_installed": true]], bass = cross.filter(ours)
+        func row(_ id: String) -> Effect { cross.effects(ours).first { $0.id == id }! }
+        ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": false]]
+        check(row("eta filter").value == "Coming soon" && !row("eta filter").ready, "without the add-on, the row says that the ETA Filter is coming soon")
+        ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": true]]
+        check(!bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on && row("eta filter").ready && !row("dither").on, "off at first, with a lossless song")
+        check(!cross.dithering(ours) && !cross.modes(ours), "and the bar's button is dark")
+        ours.status = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 44_100, "to_bits": 24, "filter": false, "filter_installed": false]]
+        check(row("dither").on && cross.dithering(ours) && !cross.filtering(ours) && cross.modes(ours), "a lossy song without the add-on: plain dither, which lights the button")
+        ours.status = lossy
+        check(bass.wrappedValue && cross.filtering(ours) && row("eta filter").on && row("dither").on && cross.modes(ours), "on by itself with a lossy one, and so is the switch")
+        bass.wrappedValue = false
+        check(!bass.wrappedValue && !cross.filtering(ours) && Here.filter("x") == false && Here.filter("y") == nil, "switched off, it is off at once, for this output")
+        bass.wrappedValue = true
+        check(bass.wrappedValue && cross.filtering(ours) && Here.filter("x") == true, "and on")
+        ours.status = [:]
+        check(bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on, "its light is on only while it changes the sound")
+        check(row("eta filter").ready && row("eta filter").value == "On", "and its switch stays when nothing plays")
+        func dsd(_ dop: Bool) -> [String: Any] { ["player": ["format": "24-bit packed", "rate": dop ? 176_400 : 88_200, "dsd_rate": 2_822_400, "dop": dop, "bit_perfect": dop, "to_rate": 0]] }
+        ours.status = dsd(false); check(cross.dithering(ours) && row("dither").on, "DSD made into PCM gets dither, which lights the button")
+        ours.status = dsd(true); check(!cross.dithering(ours) && !row("dither").on, "as DoP it doesn't")
+        UserDefaults.standard.set(false, forKey: "convert"); ours.status = lossy
+        check(!bass.wrappedValue && !cross.filtering(ours), "never without Convert When Needed")
+        bass.wrappedValue = true
+        check(bass.wrappedValue && UserDefaults.standard.bool(forKey: "convert"), "which it turns on")
+        ours.status = [:]
+        // Off is off (ETA#275): the ETA Filter, dither, crossfeed and the sample rate, whatever the status still says. It stays so when ETA Player starts again, until something is turned on.
+        for k in ["convert", "crossfeed x", "filter x", "rates"] { UserDefaults.standard.removeObject(forKey: k) }
+        cross.of(ours).wrappedValue.on = true; bass.wrappedValue = true
+        UserDefaults.standard.set(["x": 96000], forKey: "rates"); ours.status = lossy
+        check(cross.modes(ours), "with all of them on, so is the switch")
+        cross.setModes(ours, false); try await Task.sleep(for: .milliseconds(2300))   // longer than what was asked for counts
+        check(!cross.modes(ours) && !cross.filtering(ours) && !bass.wrappedValue && !cross.of(ours).wrappedValue.on, "off with a lossy song: the button is dark, the filter and crossfeed are off")
+        check(Here.rate("x") == 0, "and songs keep their own sample rate")
+        let again = Crossfeed()   // as after a restart
+        check(!again.modes(ours) && !again.filtering(ours), "off after a restart too")
+        cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
+        check(cross.modes(ours) && bass.wrappedValue && cross.of(ours).wrappedValue.on && Here.rate("x") == 96000, "on: all that was chosen is back")
+        for k in ["convert", "crossfeed x", "rates", "modes dsd x"] { UserDefaults.standard.removeObject(forKey: k) }
+        cross.of(ours).wrappedValue.on = false; bass.wrappedValue = true; try await Task.sleep(for: .milliseconds(2300))
+        check(cross.modes(ours), "the ETA Filter alone counts as on")
+        cross.setModes(ours, false); check(!cross.modes(ours) && !cross.of(ours).wrappedValue.on, "so the switch turns it off, and not crossfeed on")
         Here.shared.choose(nil)
-        for k in ["convert", "crossfeed x", "crossfeed receiver"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
+        away.status = lossy
+        check(!cross.filtering(away) && !cross.filter(away).wrappedValue && cross.effects(away).last?.value == "Coming soon", "not on a receiver, where it is coming soon")
+        for k in ["convert", "crossfeed x", "crossfeed receiver", "filter x"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

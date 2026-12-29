@@ -110,7 +110,10 @@ extern wchar_t out_id[200], out_name[200];
 void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
-void out_set_rate(int r);
+int out_rate_own(void);                              /* the same without the 48 kHz a screen starts with */
+void out_set_rate(int r);                           /* -1: as when the output was new */
+bool out_off(void);                                 /* the DSP switch is off, for the output or for receivers: until something is turned on again, a lossy song plays as it is */
+void out_set_off(bool off);
 bool out_dop(void);                                 /* DSD songs go to it as DoP, because the user says that it knows DoP; else as PCM. Not for ASIO */
 void out_set_dop(bool on);
 int out_feed(void);                                  /* its crossfeed, as in BAE: 1 low, 2 medium, 3 strong, 5 custom, 6 resistor; below 0: off, and which it was */
@@ -119,6 +122,9 @@ int out_feed_value(int i);                           /* 0: tenths of a dB below 
 void out_set_feed_value(int i, int v);               /* 0 to 2 make it custom */
 double out_feed_below(void);                         /* dB, the resistor's too */
 const char *out_feed_words(void);                    /* the command for it */
+int out_filter(void);                                /* its ETA Filter: FILTER_AUTO, FILTER_ON or FILTER_OFF (filter.h) */
+void out_set_filter(int f);
+bool out_filter_there(int said);                     /* whether its add-on is installed (eta_filter_there) */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */
@@ -203,7 +209,7 @@ void panel_pill(view *v, box b, int id, float size);       /* the three icons wi
 void panel_tag(view *v, float right, float top);     /* what they stand for */
 void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
-bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
+bool sound_on(void);                                 /* anything that changes the sound, chosen or by itself */
 void sound_switch(void);
 void sound_show(float right, float top, float room);   /* the glass window with every effect and crossfeed: its upper right corner in the window, and how much height there is */
 void panel_show(bool on);

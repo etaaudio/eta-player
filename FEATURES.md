@@ -44,6 +44,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
 | WMA plays (versions 1 and 2; on the Mac no WMA Pro or Lossless), with its tags and cover | yes | yes |
 | Lossy songs (MP3, AAC, WMA) play on such an output at four times their sample rate, through a linear-phase filter and with dither | yes | yes |
+| Dither for every lossy song on such an output, also at its own sample rate | yes | yes |
+| The ETA Filter on such an output, by itself for lossy songs, from an add-on signed by ETA that is already installed | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | Crossfeed for headphones, as in BAE, for each such output | yes | yes |
@@ -56,8 +58,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| DSP at the top of the window, whatever plays the music: a sine wave in the bar, stepped when the sound modes are off and smooth and orange when they are on, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all sound modes on or off | yes | yes |
-| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on DSP | yes | yes |
+| DSP at the top of the window, whatever plays the music: a sine wave in the bar, smooth and orange while anything is on, chosen or by itself, else stepped, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all of it on or off | yes | yes |
+| One switch at the top for crossfeed, dither, the ETA Filter, a fixed sample rate and the DSD modes, as in Lyte: a double-click on DSP. Off is kept for each output, and songs it takes then reach it bit for bit at full volume | yes | yes |
 | The same switch as All in the DSP window | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |

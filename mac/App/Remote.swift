@@ -186,6 +186,7 @@ import SwiftUI
                 switch e.control {
                 case .none: break
                 case .crossfeed: row.now = c.of(p).wrappedValue.shown; row.choices = (["off"] + Feed.modes).map { Offer.Choice(id: $0, name: $0.capitalized) }
+                case .toggle(let on, _): row.now = on.wrappedValue ? "on" : "off"; row.choices = [Offer.Choice(id: "off", name: "Off"), Offer.Choice(id: "on", name: "On")]
                 case .choice(let now, let words): row.now = now.wrappedValue; row.choices = words.map { Offer.Choice(id: $0.0, name: $0.1) }
                 }
                 return row
@@ -207,6 +208,7 @@ import SwiftUI
             var f = c.of(p).wrappedValue
             if to == "off" { f.on = false } else if Feed.modes.contains(to) { f.pick(to); f.on = true } else { return }
             c.of(p).wrappedValue = f
+        case .toggle(let on, _): if ["on", "off"].contains(to) { on.wrappedValue = to == "on" }
         case .choice(let now, let words): if words.contains(where: { $0.0 == to }) { now.wrappedValue = to }
         }
     }

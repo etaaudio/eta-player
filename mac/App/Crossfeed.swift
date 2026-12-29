@@ -17,6 +17,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     @Published var open = false
     private var id = ""
     private var last: Task<Void, Never>?
+    private var words: [String: (is: String, until: Date)] = [:]   // dither and dsd as asked of a receiver's service: its status is up to a second old, and Off right after On would go by it
 
     /// ETA's service keeps whether a receiver's is on. An output's needs Convert When Needed: it is off without it, and turns it on.
     func of(_ p: Player) -> Binding<Feed> {
@@ -27,6 +28,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
             return f
         }, set: { f in
             self.askedModes = nil
+            if f.on { self.wake(p) }
             self.id = id; self.feed = f; f.keep(id)
             self.last?.cancel(); self.asked = nil
             if p.here != nil {
@@ -44,31 +46,73 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
         })
     }
 
+    /// A receiver's setting: as asked, for 2 s, else as its service says.
+    private func word(_ p: Player, _ what: String) -> String? {
+        guard let now = p.status[what] as? String else { return nil }
+        return words[what].flatMap { $0.until > Date() ? $0.is : nil } ?? now
+    }
+    private func say(_ p: Player, _ what: String, _ to: String) {
+        objectWillChange.send()
+        words[what] = (to, Date().addingTimeInterval(2)); p.run("\(what) \(to)")
+    }
+    /// One effect is turned on after Off: from here on songs get their dither again.
+    private func wake(_ p: Player) {
+        let id = p.here?.id ?? "receiver"
+        guard Here.off(id) else { return }
+        Here.off(id, false)
+        if p.here != nil { Task.detached { Here.shared.dither() } } else if word(p, "dither") == "off", UserDefaults.standard.string(forKey: "modes dither") != "off" { say(p, "dither", "auto") }
+    }
+
     private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
 
-    /// The button in the bar: whether any of crossfeed, dither and the DSD modes is on. Without it ETA changes only what the device can't play.
+    /// Whether the ETA Filter runs in what plays. Only on an output of this Mac, whose second process says so: it knows which songs are lossy (windows/lossy.h).
+    func filtering(_ p: Player) -> Bool { p.here.map { converts && Here.filter($0.id) != false && !Here.off($0.id) } == true && p.player?["filter"] as? Bool == true }
+    /// Whether what plays on an output of this Mac gets dither: whatever ETA changes there does, and always a lossy song, and DSD made into PCM.
+    func dithering(_ p: Player) -> Bool {
+        guard p.here != nil, converts, let pl = p.player else { return false }
+        return pl["to_rate"] as? Int ?? 0 > 0 || (pl["dsd_rate"] as? Int ?? 0 > 0 && pl["dop"] as? Bool != true && pl["bit_perfect"] as? Bool == false)
+    }
+    /// Its switch: as the user set it, which each output keeps, else as it runs. It needs Convert When Needed, as crossfeed does.
+    func filter(_ p: Player) -> Binding<Bool> {
+        Binding(get: { p.here.map { self.converts && Here.filter($0.id) == true } == true || self.filtering(p) }, set: { on in
+            guard let id = p.here?.id else { return }
+            let converts = self.converts
+            self.objectWillChange.send()
+            if on { self.wake(p) }
+            UserDefaults.standard.set(on, forKey: "filter \(id)")
+            if on, !converts { UserDefaults.standard.set(true, forKey: "convert") }
+            Task.detached { if on, !converts { Here.shared.convert(true) }; Here.shared.filter() }
+        })
+    }
+
+    /// The button in the bar: whether anything is on that changes the sound, chosen or by itself. Turned off with it, ETA changes only what the device can't play, and the volume.
     func modes(_ p: Player) -> Bool {
         if let askedModes { return askedModes }
         if of(p).wrappedValue.on { return true }
-        if let id = p.here?.id { return converts && Self.dsd(id) > 0 }
-        return p.status["dither"] as? String == "on" || !["auto", ""].contains(p.status["dsd"] as? String ?? "")
+        if let id = p.here?.id { return converts && !Here.off(id) && (Here.filter(id) == true || Here.chosen(id) > 0 || dithering(p)) }
+        return word(p, "dither") == "on" || !["auto", ""].contains(word(p, "dsd") ?? "")
     }
-    private static func dsd(_ id: String) -> Int { let r = (UserDefaults.standard.dictionary(forKey: "rates") ?? [:])[id] as? Int ?? 0; return r < 1000 ? r : 0 }   // 64, 128, 256: DSD; else a sample rate
 
     /// Off, what was chosen is kept for the next time.
     func setModes(_ p: Player, _ on: Bool) {
         let d = UserDefaults.standard, feed = of(p)
+        Here.off(p.here?.id ?? "receiver", !on)
         if feed.wrappedValue.on != on { feed.wrappedValue.on = on }
         if let id = p.here?.id {
-            let r = on ? d.integer(forKey: "modes dsd \(id)") : Self.dsd(id)
-            if !on { d.set(r, forKey: "modes dsd \(id)") }
-            if r > 0 { Task.detached { Here.shared.rate(on ? r : 0) } }
+            let r = on ? d.integer(forKey: "modes dsd \(id)") : Here.chosen(id)
+            if on {
+                if d.bool(forKey: "modes filter \(id)") { d.set(true, forKey: "filter \(id)") }
+            } else {
+                d.set(r, forKey: "modes dsd \(id)"); d.set(Here.filter(id) == true, forKey: "modes filter \(id)")
+                if Here.filter(id) == true { d.removeObject(forKey: "filter \(id)") }   // one effect turned on later brings back only itself
+            }
+            Task.detached { Here.shared.dither(); Here.shared.filter(); if r > 0 { Here.shared.rate(on ? r : nil) } }
         } else {
-            for (what, first) in [("dither", "on"), ("dsd", "auto")] {
-                guard let now = p.status[what] as? String else { continue }
+            for (what, first, off) in [("dither", "on", "off"), ("dsd", "auto", "auto")] {   // dither auto would still be there for lossy songs
+                guard let now = word(p, what) else { continue }
                 if !on { d.set(now, forKey: "modes \(what)") }
-                let to = on ? d.string(forKey: "modes \(what)") ?? first : "auto"
-                if to != now { p.run("\(what) \(to)") }
+                let to = on ? d.string(forKey: "modes \(what)") ?? first : off
+                if to != now { say(p, what, to) }
             }
         }
         askedModes = on
@@ -90,7 +134,7 @@ struct SteppedSine: Shape {
     }
 }
 
-/// One period of a smooth sine wave: the DSP button's icon while the sound modes are on.
+/// One period of a smooth sine wave: the DSP button's icon while anything is on.
 struct SmoothSine: Shape {
     func path(in r: CGRect) -> Path {
         Path { p in
@@ -102,7 +146,7 @@ struct SmoothSine: Shape {
     }
 }
 
-/// DSP in the bar. A click opens its window, and a double-click turns the sound modes on or off. While those are on, its wave is smooth and glows in the colour of BAE's effects.
+/// DSP in the bar. A click opens its window, and a double-click turns all of it on or off. While anything is on, its wave is smooth and glows in the colour of BAE's effects.
 struct DSPButton: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
@@ -118,7 +162,7 @@ struct DSPButton: View {
                 .frame(width: 36, height: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.4)
-        .help("Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode \(on ? "off" : "on")")
+        .help("Click for DSP: crossfeed, dither and more. Double-click to turn \(on ? "every effect off" : "crossfeed and what you chose before on")")
         .accessibilityLabel("DSP").accessibilityValue(on ? "On" : "Off").accessibilityAction(named: on ? "Turn Off" : "Turn On") { c.setModes(p, !on) }
     }
 
@@ -155,7 +199,7 @@ struct DSPOver: View {
 
 /// One row of the DSP window. A new effect is one more entry in Crossfeed.effects.
 struct Effect: Identifiable {
-    enum Control { case none, crossfeed, choice(Binding<String>, [(String, String)]) }
+    enum Control { case none, crossfeed, toggle(Binding<Bool>, String), choice(Binding<String>, [(String, String)]) }
     let id: String, name: String, about: String
     var value: String   // what it does now: Off, a mode, a number
     var on = false   // whether it changes the sound now
@@ -171,23 +215,27 @@ extension Crossfeed {
         if let id = p.here?.id {
             let d = UserDefaults.standard, volume = d.object(forKey: "volume") == nil ? 100 : Int(d.double(forKey: "volume").rounded()), rate = rate ?? Here.rate(id)
             all += [
-                Effect(id: "dither", name: "Dither", about: "Added by itself while ETA changes the sound: volume, crossfeed or a conversion.", value: converts ? "Automatic" : "Off", on: converts && (volume < 100 || feed.on)),
+                Effect(id: "dither", name: "Dither", about: "Added by itself to lossy songs, and while ETA changes the sound: volume, crossfeed or a conversion.", value: !converts ? "Off" : Here.off(id) ? "When Needed" : "Automatic", on: converts && (volume < 100 || feed.on) || dithering(p)),
                 Effect(id: "volume", name: "Volume", about: "Below 100 %, the music is turned down here. Set it under Play To.", value: converts ? "\(volume) %" : "Off", on: converts && volume < 100),
                 Effect(id: "rate", name: "Sample Rate", about: "One rate, or DSD, for every song. Set it under Play To.", value: rate == 0 ? "Automatic" : rate < 1000 ? "DSD\(rate)" : "\(String(format: "%g", Double(rate) / 1000)) kHz", on: converts && rate > 0),
             ]
         } else {
-            if let dither = p.status["dither"] as? String {
+            if let dither = word(p, "dither") {
                 let words = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]
                 all.append(Effect(id: "dither", name: "Dither", about: "Automatic: only while ETA changes the sound. On: also for other apps' sound.", value: words.first { $0.0 == dither }?.1 ?? dither, on: dither == "on",
-                                  control: .choice(Binding(get: { dither }, set: { p.run("dither \($0)") }), words)))
+                                  control: .choice(Binding(get: { dither }, set: { Here.off("receiver", false); self.say(p, "dither", $0) }), words)))
             }
-            if let dsd = p.status["dsd"] as? String {
+            if let dsd = word(p, "dsd") {
                 let words = [("auto", "Automatic"), ("native", "Native"), ("dop", "DoP"), ("pcm", "PCM")]
                 all.append(Effect(id: "dsd", name: "DSD", about: "Automatic: native DSD if the DAC takes it, else PCM.", value: words.first { $0.0 == dsd }?.1 ?? dsd, on: dsd != "auto",
-                                  control: .choice(Binding(get: { dsd }, set: { p.run("dsd \($0)") }), words)))
+                                  control: .choice(Binding(get: { dsd }, set: { self.say(p, "dsd", $0) }), words)))
             }
         }
-        all.append(Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false))   // ponytail: no filter yet, only its place
+        let filter = self.filter(p)
+        let installed = p.here != nil && out_filter_there((p.player?["filter_installed"] as? Bool).map { $0 ? 1 : 0 } ?? -1)   // not on receivers: eta-sender makes their sound
+        all.append(!installed ? Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false)
+            : Effect(id: "eta filter", name: "ETA Filter", about: "A little more sub-bass.", value: filter.wrappedValue ? "On" : "Off", on: filtering(p),
+                     control: .toggle(filter, "Until you use this switch, lossy songs such as MP3 and AAC have it while Dither is Automatic. The music is a little quieter with it, so that nothing clips.")))
         return all
     }
 }
@@ -374,7 +422,7 @@ struct DSPWindow: View {
                 Text("DSP").font(.headline).foregroundStyle(Color.ink)
                 Spacer()
                 Toggle("All", isOn: Binding(get: { on }, set: { c.setModes(p, $0) })).toggleStyle(.switch).controlSize(.small)
-                    .help("Turns crossfeed, dither and your DSD mode \(on ? "off" : "on"), as a double-click on the button in the bar does")
+                    .help("Turns \(on ? "every effect off" : "crossfeed and what you chose before on"), as a double-click on the button in the bar does")
             }.padding(.horizontal, 4)
             VStack(spacing: 10) {
                 let all = c.effects(p)
@@ -402,6 +450,7 @@ struct DSPWindow: View {
                 Button { feeds.toggle() } label: {
                     HStack(spacing: 4) { Text(e.value).fontWeight(e.on ? .semibold : .regular); Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(feeds ? 0 : -90)) }.contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(Color.ink).accessibilityLabel(feeds ? "Hide Crossfeed's Settings" : "Show Crossfeed's Settings")
+            case .toggle(let on, let help): Toggle(e.name, isOn: on).labelsHidden().toggleStyle(.switch).controlSize(.small).help(help)
             case .choice(let now, let words):
                 Picker(e.name, selection: now) { ForEach(words, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().fixedSize()
             }

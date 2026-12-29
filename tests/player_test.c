@@ -202,6 +202,7 @@ static void receiver(void)
     check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
     close_settings();
 }
+static bool dark(void) { thing t; if (!see(MAIN, L"DSP", &t)) return false; IAccessible_Release(t.a); return !wcscmp(t.name, L"DSP"); }   /* lit, its name says more */
 static void quick_clicks(void)
 {
     press(MAIN, L"Receiver"); press(MAIN, L"Details for Experts");
@@ -214,7 +215,7 @@ static void quick_clicks(void)
     from = nheard;
     twice_on(L"DSP"); UNTIL(asked(from, "dither on") && there(MAIN, L"DSP. The sound modes are on"));
     twice_on(L"DSP");
-    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on DSP, and off again at once, are off");
+    check(UNTIL(asked(from, "dither off") && asked(from, "play feed off")), "the sound modes switched on with a double-click on DSP, and off again at once, are off");
     Sleep(500);
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
     mouse(WM_LBUTTONDOWN, L"DSP", 0.5); mouse(WM_LBUTTONUP, L"DSP", 0.5);
@@ -225,7 +226,7 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "dither on") && asked(from, "play feed ") && ticked(MENU, L"All") && there(MAIN, L"DSP. The sound modes are on")), "All switches the sound modes on, as a double-click on DSP does");
     from = nheard;
     press(MENU, L"All");
-    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off") && !ticked(MENU, L"All")), "and off again");
+    check(UNTIL(asked(from, "dither off") && asked(from, "play feed off") && !ticked(MENU, L"All") && dark()), "and off again, with the button dark");
     static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];
@@ -472,7 +473,25 @@ static void dsd_here(void)
     remove("Music\\d.dsf"); remove("said.txt");
 }
 
-static DWORD WINAPI limit(void *a) { (void)a; Sleep(90000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+/* DSP switched off for one of this PC's outputs (ETA#275): the ETA Filter with it, which is on here, and it stays so when ETA Player starts again. */
+static bool reopens(void) { return starts() && (UNTIL(there(MAIN, L"Song 1")) || UNTIL(there(MAIN, L"Song 1"))); }
+static void ends(void) { TerminateProcess(it.hProcess, 0); WaitForSingleObject(it.hProcess, 5000); CloseHandle(it.hThread); CloseHandle(it.hProcess); }
+static void off_stays(void)
+{
+    char ini[MAX_PATH + 40];
+    snprintf(ini, sizeof ini, "%s\\ETA\\player.ini", dir);
+    ends();
+    WritePrivateProfileStringA("player", "output", "none", ini); WritePrivateProfileStringA("player", "filter none", "1", ini); WritePrivateProfileStringA("player", "crossfeed none", "-2", ini);
+    check(reopens() && UNTIL(there(MAIN, L"DSP. The sound modes are on")), "an output's ETA Filter alone lights DSP");
+    twice_on(L"DSP");
+    check(UNTIL(dark()), "a double-click turns it off");
+    ends();
+    check(reopens() && UNTIL(dark()), "and it is off after a restart");
+    twice_on(L"DSP");
+    check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && GetPrivateProfileIntA("player", "filter none", 0, ini) == 1, "on: the ETA Filter is back");
+}
+
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(110000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
 {
@@ -515,7 +534,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); last_song(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); last_song(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); off_stays(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

@@ -495,10 +495,10 @@ static void on_player(const char *j)
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
-        bool cross = jbool(pl, "crossfeed");
-        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
-        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, (int)jnum_or(pl, "to_dsd", 0));
-        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
+        bool cross = jbool(pl, "crossfeed"), filter = jbool(pl, "filter");
+        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"", *e = filter ? L"ETA Filter \u00b7 " : L"";
+        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, e, (int)jnum_or(pl, "to_dsd", 0));
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, e, (loud < 100 || cross || filter || (out_here && s && lossy(s))) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
@@ -694,7 +694,7 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
-/* DSP's icon around x and y: one period of a sine wave, smooth while the sound modes are on, else in steps, as a DAC holds each sample.
+/* DSP's icon around x and y: one period of a sine wave, smooth while anything is on, else in steps, as a DAC holds each sample.
    The Mac's SmoothSine and SteppedSine (mac/App/Crossfeed.swift). */
 static void dsp_sine(view *v, float x, float y, bool smooth, float thick, ink c)
 {
@@ -736,7 +736,7 @@ static void bar(view *v)
         if (ids[i] == P_SOUND) {
             bool on = sound_on();
             click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
-            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
+            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn %ls", on ? L"every effect off" : L"crossfeed and what you chose before on"));
             dsp_sine(v, b.x + 18, 26, on, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
         } else {
             click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
