@@ -202,7 +202,7 @@ static DWORD WINAPI decoder(void *arg)
     return 0;
 }
 
-typedef struct { char *cmd; wchar_t *first; LONG turn, at; } play_job;
+typedef struct { char *cmd; wchar_t *first; LONG turn, at; double from; } play_job;
 static volatile LONG first_gen;   /* moves on when another song is to play first */
 
 /* `play files`, once the first track exists. eta-send waits for the next one's file (the decoder
@@ -213,13 +213,13 @@ static DWORD WINAPI play_thread(void *arg)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ensure_decoded(j->first, &first_gen, j->at);
     free(j->first);
-    run_turn(j->cmd, j->turn);
+    run_turn(j->cmd, j->turn, j->from);
     free(j);
     return 0;
 }
 
-/* `play files` with these, starting with number `start`. */
-void play_files(const char *const *paths, int n, int start)
+/* `play files` with these, starting with number `start`, `from` seconds into it. */
+void play_files(const char *const *paths, int n, int start, double from)
 {
     size_t cap = 32, at;
     wchar_t w[LONG_PATH], q[LONG_PATH + 24];
@@ -234,6 +234,7 @@ void play_files(const char *const *paths, int n, int start)
         at += strlen(c + at);
     }
     j->cmd = c;
+    j->from = from;
     j->first = _wcsdup(wide(paths[start], w, N(w)));
     static uint64_t last;
     uint64_t this = j->first ? fnv(j->first) : 0;
