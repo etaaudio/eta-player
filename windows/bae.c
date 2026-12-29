@@ -20,7 +20,7 @@ static tone_is is = TONE_UNKNOWN;
 static wchar_t told[300];
 static bool bad;
 
-static void tell(const wchar_t *t, bool wrong) { lstrcpynW(told, t, N(told)); bad = wrong; }
+static void say_so(const wchar_t *t, bool wrong) { lstrcpynW(told, t, N(told)); bad = wrong; }
 static void post(news_ *n) { if (!PostMessageW(win, WM_APP_BAE, 0, (LPARAM)n)) free(n); }
 static bool on_thread(LPTHREAD_START_ROUTINE f, news_ *n)
 {
@@ -94,7 +94,7 @@ void tone_download(void)
     if (is == TONE_GETTING || is == TONE_LOOKING) return;
     news_ *n = calloc(1, sizeof *n);
     if (n) n->kind = GOT;
-    tell(L"", false);
+    say_so(L"", false);
     if (on_thread(get, n)) is = TONE_GETTING;
 }
 
@@ -140,7 +140,7 @@ void tone_switch(bool on)
 {
     wchar_t k[240];
     set_setting(key(L"bae on", k), on);
-    tell(L"", false);
+    say_so(L"", false);
     tone_send();
 }
 
@@ -165,18 +165,18 @@ void tone_set_response(const char *from)   /* NULL: none */
     wchar_t k[240], was[LONG_PATH], w[LONG_PATH], part[LONG_PATH], to[LONG_PATH], f[80] = L"";
     WIN32_FILE_ATTRIBUTE_DATA a;
     bool had = response_file(was);
-    tell(L"", false);
+    say_so(L"", false);
     if (from) {
         FILETIME t;
         wide(from, w, N(w));
-        if (!GetFileAttributesExW(w, GetFileExInfoStandard, &a)) { tell(L"The impulse response can't be read.", true); return; }
-        if (a.nFileSizeHigh || a.nFileSizeLow > BAE_IR_MAX_BYTES) { tell(L"The impulse response is larger than 16 MB.", true); return; }
+        if (!GetFileAttributesExW(w, GetFileExInfoStandard, &a)) { say_so(L"The impulse response can't be read.", true); return; }
+        if (a.nFileSizeHigh || a.nFileSizeLow > BAE_IR_MAX_BYTES) { say_so(L"The impulse response is larger than 16 MB.", true); return; }
         GetSystemTimePreciseAsFileTime(&t);
         swprintf(f, N(f), L"bae-response-%08lx%08lx.wav", t.dwHighDateTime, t.dwLowDateTime);
         beside(f, to);
         if (swprintf(part, N(part), L"%ls.part", to) < 0 || !CopyFileW(w, part, FALSE) || !SetFileAttributesW(part, FILE_ATTRIBUTE_NORMAL) || !MoveFileExW(part, to, MOVEFILE_WRITE_THROUGH)) {
             DeleteFileW(part);
-            tell(L"Couldn't save the impulse response on this PC.", true);
+            say_so(L"Couldn't save the impulse response on this PC.", true);
             return;
         }
         const wchar_t *name = wcsrchr(w, '\\');
@@ -253,7 +253,7 @@ static void ask_for(kind k, const char *with)
     wcscpy(n->of, out_id);
     snprintf(n->cmd, cap, "play bae %s\t%s\t%s", k == LINK ? "link" : "preset", folder(L"bae", f), with);
     char *cmd = n->cmd;
-    tell(L"", false);
+    say_so(L"", false);
     if (!on_thread(ask_it, n)) free(cmd);
 }
 void tone_copy(void)
@@ -279,7 +279,7 @@ void tone_paste(void)
         }
         CloseClipboard();
     }
-    if (u[0]) ask_for(PRESET, u); else tell(L"Copy a BAE preset link first.", true);
+    if (u[0]) ask_for(PRESET, u); else say_so(L"Copy a BAE preset link first.", true);
 }
 static bool to_clipboard(const wchar_t *t)
 {
@@ -300,20 +300,20 @@ void tone_news(LPARAM lp)
     bool here = out_here && !wcscmp(n->of, out_id);   /* else another output was chosen meanwhile */
     switch (n->kind) {
     case LOOKED: is = n->is; break;
-    case GOT: if (n->text[0]) tell(n->text, true); look_again(); break;
+    case GOT: if (n->text[0]) say_so(n->text, true); look_again(); break;
     case HEARD:
         if (!here) break;
         if (!n->ok) { wchar_t k[240]; set_setting(key(L"bae on", k), 0); if (is != TONE_GETTING) look_again(); }   /* its folder may have gone */
-        if (n->text[0] || bad) tell(n->text, n->text[0]);
+        if (n->text[0] || bad) say_so(n->text, n->text[0]);
         break;
     case PRESET:
         if (!here) break;
         if (n->ok) { bae_settings s = tone_get(); bae_take(&s, &n->s); tone_put(&s); if (tone_on()) tone_send(); }
-        tell(n->ok ? L"Preset pasted" : n->text, !n->ok);
+        say_so(n->ok ? L"Preset pasted" : n->text, !n->ok);
         break;
     case LINK:
         if (!here) break;
-        if (n->ok) { bool ok = to_clipboard(n->text); tell(ok ? L"Link copied" : L"Another program is using the clipboard. Try again.", !ok); } else tell(n->text, true);
+        if (n->ok) { bool ok = to_clipboard(n->text); say_so(ok ? L"Link copied" : L"Another program is using the clipboard. Try again.", !ok); } else say_so(n->text, true);
         break;
     }
     free(n);
