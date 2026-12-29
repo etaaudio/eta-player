@@ -58,6 +58,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
 | Large covers are kept, too | yes | no |
+| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | no |
 | cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
