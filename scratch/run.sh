@@ -1,5 +1,6 @@
 #!/bin/bash
 set -ux
+X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -z "$X" ] || export DEVELOPER_DIR="$X/Contents/Developer"; swiftc --version
 W=$RUNNER_TEMP/eta; O=$PWD/scratch/results; rm -rf "$O"; mkdir -p "$W" "$O"
 L="$HOME/Music/ETA"; mkdir -p "$L"; cp scratch/music/*.flac "$L/"
 make -C mac build/eta-player VERSION=2.6.0 > "$O/build.txt" 2>&1 || { tail -40 "$O/build.txt"; exit 1; }
