@@ -146,7 +146,8 @@ void added_free(added *a);
 enum { ON_PLAYLIST = 1, ON_LIBRARY };
 void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
-void library_start(void);
+void library_start(bool editions);
+void library_editions(bool one);   /* all editions of an album as one, or each by itself */
 void library_end(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
 void library_add(const char *folder);
@@ -166,6 +167,8 @@ extern bool finding;
 void covers_news(news *n);
 void covers_doing(wchar_t *text);
 void covers_draw(view *v, box b, float below);       /* below: how much of its end the player covers */
+enum { ORDERS_WIDE = 408 };   /* the orders, 6 of 60 and 6 around them, and the button for editions, 8 beside them and 34 wide */
+extern bool editions;      /* all editions of an album are one */
 bool covers_order(view *v, float x, float y, float right);
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);

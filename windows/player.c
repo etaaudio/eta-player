@@ -690,7 +690,7 @@ static void bar(view *v)
     for (int i = 0; i < 3; i++) if (ids[i] != P_ADD || !browsing) places[i] = x -= 38;
     search_right = x - 2;
     bool orders = browsing && !covers_album();
-    float edge = orders ? fminf(198 + 366, x - 46) : 186, l = search_place(search_right, edge);
+    float edge = orders ? fminf(198 + ORDERS_WIDE, x - 46) : 186, l = search_place(search_right, edge);
     round_box(v, at(l, 8, ends - l, 36), 18, fg(0.09f));   /* one glass for all of them; the open field grows in it */
     for (int i = 0; i < 3; i++) {
         if (ids[i] == P_ADD && browsing) continue;
@@ -1253,6 +1253,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     colours();
     art = setting(L"art", 1);
     browsing = setting(L"library", 0);
+    editions = setting(L"editions", 1);
     sort_by = (order)setting(L"order", BY_TEMPO);
     if (sort_by < BY_COLOUR || sort_by > BY_DATE) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
@@ -1270,7 +1271,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     if (!tray_start || !tray_wanted()) ShowWindow(h, shown);
     decode_start();
     keys_start();
-    library_start();
+    library_start(editions);
     poll_start();
     if (ntracks) { loading++; read_list(tracks, ntracks); }
     MSG m;

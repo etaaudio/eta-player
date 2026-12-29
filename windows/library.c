@@ -517,6 +517,30 @@ static void once(album *a, struct block **m)
 
 static bool same_format(const song *a, const song *b) { return !strcmp(a->f.kind, b->f.kind) && a->f.rate == b->f.rate && a->f.bits == b->f.bits; }
 
+/* What its album's title says of the mastering. MFSL also if only a folder says so. */
+static uint32_t mastering(const song *s) { return eta_mastering(s->album) | (eta_mastering(s->path) & ETA_MFSL); }
+static void sound_name(const song *s, char out[80])   /* "96 kHz / 24-bit · FLAC", "DSD64" */
+{
+    char l[60];
+    eta_sound_label(s->f, l, sizeof l);
+    bool kind = s->f.bits != 1 && s->f.kind[0];
+    snprintf(out, 80, "%s%s%s", l, kind ? " \xC2\xB7 " : "", kind ? s->f.kind : "");
+}
+/* Its format, and its name if it is a mastering of its own or another version has the same format. */
+const char *album_heading(const album *a, int i, char *out, size_t cap)
+{
+    const song *s = a->songs[i];
+    char f[80], other[80];
+    uint32_t title = eta_mastering(s->album);
+    bool called = title != 0;
+    sound_name(s, f);
+    for (int k = 0; k < a->nversions && !called; k++) if (a->versions[k] != i) { sound_name(a->songs[a->versions[k]], other); called = !strcmp(f, other); }
+    const char *part[] = { f, called ? s->album : "", mastering(s) & ~title & ETA_MFSL ? "MFSL" : "" };
+    out[0] = 0;
+    for (size_t k = 0; k < NEL(part); k++) if (part[k][0]) { size_t n = strlen(out); snprintf(out + n, cap - n, "%s%s", n ? " \xC2\xB7 " : "", part[k]); }
+    return out;
+}
+
 typedef struct {
     album *a;
     bool away;
@@ -553,7 +577,7 @@ static void read_titles(part *p, int np, struct block **tmp)
         p[i].title = text_in(tmp, w);
         p[i].edition = edition_in(tmp, w, strlen(w));
         p[i].bare = edition_in(tmp, w, eta_without_take(w));
-        p[i].made = eta_mastering(a->title) | eta_mastering(a->songs[0]->album) | (eta_mastering(a->songs[0]->path) & ETA_MFSL);   /* MFSL also if only a folder says so */
+        p[i].made = eta_mastering(a->title) | mastering(a->songs[0]);
         p[i].number = eta_disc_number(a->title);
         p[i].disc = p[i].number ? p[i].number : disc_of(a->songs[0]);
         for (int j = 1; j < a->n && p[i].disc && !p[i].number; j++) if (disc_of(a->songs[j]) != p[i].disc) p[i].disc = 0;
@@ -829,7 +853,7 @@ static void find_homes(left *l, int n, const album *a, int na, const int *root)
 }
 
 static int by_content(const void *a, const void *b) { const eta_content *x = a, *y = b; int c = strcmp(x->title, y->title); return c ? c : by_number(&x->seconds, &y->seconds); }
-shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
+shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void *), void *arg)
 {
     shelf *h = shelf_parts(k);
     size_t cap = (size_t)h->n + 1;
@@ -859,7 +883,7 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
         qsort(inside + ns, (size_t)b->n, sizeof *inside, by_content);
         ns += b->n;
     }
-    if (!eta_together(c, h->n, root)) abort();
+    if (!eta_together_if(c, h->n, root, editions)) abort();
     /* The parts of each, one after the other. */
     for (int i = 0; i < h->n; i++) head[i] = -1;
     for (int i = h->n; i-- > 0;) { int r = root[i]; next[i] = head[r]; head[r] = i; }
