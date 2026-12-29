@@ -73,8 +73,9 @@ typealias ReleaseDates = ArtPicker
             let art = Array("\0image/png\0\u{3}\0".utf8) + [UInt8](png as Data), n = art.count + 10
             var b = Array("DSD ".utf8) + [UInt8](repeating: 0, count: 16) + [80, 0, 0, 0, 0, 0, 0, 0] + Array("fmt ".utf8)
             b += [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1] + [UInt8](repeating: 0, count: 19)
-            b += Array("ID3".utf8) + [3, 0, 0] + [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }
-            b += Array("APIC".utf8) + [24, 16, 8, 0].map { UInt8(art.count >> $0 & 255) } + [0, 0] + art
+            let tag: [UInt8] = [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }, size: [UInt8] = [24, 16, 8, 0].map { UInt8(art.count >> $0 & 255) }
+            b += Array("ID3".utf8) + [3, 0, 0] + tag
+            b += Array("APIC".utf8) + size + [0, 0] + art
             try Data(b).write(to: song)
             return CoverCopy(folder: d.path, title: name, artist: "Artist", song: song, cover: song)
         }
