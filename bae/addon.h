@@ -8,7 +8,8 @@
 
 /* The release that the players download, and the only place that says which. 0.x are prereleases, so GitHub's "latest" doesn't lead there. */
 #define BAE_ADDON_VERSION "0.1.0"
-#define BAE_ADDON_REPO "etaaudio/bae-core"
+#define BAE_ADDON_REPO "etaaudio/eta-addons"   /* the public repository of signed add-on binaries; its releases are <addon>-v<version> */
+#define BAE_ADDON_TAG "bae-core-v"
 #ifdef _WIN32
 #define BAE_ADDON_LIB "bae_ffi.dll"
 #else

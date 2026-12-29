@@ -67,7 +67,7 @@ static DWORD WINAPI get(void *arg)
     CreateDirectoryW(beside(L"bae.new", w), NULL);
     for (int i = 0; i < (int)N(FILES) && !n->text[0]; i++) {
         const wchar_t *why = L"";
-        swprintf(path, N(path), L"/" BAE_ADDON_REPO "/releases/download/v" BAE_ADDON_VERSION "/%hs", FILES[i]);
+        swprintf(path, N(path), L"/" BAE_ADDON_REPO "/releases/download/" BAE_ADDON_TAG BAE_ADDON_VERSION "/%hs", FILES[i]);
         swprintf(name, N(name), L"bae.new\\%hs", FILES[i]);
         HANDLE f = CreateFileW(beside(name, w), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (f == INVALID_HANDLE_VALUE) { wcscpy(n->text, L"Couldn't save the file on this PC."); break; }

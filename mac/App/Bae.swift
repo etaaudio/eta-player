@@ -28,7 +28,7 @@ struct BaeTone: Codable, Equatable {
 
 @MainActor final class Bae: ObservableObject {
     static let shared = Bae()
-    nonisolated(unsafe) static var folder = MetaEngine.folder.appending(path: "bae"), release = URL(string: "https://github.com/\(BAE_ADDON_REPO)/releases/download/v\(BAE_ADDON_VERSION)")!   // the test has its own
+    nonisolated(unsafe) static var folder = MetaEngine.folder.appending(path: "bae"), release = URL(string: "https://github.com/\(BAE_ADDON_REPO)/releases/download/\(BAE_ADDON_TAG)\(BAE_ADDON_VERSION)")!   // the test has its own
 
     @Published private(set) var there = false
     @Published private(set) var looked = false   // there says so
