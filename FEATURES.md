@@ -31,7 +31,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Playlist | yes | yes |
 | A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
 | Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
-| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | to do |
+| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
 | Closing the window stops the music and frees the output, also on a receiver | yes | to do |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
