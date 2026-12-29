@@ -280,7 +280,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             s.link = "READY"; await hears(p, s, 44); s.log = []; p.play(row: 2); try await pause(0.3); check(s.log == ["start 2", "seek 44.0"], "another computer took the receiver: the song takes it back, and goes on: \(s.log)")
             await hears(p, s, 45, "paused"); s.log = []; p.play(row: 2); try await pause(0.3); check(s.log == ["resume"], "paused, it needs no new start for that: \(s.log)") }
         do { let (p, s) = try await clicked()
-            var dsd = Track(URL(fileURLWithPath: file("row 4.dsf")), title: "Row 4", artist: "", format: "DSD64")
+            var dsd = Track(url: URL(fileURLWithPath: file("row 4.dsf")), title: "Row 4", artist: "", format: "DSD64")
             dsd.seconds = 90; dsd.playable = true; p.tracks.append(dsd)
             p.play(row: 4); try await pause(0.3); await hears(p, s, 12); p.stop()
             check(p.startsAt(p.tracks[4]) == 12, "a DSD song keeps its place")
