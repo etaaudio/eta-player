@@ -56,7 +56,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed for headphones on a receiver | yes | yes |
 | DSP at the top of the window, whatever plays the music: a sine wave in the bar, stepped when the sound modes are off and smooth and orange when they are on, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all sound modes on or off | yes | yes |
 | One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on DSP | yes | yes |
-| The same switch as All in the DSP window | yes | to do |
+| The same switch as All in the DSP window | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
 | Small player | no | yes |
