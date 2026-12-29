@@ -119,6 +119,7 @@ double out_feed_below(void);                         /* dB, the resistor's too *
 const char *out_feed_words(void);                    /* the command for it */
 int out_filter(void);                                /* its ETA Filter: FILTER_AUTO, FILTER_ON or FILTER_OFF (filter.h) */
 void out_set_filter(int f);
+bool out_filter_there(int said);                     /* whether its add-on is installed (eta_filter_there) */
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */

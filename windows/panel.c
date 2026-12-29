@@ -492,12 +492,12 @@ bool sound_filtered(void)
     jsub(here_j, "player", s, sizeof s);
     return out_here && setting(L"convert", 1) && out_filter() != FILTER_OFF && jbool(s, "filter");
 }
-/* What plays on this PC's output gets dither: whatever ETA changes there does, and a lossy song always. */
+/* What plays on this PC's output gets dither: whatever ETA changes there does, and always a lossy song, and DSD made into PCM. */
 bool sound_dithered(void)
 {
     char s[2048];
     jsub(here_j, "player", s, sizeof s);
-    return out_here && setting(L"convert", 1) && jnum_or(s, "to_rate", 0) > 0;
+    return out_here && setting(L"convert", 1) && (jnum_or(s, "to_rate", 0) > 0 || (jnum_or(s, "dsd_rate", 0) > 0 && !jbool(s, "dop") && !jbool(s, "bit_perfect")));
 }
 static bool filter_on(void) { return setting(L"convert", 1) && (out_filter() == FILTER_ON || sound_filtered()); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
@@ -622,7 +622,7 @@ static float effects(view *v, float x, float y, float w)
     }
     char pj[2048];
     jsub(here_j, "player", pj, sizeof pj);
-    bool installed = out_here && jbool(pj, "filter_installed");
+    bool installed = out_here && out_filter_there(jfind(pj, "filter_installed") ? jbool(pj, "filter_installed") : -1);
     if (installed) {
         spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. Until you use this switch, lossy songs such as MP3 have it while Dither is Automatic. The music is a little quieter with it")->on = filter_on();
         if (sound_filtered()) circle(v, x + w - 46, y + 20, 3.5f, calm(0));   /* it changes the sound now */

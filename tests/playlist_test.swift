@@ -483,7 +483,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         for k in ["convert", "crossfeed x", "filter x", "rates"] { UserDefaults.standard.removeObject(forKey: k) }
         let lossy: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": true, "filter_installed": true]], bass = cross.filter(ours)
         func row(_ id: String) -> Effect { cross.effects(ours).first { $0.id == id }! }
-        ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false]]
+        ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": false]]
         check(row("eta filter").value == "Coming soon" && !row("eta filter").ready, "without the add-on, the row says that the ETA Filter is coming soon")
         ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": true]]
         check(!bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on && row("eta filter").ready && !row("dither").on, "off at first, with a lossless song")
@@ -498,6 +498,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(bass.wrappedValue && cross.filtering(ours) && Here.filter("x") == true, "and on")
         ours.status = [:]
         check(bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on, "its light is on only while it changes the sound")
+        check(row("eta filter").ready && row("eta filter").value == "On", "and its switch stays when nothing plays")
+        func dsd(_ dop: Bool) -> [String: Any] { ["player": ["format": "24-bit packed", "rate": dop ? 176_400 : 88_200, "dsd_rate": 2_822_400, "dop": dop, "bit_perfect": dop, "to_rate": 0]] }
+        ours.status = dsd(false); check(cross.dithering(ours) && row("dither").on, "DSD made into PCM gets dither, which lights the button")
+        ours.status = dsd(true); check(!cross.dithering(ours) && !row("dither").on, "as DoP it doesn't")
         UserDefaults.standard.set(false, forKey: "convert"); ours.status = lossy
         check(!bass.wrappedValue && !cross.filtering(ours), "never without Convert When Needed")
         bass.wrappedValue = true

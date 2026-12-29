@@ -87,6 +87,16 @@ static inline const char *eta_filter_load(const char *folder, const addon_signer
     if (f) fclose(f);
     return bad;
 }
+/* For the window, whose second process loads it: whether it is there and from ETA. said: that process's answer, which is remembered, or -1: none, as nothing plays. */
+static inline bool eta_filter_there(int said)
+{
+    static int there = -1;
+    char dir[3 * 1024];
+    FILE *f = NULL;
+    if (said >= 0) there = said;
+    else if (there < 0) { there = eta_filter_folder(dir, sizeof dir) && !addon_check(dir, ETA_FILTER_LIB, NULL, &f); if (f) fclose(f); }
+    return there;
+}
 #endif
 static inline bool eta_filter_installed(void) { return FILTER_LIB.lib != NULL; }
 

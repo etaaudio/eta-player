@@ -199,7 +199,7 @@ static volatile bool by_dop;     /* the user says that the device knows DoP */
 /* WASAPI: DSD as DoP at this rate, only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
 static void dsd_changed(void) { if (!out_is_asio(dev_id)) player_dsd_changed(); }   /* the next DSD song asks again. An ASIO driver gets DSD as it is, whatever is set */
-static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || filter == FILTER_ON || p == ETA_PHYS_S24_4)); }   /* a lossy song (lossy.h) gets dither */
+static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || p == ETA_PHYS_S24_4 || filter_runs(filter, false, true))); }   /* a lossy song (lossy.h) gets dither */
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
 static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
@@ -635,6 +635,7 @@ void out_set_rate(int r) { set_setting(rate_key(), r); }
 static const wchar_t *filter_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"filter %ls", out_id); return k; }
 int out_filter(void) { int f = setting(filter_key(), FILTER_AUTO); return f == FILTER_ON || f == FILTER_OFF ? f : FILTER_AUTO; }
 void out_set_filter(int f) { set_setting(filter_key(), f); }
+bool out_filter_there(int said) { return eta_filter_there(said); }
 static const wchar_t *dop_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"dop %ls", out_id); return k; }
 bool out_dop(void) { return setting(dop_key(), 0); }
 void out_set_dop(bool on) { set_setting(dop_key(), on); }

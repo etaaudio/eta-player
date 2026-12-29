@@ -109,7 +109,7 @@ static uint32_t no_dop;        /* the lowest rate at which the device refused Do
 static _Atomic bool by_dop;    /* the user says that the device knows DoP */
 /* DSD as DoP at this rate: only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
-static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || filter == FILTER_ON || p == ETA_PHYS_S24_4)); }   /* a lossy song (lossy.h) gets dither */
+static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || p == ETA_PHYS_S24_4 || filter_runs(filter, false, true))); }   /* a lossy song (lossy.h) gets dither */
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
 static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
@@ -470,6 +470,8 @@ static void *answers(void *arg)
     _exit(0);
     return arg;
 }
+
+bool out_filter_there(int said) { return eta_filter_there(said); }
 
 int out_process(const char *uid)
 {

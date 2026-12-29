@@ -72,7 +72,7 @@ static void heard(const char *path, bool dithers, int want, int32_t *to, bool lo
     char r[200];
     start(path);
     convert = dithers; filter = want;
-    assert((S.p == ETA_PHYS_S24_4) == lossy && altered(S.p) == (dithers && (lossy || want == FILTER_ON)));
+    assert((S.p == ETA_PHYS_S24_4) == lossy && altered(S.p) == (dithers && (lossy || (want == FILTER_ON && eta_filter_installed()))));   /* a switch left on without the add-on changes nothing */
     if (dithers) { free(R.b); assert(begin_as(S.p, S.rate, ETA_PHYS_S24_3, S.rate, false) && ring_open()); }
     shows();
     assert((strstr(with_form("{}"), "\"filter\":true") != NULL) == runs);
