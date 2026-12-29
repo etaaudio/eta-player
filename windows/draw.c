@@ -303,6 +303,45 @@ static uint8_t *whole_file(const wchar_t *p, bool chosen, size_t *n, bool *there
     fclose(f);
     return b;
 }
+static map several;   /* covers_shared */
+static SRWLOCK several_lock = SRWLOCK_INIT;
+void covers_shared(map folders)
+{
+    AcquireSRWLockExclusive(&several_lock);
+    map was = several;
+    several = folders;
+    ReleaseSRWLockExclusive(&several_lock);
+    map_free(&was);
+}
+bool cover_alone(const char *song)
+{
+    char dir[3 * LONG_PATH];
+    snprintf(dir, sizeof dir, "%s", song);
+    char *cut = strrchr(dir, '\\');
+    if (cut) *cut = 0;
+    AcquireSRWLockShared(&several_lock);
+    bool is = !map_at(&several, dir, false);
+    ReleaseSRWLockShared(&several_lock);
+    return is;
+}
+/* Is it a picture that shrink takes? Reads only its start. */
+static bool opens(const uint8_t *file, size_t n)
+{
+    bool own = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+    IWICImagingFactory *f = NULL;
+    IStream *s = SHCreateMemStream(file, (UINT)n);
+    IWICBitmapDecoder *d = NULL;
+    IWICBitmapFrameDecode *fr = NULL;
+    UINT W = 0, H = 0;
+    bool is = s && SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&f)) && SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(f, s, NULL, WICDecodeMetadataCacheOnDemand, &d))
+        && SUCCEEDED(IWICBitmapDecoder_GetFrame(d, 0, &fr)) && SUCCEEDED(IWICBitmapFrameDecode_GetSize(fr, &W, &H)) && W && H && (double)W * H <= 50e6;
+    if (fr) IWICBitmapFrameDecode_Release(fr);
+    if (d) IWICBitmapDecoder_Release(d);
+    if (f) IWICImagingFactory_Release(f);
+    if (s) IStream_Release(s);
+    if (own) CoUninitialize();
+    return is;
+}
 /* files: false if the scan knows that none of COVER_FILES is there. */
 static uint8_t *cover_of(const char *song, size_t *n, bool files)
 {
@@ -324,9 +363,12 @@ static uint8_t *cover_of(const char *song, size_t *n, bool files)
     }
     wchar_t *cut = wcsrchr(p, L'\\');
     if (cut) cut[1] = 0;
-    for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b && !(in && there); i++) {   /* before the one inside the song goes only a chosen one: the first of cover.jpg and cover.png that is there, or none */
+    /* Before the one inside the song go only cover.jpg and cover.png; where albums share the folder, only a chosen one: the first of the two that is there, or none */
+    bool chosen = in && !cover_alone(song);
+    for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b && !(chosen && there); i++) {
         swprintf(q, N(q), L"%ls%ls", p, COVER_FILES[i]);
-        b = whole_file(q, in, n, &there);
+        b = whole_file(q, chosen, n, &there);
+        if (b && !opens(b, *n)) { free(b); b = NULL; }
     }
     if (b) free(in); else if ((b = in)) *n = nin;
     return b;
