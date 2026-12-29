@@ -103,9 +103,11 @@ import SwiftUI
         self.folder = folder; on = Step.allCases.map { $0 == .rest }
         results = results.map { _ in "" }; head = "Ready"; count = ""; note = ""
     }
-    func start() {
+    private var quick = false           // started with Quick Scan: the engine's dupes only glances at the songs
+    func start(quick: Bool = false) {
         closeKey()
         guard eng == nil, state == .idle, page == nil else { return }
+        self.quick = quick
         results = results.map { _ in "" }; note = ""
         if folder.isEmpty { head = "First, choose a folder"; return }
         if !steps.contains(where: { on[$0.rawValue] }) { head = "First, switch on a step"; return }
@@ -256,7 +258,7 @@ import SwiftUI
         head = step.name; count = "Reading the folder"
         if !keepNote { note = "" }
         keepNote = false; archive = ""; closed = 0; waiting = 0
-        if !opened { order("open", folder) }
+        if !opened { if quick { order("open", folder, "quick") } else { order("open", folder) } }
         order(list)
         if step == .covers { order("search", "musicbrainz"); findCopies() }
         state = .looking
@@ -287,6 +289,7 @@ import SwiftUI
         case "again": count = "MusicBrainz is busy. Trying \(t(1)) again\u{2026}"
         case "twice":
             i.songs = n(2); i.head = relative(t(4)); i.sub = "\(songs(i.songs)), \(size(t(3))). Stays in \(relative(t(5)))"
+            if t(6) == "quick" { i.doubt = true; i.on = false; i.sub = "Probably the same: only the start and the end were compared. " + i.sub }   // a quick scan; not ticked beforehand
             add(i)
         case "merge":
             i.songs = n(2); i.doubt = !t(3).isEmpty; i.on = !i.doubt   // two editions, perhaps: the user has to tick it
@@ -357,7 +360,8 @@ import SwiftUI
     }
     private func reason(_ r: String) -> String {
         ["busy": "Some songs or albums couldn't be looked up. MusicBrainz is busy, or there is no internet. Try again later.", "no-key": "To search Discogs too, add your own key with the Discogs Key button.",
-         "key-refused": "Discogs doesn't accept your key.", "no-folder": "Can't find the folder.", "unread": "Nothing was moved, because some of the folder can't be read."][r] ?? "It didn't work (\(r))."
+         "key-refused": "Discogs doesn't accept your key.", "no-folder": "Can't find the folder.", "unread": "Nothing was moved, because some of the folder can't be read.",
+         "not-same": "Nothing was moved. A song that the quick scan took for a copy isn't the same. Start again without Quick Scan to see which."][r] ?? "It didn't work (\(r))."
     }
     private func ended(_ ok: Bool, _ o: String, _ why: String) {   // an order did
         if keyPage { keyEnded(ok, why); return }
@@ -502,6 +506,8 @@ struct TidyView: View {
             if t.state == .idle {
                 Text("Warning: you could lose music. Make a backup before you start.").font(.callout.weight(.medium)).foregroundStyle(warning).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
                 Button { t.start() } label: { Text("Start").frame(width: 96) }.buttonStyle(Filled(main: true)).controlSize(.large)
+                Button { t.start(quick: true) } label: { Text("Quick Scan").frame(width: 96) }.buttonStyle(Filled()).controlSize(.large)
+                    .help("Faster on a large library on a network share: duplicates are compared by their start and end only, and shown as probably the same, not ticked. Moving them compares them fully first.")
                 Button("Undo Last Move") { sure = true }.buttonStyle(Filled()).disabled(t.folder.isEmpty)
             } else {
                 Button { t.stop() } label: { Text(t.stopping ? "Stopping…" : "Stop").frame(width: 96) }.buttonStyle(Filled()).controlSize(.large).disabled(t.stopping)

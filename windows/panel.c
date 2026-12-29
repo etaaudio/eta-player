@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_FILTER };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_FILTER };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -482,7 +482,7 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (to != is) word_to(M[i].w, to);
     }
 }
-/* DSP in the bar: a click opens its window below it, a double-click switches the sound modes. */
+/* DSP in the bar: a click opens its window below it; a double-click, and All in that window, switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
 /* The ETA Filter of this PC's outputs, from the second process, which knows which songs are lossy (lossy.h). The switch as the user set it, else as it runs. */
@@ -590,6 +590,18 @@ static float effect_row(view *v, float x, float y, float w, wchar_t code, const 
     if (id) icon(v, x + w - 6, y + 21, 0xE70D, 9, fg(0.6f));
     return y + 44;
 }
+static void all_switch(view *v, float right, float y)   /* the same as a double-click on DSP */
+{
+    float tw = text_width(L"All", 14, REGULAR) + 2, w = tw + 8 + 34;
+    bool can = sound_can(), on = sound_on();
+    box b = at(right - w - 6, y - 4, w + 12, 28);
+    spot *s = spot_add(v, b, R_ALL, 0, ROLE_CHECK, L"All");
+    s->on = on; s->off = !can;
+    swprintf(s->tip, N(s->tip), L"Turns crossfeed, dither and your DSD mode %ls, as a double-click on the button in the bar does", on ? L"off" : L"on");
+    if (can && is_hot(v, R_ALL, 0)) round_box(v, b, 8, fg(0.06f));
+    text(v, at(right - w, y, tw, 20), L"All", 14, REGULAR, LEFT, fg(can ? 1 : 0.4f));
+    switch_box(v, right - 34, y, on);
+}
 static float effects(view *v, float x, float y, float w)
 {
     int r = out_rate(), shown = kind_shown();
@@ -597,6 +609,7 @@ static float effects(view *v, float x, float y, float w)
     const wchar_t *feed = L"Off";
     for (int i = 1; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == shown) feed = FEEDS[i].name;
     text(v, at(x, y, w, 20), L"DSP", 15, SEMIBOLD, LEFT, fg(1));
+    all_switch(v, x + w, y);
     y += 28;
     y = effect_row(v, x, y, w, 0xE7F6, L"Crossfeed", L"Brings the two sides of headphones together", sound_can() ? feed : L"Off", 0, true);
     if (out_here) {
@@ -1145,6 +1158,7 @@ void panel_click(view *v, int id, int arg)
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_FILTER: { int f = filter_on() ? FILTER_OFF : FILTER_ON; out_set_filter(f); if (f == FILTER_ON) converts(); run("play filter %s", FILTER_WORDS[f]); break; }
     case R_CROSSKIND: kind_set(arg); break;
+    case R_ALL: sound_switch(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
