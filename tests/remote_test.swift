@@ -50,6 +50,13 @@ import Network
         check(shelf.looks.values.allSatisfy { $0.small == nil }, "the small covers stay on the Mac")
         check(shelf.looks.count == 9 && shelf.looks["/Music/Plain\nplain"] == nil && shelf.looks["/Music/Unsorted/Kindling\n"] == nil, "a folder without a picture sends no look")
         check(Shelved.pack(Shelf(parts: parts.reversed()))?.version == sent.version, "the same library is the same version, in whatever order it was read")
+
+        // The phone can also show each edition by itself: a loose song with the cover of one of them belongs to that one.
+        folder("Unsorted/Fathom", "Bright Cartography", "", ["Fathom"], cover: 31)
+        let more = Album.gather(songs, looks: covers), its = Shelf(parts: more)
+        let alone = Album.together(more, editions: false).albums, there = Album.together(Album.gather(its.songs, looks: its.looks), editions: false).albums
+        check(alone.count == 6 && alone.contains { $0.songs.map(\.title) == ["Harbor", "Lantern", "Slow Compass", "Fathom"] }, "with each edition by itself the Mac has the song with one of them")
+        check(told(there) == told(alone), "and so has the phone: \(told(there))")
     }
 
     static func main() throws {
@@ -64,11 +71,15 @@ import Network
         func then(_ change: (inout Playing) -> Void) -> Bool { var n = was; change(&n.files); return n.news(since: was, after: 1) }
         check(!then { $0.at = 11 }, "the clock running on is no news")
         check(then { $0.title = "B"; $0.at = 0 } && then { $0.playing = false; $0.at = 11 } && then { $0.at = 90 } && then { $0 = Playing() }, "another song, pause, a jump and stop are")
+        func stopped(_ was: Bool?, _ now: Bool?) -> Bool { let song = Playing(title: "Meridian", at: 40, of: 200); return Now(files: song, stop: now).news(since: Now(files: song, stop: was), after: 1) }
+        check(stopped(true, false) && !stopped(true, true) && !stopped(false, false) && !stopped(nil, false), "Stop is news for a paused song too, which goes on showing")
         // An ETA Player from before Stop says nothing of it: the phone then has no Stop button.
         let before = #"{"files":{"playing":true,"title":"Meridian","artist":"Copper Fable","album":"Ultramarine","note":"","at":1,"of":200,"cover":""},"music":{"playing":false,"title":"","artist":"","album":"","note":"","at":0,"of":0,"cover":""},"receiver":"","receivers":[]"#
         func now(_ end: String) -> Now? { try? JSONDecoder().decode(Now.self, from: Data((before + end).utf8)) }
         let older = now("}"), newer = now(#","stop":false}"#)
         check(older?.files.title == "Meridian" && older?.stop == nil && newer?.stop == false, "an older Mac doesn't know Stop, a newer one says when there is nothing to stop")
+        let loud = now(#","stop":false,"volume":{"at":40,"fixed":true},"removes":true}"#)
+        check(older?.volume == nil && older?.removes == nil && loud?.volume == Now.Volume(at: 40, fixed: true) && loud?.removes == true, "nor a volume, nor taking songs off the playlist")
         check(Link.service(key) == Link.service(key) && Link.service(key) != Link.service(other), "the Bluetooth name is the key's own")
 
         let list = (0..<20_000).map { "Song \($0)" }, packed = Shelved.pack(list)!
@@ -107,6 +118,12 @@ import Network
         check(until(5) { news().count == 3 } && news()[2].now?.stop == true, "that there is something to stop too")
         a.send(Press(key: .stop))
         check(until(5) { pressed.count == 2 } && pressed[1].key == .stop && pressed[1].source == .files, "and Stop is on the list")
+        pressed.removeLast()
+        a.send(Press(key: .volume, at: 35))
+        check(until(5) { pressed.count == 2 } && pressed[1].key == .volume && pressed[1].at == 35, "the volume")
+        pressed.removeLast()
+        a.send(Press(key: .remove, id: "EF56"))
+        check(until(5) { pressed.count == 2 } && pressed[1].key == .remove && pressed[1].id == "EF56", "and taking a song off the playlist")
         pressed.removeLast()
         for bad in ["{\"key\":\"unpair\",\"source\":\"files\"}\n", "{\"key\":\"play\",\"source\":\"/etc/passwd\"}\n", "not json\n"] { a.c.send(content: Data(bad.utf8), completion: .idempotent) }
         a.send(Press(key: .next))
