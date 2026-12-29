@@ -209,6 +209,7 @@ struct CheckUpdate: View {
     var body: some View {
         let f = u.foundFor == ReceiverUpdate.receiver(p) ? u.found : nil
         let r: Row? = Releases.repos[p.status["rx_system"] as? String ?? ""] == nil ? nil : Self.row(p.status, found: f, checking: u.checking, getting: u.getting, error: u.error, started: u.started)
+        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
@@ -225,6 +226,66 @@ struct CheckUpdate: View {
             }
             toggle
         }.onDisappear { u.closed(p) }
+        switchRow
+        }
+    }
+
+    /// "Switch to ODE", only while βETA OS says ODE is on the card and can be started.
+    @ViewBuilder var switchRow: some View {
+        let other = p.status["rx_other"] as? String ?? ""
+        let sw = p.status["switch"] as? [String: Any]
+        let state = sw?["state"] as? String ?? ""
+        if let sw, !state.isEmpty {
+            let said = Self.switchSaid(sw)
+            HStack(spacing: 8) {
+                if !UpdateReceiver.ended.contains(state) { ProgressView().controlSize(.small) }
+                small(said.text, red: said.red)
+                Spacer(minLength: 0)
+            }
+        }
+        if other == "ode-os", sw == nil || UpdateReceiver.ended.contains(state) {
+            HStack {
+                Spacer(minLength: 0)
+                Button("Switch to ODE") { askSwitch() }.controlSize(.small).fixedSize()
+            }
+        }
+    }
+
+    func askSwitch() {
+        var text = "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System → βETA OS."
+        if p.status["rx_no_way_back"] as? Bool == true {
+            text += "\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and βETA OS is back."
+        }
+        let a = NSAlert()
+        a.messageText = "Switch to ODE?"
+        a.informativeText = text
+        a.addButton(withTitle: "Switch to ODE")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            let r = await Task.detached { () -> (error: String?, status: [String: Any]) in
+                let reply = Etad.ask("rx switch ode-os")
+                let err = reply["ok"] as? Bool == true ? nil : (reply["error"] as? String ?? "The switch failed.")
+                return (err, Etad.ask("status"))
+            }.value
+            if let sw = r.status["switch"] { p.status["switch"] = sw }
+            if let e = r.error, r.status["switch"] == nil { p.status["switch"] = ["state": "failed", "error": e] }
+        }
+    }
+
+    /// What to say while a switch runs, and afterwards.
+    static func switchSaid(_ s: [String: Any]) -> (text: String, red: Bool) {
+        switch s["state"] as? String ?? "" {
+        case "done": return ("ODE is running.", false)
+        case "failed":
+            let e = s["error"] as? String ?? ""
+            if e.contains("didn't start") { return ("ODE didn't start. βETA OS is running again.", true) }
+            if e.contains("doesn't answer") {
+                return ("ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: βETA OS comes back, or ODE starts again.", true)
+            }
+            return (e.isEmpty ? "The switch failed." : e, true)
+        default: return ("Switching to ODE…", false)
+        }
     }
 
     func small(_ text: String, red: Bool = false) -> some View {

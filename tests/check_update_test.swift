@@ -123,6 +123,10 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         }
         // counts towards the 60 an hour of this internet address, and the user's own button needs those
         if args.count == 2, args[1] == "limited" { print("live, running \(b2): \(await Releases.check(repo: repo, running: b2))") }
+        ck("switch done", CheckUpdate.switchSaid(["state": "done"]).text == "ODE is running.")
+        ck("switch came back", CheckUpdate.switchSaid(["state": "failed", "error": "ODE didn't start. βETA OS is running again."]).text == "ODE didn't start. βETA OS is running again.")
+        ck("switch unreachable", CheckUpdate.switchSaid(["state": "failed", "error": "ODE doesn't answer. Switch the receiver's power off and on: the old system comes back."]).text.hasPrefix("ETA can't reach the Pi."))
+        ck("switch asking", CheckUpdate.switchSaid(["state": "asking"]).text == "Switching to ODE…")
         print(bad == 0 ? "ok   Check for update: offers the right release" : "\(bad) failed")
         exit(bad == 0 ? 0 : 1)
     }

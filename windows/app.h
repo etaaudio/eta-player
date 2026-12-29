@@ -240,6 +240,7 @@ void update_check(void);
 void update_answer(LPARAM lp);
 void rx_check(const char *system, const char *version);   /* a newer version of the receiver's system; panel.c shows what comes of it */
 void rx_install(void);
+void rx_switch(void);                            /* asks the receiver to start ODE, which is on its card */
 bool rx_file(const char *path);                     /* a dropped update file; false: it isn't one */
 
 /* ---- access.c ---- */

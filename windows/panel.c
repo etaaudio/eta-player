@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_SWITCH, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -761,6 +761,39 @@ static float update_row(view *v, float x, float y, float w)
     if (r.note[0]) y += para(v, x, y, w, W(r.note), 12, REGULAR, LEFT, 4, r.red ? dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1) : fg(0.6f)) + 2;
     return y + 6;
 }
+/* "Switch to ODE", only while beta-OS says ODE is on the card. Afterwards, what came of it. */
+static float switch_row(view *v, float x, float y, float w)
+{
+    char other[20], sw[400], state[20], err[300];
+    wchar_t we[300];
+    jraw(status_j, "rx_other", other, sizeof other);
+    jsub(status_j, "switch", sw, sizeof sw);
+    jraw(sw, "state", state, sizeof state);
+    bool ended = !strcmp(state, "done") || !strcmp(state, "failed");
+    if (state[0]) {
+        const wchar_t *said = L"Switching to ODE\u2026";
+        bool red = false;
+        if (!strcmp(state, "done")) said = L"ODE is running.";
+        else if (!strcmp(state, "failed")) {
+            red = true;
+            utf8(jstr(sw, "error", we, N(we)), err, sizeof err);
+            if (strstr(err, "didn't start")) said = L"ODE didn't start. \u03B2ETA OS is running again.";
+            else if (strstr(err, "doesn't answer")) said = L"ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: \u03B2ETA OS comes back, or ODE starts again.";
+            else said = err[0] ? we : L"The switch failed.";
+        }
+        y += para(v, x, y, w, said, 12, REGULAR, LEFT, 4, red ? dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1) : fg(0.6f)) + 2;
+    }
+    if (!strcmp(other, "ode-os") && (!state[0] || ended)) {
+        const wchar_t *b = L"Switch to ODE";
+        float bw = text_width(b, 13, REGULAR) + 24;
+        box bb = at(x + w - bw, y + 1, bw, 26);
+        spot_add(v, bb, R_SWITCH, 0, ROLE_BUTTON, b);
+        round_box(v, bb, 13, fg(is_hot(v, R_SWITCH, 0) ? 0.2f : 0.1f));
+        text(v, bb, b, 13, REGULAR, CENTRE, fg(1));
+        y += 32;
+    }
+    return y;
+}
 static float receiver_rows(view *v, float x, float y, float w)
 {
     y = heading(v, x, y, L"Receivers");
@@ -778,6 +811,7 @@ static float receiver_rows(view *v, float x, float y, float w)
         y += 46;
         if (!r->paired && wcscmp(r->name, rx_name)) continue;
         y = update_row(v, x + 36, y, w - 36);
+        y = switch_row(v, x + 36, y, w - 36);
         int rest = ndac - ndacon;
         if (ndac > 1) for (int k = 0; k < ndac; k++) if (dacs[k].on) y = dac_row(v, x + 36, y, w - 36, k);
         if (rest > 0) {
@@ -1143,6 +1177,7 @@ void panel_click(view *v, int id, int arg)
     case R_DITHER: choose(&dither); break;
     case R_SENDER: choose(&sender); break;
     case R_NET: { char *j = calloc(1, 16384); HANDLE t = j ? CreateThread(NULL, 0, nets, j, 0, NULL) : NULL; if (t) CloseHandle(t); else free(j); break; }
+    case R_SWITCH: rx_switch(); break;
     case R_UPDATE: {
         char s[60], n[40];
         jraw(status_j, "rx_version", n, sizeof n);

@@ -367,6 +367,18 @@ static void rx_answer(answer *a)
     }
     free(a);
 }
+void rx_switch(void)   /* "Switch to ODE": only while status says rx_other is ode-os */
+{
+    wchar_t text[700] = L"The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System → βETA OS.";
+    if (jbool(status_j, "rx_no_way_back"))
+        wcscat(text, L"\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and βETA OS is back.");
+    if (!say(L"Switch to ODE?", text, L"Switch to ODE")) return;
+    char r[1024];
+    wchar_t e[300];
+    if (ask_within(15000, "rx switch ode-os", r, sizeof r)) say(L"Couldn't switch to ODE", L"ETA's background service isn't running.", NULL);
+    else if (!jbool(r, "ok")) say(L"Couldn't switch to ODE", jstr(r, "error", e, N(e))[0] ? e : L"The switch failed.", NULL);
+}
+
 static bool rx_busy(void)   /* the installer stops eta-send, which would be in the middle of it */
 {
     if (!panel_updating()) return false;
