@@ -22,8 +22,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Albums with the same cover are one, formats as versions | yes | yes |
 | Albums with the same album tag and artist, or with the same songs, are one, whatever their covers | yes | yes |
 | Loose songs that are still alone share one album, Singles, at the end in every order; one that an album has already stands behind that album | yes | yes |
-| Editions of an album are one ("Revolver", "Revolver [2009 Mono Remaster]"), whatever their covers | yes | to do |
-| A button beside the orders shows each edition by itself | yes | to do |
+| Editions of an album are one ("Ultramarine", "Ultramarine [2009 Mono Remaster]"), whatever their covers | yes | yes |
+| A button beside the orders shows each edition by itself | yes | yes |
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |

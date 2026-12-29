@@ -268,6 +268,29 @@ static void lost(void)   /* the mouse is taken away in the middle of a drag, as 
     place(L"Sort by Tempo", WM_LBUTTONDOWN, 0.5); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.2); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.6); LOST();
     check(UNTIL(still() == was), "nor the switch for the order");
 }
+static bool albums(const wchar_t *of)   /* " of 10": how many the slab says there are */
+{
+    thing t;
+    if (!see(MAIN, SLAB, &t)) return false;
+    IAccessible_Release(t.a);
+    const wchar_t *at = wcsstr(t.name, of);
+    return at && (!at[wcslen(of)] || at[wcslen(of)] == L',');
+}
+static void editions(void)   /* an album and its mono edition, by their folders' names */
+{
+    static const char *const DIRS[] = { "Music\\Nobody - Echo", "Music\\Nobody - Echo [Mono]" }, *const SONGS[] = { "One", "Two", "Three" };
+    char n[MAX_PATH];
+    for (int d = 0; d < 2; d++) {
+        CreateDirectoryA(DIRS[d], NULL);
+        for (int i = 0; i < 3; i++) { snprintf(n, sizeof n, "%s\\%s.wav", DIRS[d], SONGS[i]); silence(n); }
+    }
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(albums(L" of 10")), "two editions of an album are one");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 11")), "the button beside the orders shows each by itself");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 10")), "and as one again");
+}
 static bool chosen(const wchar_t *name)
 {
     thing t;
@@ -395,7 +418,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
