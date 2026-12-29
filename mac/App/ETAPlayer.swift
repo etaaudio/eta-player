@@ -143,7 +143,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var troubleAt = 0
     var moving: Task<Void, Never>?   // to another output, a stop, or a song being handed over: the next one waits for it
     let rings = SongRadio()   // the radio from a song (RadioRings.swift)
-    var owed: Track.ID?       // after this song the player's queue isn't what the playlist says. Looked at only while a radio is on, or was until the queue is right again (`led`)
+    var owed: Track.ID?       // after this song the player's queue isn't what the playlist says; nil: it is, or no radio was on
     private var handing: Task<Void, Never>?   // the songs after this one are made ready, to be handed over at its end
     private var given = 0     // the last `asked` that the player has answered: `queue` is what it has
     private var awake: NSObjectProtocol?
@@ -364,7 +364,6 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// With the files still to be read: a change made meanwhile must not lose them.
     func save() { UserDefaults.standard.set(tracks.map(\.url.path) + unread, forKey: "playlist") }
 
-    /// Play from this row, as the user asks.
     func play(row: Int, at: Double = 0) {
         guard tracks.indices.contains(row) else { return }
         if starting?.id == tracks[row].id, at == 0 { return }   // a third click: it is on its way
@@ -430,7 +429,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         if asked == mine { starting = nil }
     }
 
-    // MARK: The playlist changes below the song that plays (a radio from it). The player can't add to its queue, and a new start plays a song from its beginning: so it gets a new one when this song ends.
+    // MARK: The playlist changes below the song that plays
+    // The player can't add to its queue, and a new start plays a song from its beginning: so it gets a new queue when this song ends.
 
     /// This song's row. Taken off the playlist: that of the song before it in the queue, or -1, the top. Nil: it was never there.
     func spot(_ t: Track?) -> Int? {
@@ -443,7 +443,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private func below(_ t: Track) -> Int? { spot(t).flatMap { at in tracks.indices.first { $0 > at && tracks[$0].playable } } }
 
     private var led: Bool { rings.on != nil || owed != nil }
-    /// The last song, from this one on, after which the player's queue is as the playlist says. Nil: all of its queue is.
+    /// The last song, from this one on, up to which the player's queue is as the playlist says. Nil: all of it is.
     private func right(_ t: Track) -> Track.ID? {
         guard let i = queue.firstIndex(where: { $0.id == t.id }), let at = spot(t) else { return t.id }
         let from = at + 1, rest = queue[(i + 1)...], rows = tracks[from..<max(rings.end ?? tracks.count, from)].lazy.filter(\.playable)
@@ -498,7 +498,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         }
         return false
     }
-    /// Reads a file once, so that it is in memory when the player reads it.
+    /// Reads up to 256 MB of a file, so that it is in memory when the player reads it.
     private nonisolated static func load(_ file: URL, by end: Date) {
         let fd = open(file.path, O_RDONLY), size = 1 << 20
         guard fd >= 0 else { return }

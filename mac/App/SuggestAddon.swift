@@ -3,7 +3,7 @@
 // It is run as `eta-suggest radio` for each question, and gets one JSON object on stdin, then the end of input:
 //   {"version":1,"seed":"/...","mood":"calm|balanced|energetic","count":25,"played":["/...",...],
 //    "feedback":[{"path":"/...","event":"skip","played_s":3},{"path":"/...","event":"listen"}]}
-// Paths are those of library.json, byte for byte. `played`: played or queued in this radio, the oldest first; the last one is the song before its first answer.
+// Paths of library songs are as in library.json, byte for byte. `played`: passed over, played, then queued in this radio; the last one is the song before its first answer.
 // It answers with {"version":1,"songs":[{"path":"/..."},...]} in the order to play them, maybe fewer than `count`, and exits with 0.
 // Without an answer: 2 bad request, 3 the library can't be read, 4 nothing to play. Any other code: it crashed.
 import Foundation

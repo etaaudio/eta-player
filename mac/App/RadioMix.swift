@@ -8,7 +8,6 @@ enum Mood: String, CaseIterable, Codable, Sendable {
     var engine: String? { self == .shuffle ? nil : rawValue }
 }
 
-/// What became of a song.
 struct RadioEvent: Equatable, Sendable {
     enum Kind: Equatable, Sendable { case skip(played: Double), listen }   // played: seconds
     let path: String, kind: Kind
@@ -81,8 +80,8 @@ struct Taste: Sendable {
 // MARK: - Shuffle
 
 enum Shuffle {
-    /// `n` songs of the whole library by chance, those skipped before less often. Two in a row are never of the same artist or album, and none comes again
-    /// before all others were heard, as long as the library is large enough for that.
+    /// `n` songs of the whole library by chance, skipped genres and tempos less often. If the library is large enough, no two in a row share an artist or album,
+    /// and none comes again before all others.
     static func pick<R: RandomNumberGenerator>(_ n: Int, from songs: [MixSong], after: MixSong?, used: Set<String>, taste: Taste, using rng: inout R) -> [MixSong] {
         var names: [String: Int] = [:]   // numbers are compared faster; 0: no name, which is never the same as another
         func number(_ s: String) -> Int {
@@ -167,7 +166,7 @@ struct Hearing<ID: Hashable> {
 
 // MARK: - The log
 
-/// Skips and listens, in the listening log's file: its Pause and Clear are for these, too. It passes over lines without `key` and `start`, so these have neither.
+/// Skips and listens, in the file of the listening log to come: that passes over lines without `key` and `start`, so these have neither.
 enum RadioLog {
     private struct Line: Encodable { let radio, path, title, artist, album: String, mood: Mood, time: Date, seconds: Double? }
 
@@ -178,7 +177,7 @@ enum RadioLog {
         if case .skip(let s) = e.kind { played = s }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)   // anew each time: Clear deletes the file
+            let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)   // anew each time: the file may have been deleted
             guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             let coder = JSONEncoder()
             coder.dateEncodingStrategy = .iso8601; coder.outputFormatting = .withoutEscapingSlashes

@@ -9,7 +9,7 @@ TUIMAN ?=
 VERSION ?= $(shell cat ../VERSION)
 APP := $(OUT)/ETA Player.app
 LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift Art.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
-# The radio from a song: its rings, what they pick and the add-on's side. Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
+# Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
 RINGS := App/RadioMix.swift App/SuggestAddon.swift App/RadioRings.swift
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift $(RINGS)
 RADIOVIEW := ../eta-radio/RadioView.swift

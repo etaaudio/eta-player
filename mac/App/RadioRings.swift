@@ -1,6 +1,6 @@
 // The rings in the player's bar: a radio from the song that plays. SPDX-License-Identifier: MIT
 //
-// What it finds stands in the playlist right below that song, and the player gets it when the song ends or Next is pressed (Player.steer): the song that plays never starts anew.
+// What it finds stands in the playlist right below that song, and the player gets it when the song ends or Next is pressed (Player.steer, Player.run): the song that plays never starts anew.
 // (Player.radio is something else: internet radio, RadioPlay.swift.)
 import SwiftUI
 
@@ -26,7 +26,7 @@ import SwiftUI
 
     private struct Job: Sendable { let number: Int, mood: Mood, seed: Track?, played: [String], events: [RadioEvent], after: Track?, append: Bool, asked: Int }
     private var number = 0                             // only the last one asked for counts
-    private var jobs: [Bool: Task<Void, Never>] = [:]  // the last of the add-on, and of the library's shuffle, which doesn't wait for a slow add-on
+    private var jobs: [Bool: Task<Void, Never>] = [:]  // true: the library's shuffle, which doesn't wait for a slow add-on
     private var known: [MixSong]?                      // the library, for as long as the radio is on
     nonisolated private static let many = 25, few = 5, limit = 10.0   // seconds, for reading the files
 
@@ -68,7 +68,6 @@ import SwiftUI
         }
         refill()
     }
-    /// Looks for more while there are only a few to come.
     func refill() {
         if finding == nil, current != nil, ahead.count < Self.few, let mood = on?.mood { fetch(mood, append: true) }
     }
@@ -81,7 +80,6 @@ import SwiftUI
     var end: Int? { on.flatMap { s in p?.tracks.lastIndex { s.songs.contains($0.id) } }.map { $0 + 1 } }
     /// The song its songs stand below: the one that plays, or that played last.
     private var here: Track? { current ?? p?.stopped ?? p?.last }
-    /// Its songs that are still to come.
     private var ahead: [Track] {
         guard let p, let on else { return [] }
         return p.tracks[((p.spot(here) ?? -1) + 1)...].filter { on.songs.contains($0.id) }
@@ -197,7 +195,6 @@ import SwiftUI
 
 // MARK: - How it looks
 
-/// Two rings, each open on another side.
 struct Rings: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
@@ -256,7 +253,6 @@ struct RingsMenu: View {
     private func row(_ m: Mood) -> some View { RingsRow(title: m.title, chosen: (r.finding ?? r.on?.mood) == m) { r.start(m) } }
 }
 
-/// As wide as the window, like a menu's.
 struct RingsRow: View {
     let title: String
     var chosen = false

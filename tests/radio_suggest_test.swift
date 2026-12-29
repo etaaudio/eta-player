@@ -19,7 +19,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
 
     static func main() {
         #if !canImport(Darwin)
-        signal(SIGPIPE, SIG_IGN)   // there, the add-on's pipe is told to make none
+        signal(SIGPIPE, SIG_IGN)   // on a Mac the add-on's pipe is told to make none
         #endif
         try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         moods(); library(); taste(); shuffle(); hearing(); addon(); log()
@@ -92,7 +92,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         let forty = (0..<40).map { song("/\($0)", "\($0 % 2 == 0 ? "Artist" : "ARTIST") \($0 % 8)", "Album \($0 % 20)") }
         var count: [String: Int] = [:]
         for _ in 0..<4000 { count[pick(1, forty)[0].path, default: 0] += 1 }
-        ck("the whole library, evenly", count.count == 40 && count.values.allSatisfy { (60...145).contains($0) })   // 100 +- 4.5 sigma
+        ck("the whole library, evenly", count.count == 40 && count.values.allSatisfy { (60...145).contains($0) })   // 100, -4.1 to +4.6 sigma
         ck("no song twice while there are others", (0..<200).allSatisfy { _ in Set(pick(25, forty).map(\.path)).count == 25 })
         ck("neighbours by another artist, on another album", (0..<200).allSatisfy { _ in let a = forty[Int.random(in: 0..<40, using: &dice)]; return apart([a] + pick(25, forty, after: a)) })
         let ultra = ["Bright Cartography", "Copper Fable", "Velvet Parallax"].map { song("/u/\($0)", $0, "Ultramarine") }
@@ -253,7 +253,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
             return s.split(separator: "\n").map { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary) ?? [:] }
         }
         let listen: [String: Any] = ["radio": "listen", "path": "/m/1.flac", "title": "A \"line\"\nand another", "artist": "Copper Fable", "album": "Ultramarine", "mood": "calm", "time": "1970-01-01T00:00:00Z"]
-        let skip = listen.merging(["radio": "skip", "seconds": 3.5]) { $1 }   // neither has `key` or `start`: ListeningLog would take it as a song played
+        let skip = listen.merging(["radio": "skip", "seconds": 3.5]) { $1 }   // neither has `key` or `start`: the listening log to come would take it as a song played
         settings.set(true, forKey: "listeningLogPaused"); write(.listen); ck("paused", lines() == nil)
         settings.set(false, forKey: "listeningLogPaused"); write(.skip(played: 3.5)); write(.listen)
         ck("a line each", lines() == [skip as NSDictionary, listen as NSDictionary])
