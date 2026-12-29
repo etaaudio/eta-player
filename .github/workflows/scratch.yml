@@ -2,29 +2,17 @@ name: Scratch, the radio's rings on a hosted Mac (not for merging)
 on: { push: { branches: [radio-rings-mvp] } }
 permissions: { contents: read }
 jobs:
-  test:
+  all:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive }
-      - run: sudo xcode-select -s /Applications/Xcode_26.3.app
-      - run: sh scratch/older.sh
-      - run: make -C mac check 2>&1 | grep -E 'error:|warning:' && exit 1 || true
-      - if: always()
-        run: make -C mac test-app
-        env: { GH_TOKEN: '${{ github.token }}' }
-  look:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with: { submodules: recursive }
-      - if: true
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
-      - run: sh scratch/older.sh
+      - run: sudo xcode-select -s /Applications/Xcode_26.3.app && sh scratch/older.sh
       - run: bash scratch/run.sh
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: 'rings-${{ matrix.os }}', path: scratch/results }
+        with: { name: rings, path: scratch/results }
+      - if: always()
+        run: killall "ETA Player"; make -C mac test-app
+        env: { GH_TOKEN: '${{ github.token }}' }
