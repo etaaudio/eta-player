@@ -29,8 +29,9 @@ make() { rm -rf "$1"; mkdir "$1"; echo "$2" > "$1/$LIB"; echo "$2" > "$1/version
 ok() { ./test "$@" || { echo "FAIL: refused: $*"; exit 1; }; }
 no() { if says=$(./test "$@"); then echo "FAIL: not refused: $*"; exit 1; fi; [ -n "$says" ] || { echo "FAIL: it didn't say why: $*"; exit 1; }; }
 
-ok codesign "$root/tests/bae_codesign.sig"
-echo "ok   bae: ETA's certificate, in a signature that codesign made with its key"
+# made by codesign with the certificate ETA had before "ETA Audio 2026"
+ok codesign "$root/tests/bae_codesign.sig" e963c697cdc2f5fc7cc678c0d5f52775c009fa3f52971ed5b0e4659d1893ecef
+echo "ok   bae: a signature that codesign made is read, and ETA's former certificate is refused"
 make a one; ok check a "$fp"
 make a one us 6; ok check a "$fp"   # pages of 64 bytes
 no check a eta

@@ -40,16 +40,16 @@ int main(int argc, char **argv)
         fwrite(cd, 1, n, f); be(f, 0xfade0b01); be(f, (uint32_t)(8 + m)); fwrite(cms, 1, m, f);
         return fclose(f);
     }
-    if (!strcmp(what, "codesign") && argc > 2) {   /* codesign <file>: what codesign itself made with ETA's key, of a library that isn't here: its CMS is ETA's, and only of its CodeDirectory */
+    if (!strcmp(what, "codesign") && argc > 3) {   /* codesign <file> <fingerprint>: what codesign itself made, of a library that isn't here: its CMS is by that certificate, only of its CodeDirectory, and not by ETA's of now */
         uint8_t *b = file(argv[2], &n);
         uint32_t ncd = 0, ncms = 0;
         const uint8_t *cd = blob(b, n, u32(b + 16), 0xfade0c02, &ncd), *cms = blob(b, n, u32(b + 24), 0xfade0b01, &ncms);
-        assert(cd && cms && cms_by(cms + 8, ncms - 8, cd, ncd, ADDON_ETA.sha256));
-        uint8_t other[32];
-        memcpy(other, ADDON_ETA.sha256, 32); other[31] ^= 1;
-        assert(!cms_by(cms + 8, ncms - 8, cd, ncd, other));
-        b[u32(b + 16) + 60] ^= 1;
+        uint8_t by[32];
+        hex(argv[3], by, 32);
+        assert(cd && cms && cms_by(cms + 8, ncms - 8, cd, ncd, by));
         assert(!cms_by(cms + 8, ncms - 8, cd, ncd, ADDON_ETA.sha256));
+        b[u32(b + 16) + 60] ^= 1;
+        assert(!cms_by(cms + 8, ncms - 8, cd, ncd, by));
         return 0;
     }
     if (argc < 4) return 2;

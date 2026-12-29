@@ -598,7 +598,7 @@ static void all_switch(view *v, float right, float y)   /* the same as a double-
     box b = at(right - w - 6, y - 4, w + 12, 28);
     spot *s = spot_add(v, b, R_ALL, 0, ROLE_CHECK, L"All");
     s->on = on; s->off = !can;
-    swprintf(s->tip, N(s->tip), L"Turns crossfeed, dither and your DSD mode %ls, as a double-click on the button in the bar does", on ? L"off" : L"on");
+    swprintf(s->tip, N(s->tip), out_here ? L"Turns crossfeed, BAE and your DSD rate %ls, as a double-click on the button in the bar does" : L"Turns crossfeed, dither and your DSD mode %ls, as a double-click on the button in the bar does", on ? L"off" : L"on");
     if (can && is_hot(v, R_ALL, 0)) round_box(v, b, 8, fg(0.06f));
     text(v, at(right - w, y, tw, 20), L"All", 14, REGULAR, LEFT, fg(can ? 1 : 0.4f));
     switch_box(v, right - 34, y, on);
