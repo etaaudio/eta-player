@@ -192,6 +192,11 @@ static bool begin_as(eta_phys p, uint32_t rate, eta_phys q, uint32_t out, bool d
     return true;
 }
 static bool turned(void) { return convert && loud < 100; }
+static uint32_t no_dop;          /* the lowest rate at which the device refused DoP; 0: none yet */
+static volatile bool by_dop;     /* the user says that the device knows DoP */
+/* WASAPI: DSD as DoP at this rate, only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
+static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
+static void dsd_changed(void) { if (!out_is_asio(dev_id)) player_dsd_changed(); }   /* the next DSD song asks again. An ASIO driver gets DSD as it is, whatever is set */
 static bool altered(void) { return turned() || (convert && (fed || conv_is_dsd(only))); }
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
@@ -523,9 +528,11 @@ static DWORD WINAPI answers(void *arg)
                 if (strstr(r, "\"ok\":true")) say("Paused: with Convert When Needed off, music plays at full volume. Turn your amplifier down, then press play.");
             }
             convert = on;
+            dsd_changed();
             strcpy(r, "{\"ok\":true}");
-        } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); loud = v < 0 ? 0 : v > 100 ? 100 : v; strcpy(r, "{\"ok\":true}"); }
-        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); strcpy(r, "{\"ok\":true}"); }
+        } else if (!strncmp(line, "play volume ", 12)) { int v = atoi(line + 12); v = v < 0 ? 0 : v > 100 ? 100 : v; if ((v < 100) != (loud < 100)) dsd_changed(); loud = v; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); dsd_changed(); strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play dsd ", 9)) { by_dop = !strcmp(line + 9, "dop"); dsd_changed(); strcpy(r, "{\"ok\":true}"); }   /* else auto. From the next song */
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
             eta_feed f;
@@ -566,15 +573,28 @@ int out_process(const wchar_t *id)
         uint32_t r, r2;
         pump(0);
         EnterCriticalSection(&turn);
-        bool due = player_want(&p, &r);
+        bool due = player_want(&p, &r), no_way = false;
         if (player_take_started()) trouble[0] = 0;
-        if (due && p == ETA_PHYS_DSD32 && !by_asio) { player_dop(); due = player_want(&p, &r); }   /* WASAPI has no DSD */
+        if (due && p == ETA_PHYS_DSD32 && !by_asio) {   /* WASAPI has no DSD */
+            if (goes_dop(2 * r)) player_dop();
+            else if (!convert || !dsd_pcm(r) || !player_pcm(ETA_PHYS_S24_3, dsd_pcm(r), true)) { player_unplayable("DSD that can't be converted"); no_way = true; }
+            due = player_want(&p, &r);
+            if (due && p == ETA_PHYS_DSD32) due = false;   /* the next song, meanwhile: from the start */
+        }
         LeaveCriticalSection(&turn);
+        if (no_way) say("%s", convert ? "ETA Player couldn't convert this DSD song. It was skipped." : "This DSD song was skipped. To play it, turn on Convert When Needed under Play To, or choose DoP if your DAC supports it.");
         if (!due) { pump(20); continue; }
         bool dop = is_dop(), dsd = dop || p == ETA_PHYS_DSD32, full = dsd ? !turned() : !altered(), by_c = convert && !dsd;
         if (by_c && song_bits(p) <= 24 && converted(p, r, by_asio)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
         if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (by_asio ? asio_play() : wasapi_play()) continue; }
         if (by_c && song_bits(p) > 24 && converted(p, r, by_asio)) continue;
+        if (!by_asio && dop && convert && dsd_pcm(r / 2)) {   /* once more, as PCM */
+            if (full && !barred(r) && (!no_dop || r < no_dop)) no_dop = r;
+            EnterCriticalSection(&turn);
+            if (player_want(&p2, &r2) && p2 == p && r2 == r) player_dsd_anew();
+            LeaveCriticalSection(&turn);
+            continue;
+        }
         char why[500];
         if (dop && !full) snprintf(why, sizeof why, "DSD can't be turned down. It plays with the volume at 100 %%");
         else if (dop) snprintf(why, sizeof why, "%s can't play DSD%u (DoP: 24-bit / %g kHz)", dev, r / 2 * 32 / 44100, r / 1000.0);
@@ -601,6 +621,9 @@ static uint32_t asio_has;   /* bits of CONV_RATE that an ASIO driver said it has
 static const wchar_t *rate_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"rate %ls", out_id); return k; }   /* each output has its own */
 int out_rate(void) { return setting(rate_key(), screen ? 48000 : 0); }
 void out_set_rate(int r) { set_setting(rate_key(), r); }
+static const wchar_t *dop_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"dop %ls", out_id); return k; }
+bool out_dop(void) { return setting(dop_key(), 0); }
+void out_set_dop(bool on) { set_setting(dop_key(), on); }
 static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_here ? out_id : L"receiver"); return k; }
 int out_feed(void) { int f = setting(feed_key(), -2); return abs(f) == 4 ? f / 2 : f >= -6 && f <= 6 && f ? f : -2; }   /* 4 was Mono, which is gone: medium */
 static const int FEED[3][3] = { { 95, 700, 280 }, { 60, 700, 280 }, { 45, 700, 280 } };   /* tenths of a dB, Hz, us */
@@ -732,10 +755,11 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     }
     char turn_to[40];
     if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }   /* each command has its own thread: the one that comes last says what is set by then */
-    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
+    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play dsd ", 9) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
     if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
+    if (child && !had && out_dop()) talk(10000, "play dsd dop", all, sizeof all);
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
     if (child && !had && !setting(L"album queue", 1)) talk(10000, "play album-queue off", all, sizeof all);
