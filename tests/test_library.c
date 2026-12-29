@@ -566,11 +566,11 @@ static void test_names(void)   /* what Album Art searches for: the Mac's album_i
     assert(is(named("M:\\2010- Paper Moons", "01 a.wav", "", "", ""), "", "Paper Moons", "", true));
     assert(is(named("M:\\1984", "01 a.wav", "", "", ""), "", "1984", "", true) && is(named("M:\\1973-03-04", "01 a.wav", "", "", ""), "", "1973-03-04", "", true));
     assert(is(named("M:\\Mix", "A - x.wav|B - y.wav", "", "", ""), "", "Mix", "", true));   /* songs by several */
-    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "Bj\xC3\xB6rk", "Post"), "Bj\xC3\xB6rk", "Post", "", false));   /* tags go first */
-    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "", "Post"), "C", "Post", "", false) && is(named("M:\\Some Folder", "A - x.wav", "", "", "Post"), "A", "Post", "", true));
+    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "S\xC3\xB6ren Vale", "Tide Tables"), "S\xC3\xB6ren Vale", "Tide Tables", "", false));   /* tags go first */
+    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "", "Tide Tables"), "C", "Tide Tables", "", false) && is(named("M:\\Some Folder", "A - x.wav", "", "", "Tide Tables"), "A", "Tide Tables", "", true));
     assert(is(named("M:\\Box", "CD 1\\01 a.wav|CD 1\\02 b.wav|CD 2\\01 c.wav", "", "", ""), "", "Box", "", true));   /* a disc's folder is no title */
     assert(is(named("M:\\None", "", "", "", ""), "", "None", "", true));
-    assert(album_is("Blue", "blue") && album_is("Blue (Disc 1)", "Blue") && album_is("Blue CD 2", "Blue") && !album_is("Blue Train", "Blue") && !album_is("Blue (Live)", "Blue"));
+    assert(album_is("Blue", "blue") && album_is("Blue (Disc 1)", "Blue") && album_is("Blue CD 2", "Blue") && !album_is("Blue Harbor", "Blue") && !album_is("Blue (Live)", "Blue"));
     assert(album_is("", "") && !album_is("Blue", "") && !album_is("", "Blue"));   /* the songs without an album in a shared folder */
     printf("ok   album art: names from the files and the folder\n");
 }
