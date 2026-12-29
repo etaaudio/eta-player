@@ -113,8 +113,8 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         }
         ck("it begins with ETA-WITH-OTHER-1", Etad.bringsOther(file("with.update", header + Data("ETA-WITH-OTHER-1".utf8) + Data(count: 100))))
         ck("a normal update doesn't", !Etad.bringsOther(file("normal.update", header + Data(count: 4096))))
-        ck("larger than 16 MB does", Etad.bringsOther(file("large.update", header, size: 180 + 16 << 20 + 1)))
-        ck("16 MB itself doesn't", !Etad.bringsOther(file("most.update", header, size: 180 + 16 << 20)))
+        ck("larger than 16 MB does", Etad.bringsOther(file("large.update", header, size: 180 + (16 << 20) + 1)))
+        ck("16 MB itself doesn't", !Etad.bringsOther(file("most.update", header, size: 180 + (16 << 20))))
         let args = CommandLine.arguments
         if args.count == 2, args[1] == "live" {   // pages without an hourly limit
             for v in ["1.2.0-beta.3", "1.1.0"] { print("live, running \(v): \(await Releases.check(repo: repo, running: v))") }

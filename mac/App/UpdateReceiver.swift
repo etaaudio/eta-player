@@ -30,7 +30,7 @@ extension Etad {
         guard let h = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? h.close() }
         let front = (try? h.read(upToCount: 180 + 16)) ?? Data(), size = (try? h.seekToEnd()) ?? 0
-        return front.dropFirst(180).elementsEqual("ETA-WITH-OTHER-1".utf8) || size > 180 + 16 << 20
+        return front.dropFirst(180).elementsEqual("ETA-WITH-OTHER-1".utf8) || size > 180 + (16 << 20)
     }
 }
 
