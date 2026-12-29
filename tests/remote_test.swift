@@ -24,6 +24,11 @@ import Network
         func then(_ change: (inout Playing) -> Void) -> Bool { var n = was; change(&n.files); return n.news(since: was, after: 1) }
         check(!then { $0.at = 11 }, "the clock running on is no news")
         check(then { $0.title = "B"; $0.at = 0 } && then { $0.playing = false; $0.at = 11 } && then { $0.at = 90 } && then { $0 = Playing() }, "another song, pause, a jump and stop are")
+        // An ETA Player from before Stop says nothing of it: the phone then has no Stop button.
+        let before = #"{"files":{"playing":true,"title":"Meridian","artist":"Copper Fable","album":"Ultramarine","note":"","at":1,"of":200,"cover":""},"music":{"playing":false,"title":"","artist":"","album":"","note":"","at":0,"of":0,"cover":""},"receiver":"","receivers":[]"#
+        func now(_ end: String) -> Now? { try? JSONDecoder().decode(Now.self, from: Data((before + end).utf8)) }
+        let older = now("}"), newer = now(#","stop":false}"#)
+        check(older?.files.title == "Meridian" && older?.stop == nil && newer?.stop == false, "an older Mac doesn't know Stop, a newer one says when there is nothing to stop")
         check(Link.service(key) == Link.service(key) && Link.service(key) != Link.service(other), "the Bluetooth name is the key's own")
 
         let list = (0..<20_000).map { "Song \($0)" }, packed = Shelved.pack(list)!
@@ -57,6 +62,11 @@ import Network
         pressed.removeLast()
         macs[0].send(News(lists: [MusicList(id: "AB12", name: "Mine", all: false)], list: "AB12", tracks: [Song(id: "CD34", title: "T", artist: "A", format: "B", seconds: 1, playable: true)]))
         check(until(5) { news().count == 2 } && news()[1].lists?.first?.name == "Mine" && news()[1].tracks?.first?.id == "CD34" && news()[1].now == nil, "and the playlists arrive")
+        macs[0].send(News(now: Now(stop: true)))
+        check(until(5) { news().count == 3 } && news()[2].now?.stop == true, "that there is something to stop too")
+        a.send(Press(key: .stop))
+        check(until(5) { pressed.count == 2 } && pressed[1].key == .stop && pressed[1].source == .files, "and Stop is on the list")
+        pressed.removeLast()
         for bad in ["{\"key\":\"unpair\",\"source\":\"files\"}\n", "{\"key\":\"play\",\"source\":\"/etc/passwd\"}\n", "not json\n"] { a.c.send(content: Data(bad.utf8), completion: .idempotent) }
         a.send(Press(key: .next))
         check(until(5) { pressed.count >= 2 } && pressed.count == 2 && pressed[1].key == .next, "anything not on the list does nothing")

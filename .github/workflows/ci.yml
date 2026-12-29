@@ -1,12 +1,11 @@
 name: CI
 
-# Docs-only changes don't run it.
+# A push of only docs doesn't run it. Pull requests always run it: a required check that never starts can't be merged past, least of all into release/*.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*']
     paths: ['**', '!**.md', FEATURES.md]
   pull_request:
-    paths: ['**', '!**.md', FEATURES.md]
   workflow_dispatch:
   workflow_call:   # update-parts.yml tests newer parts with it
     inputs:

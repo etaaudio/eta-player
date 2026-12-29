@@ -33,8 +33,9 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
 | The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
-| Closing the window stops the music and frees the output, also on a receiver | yes | to do |
+| Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop and Up Next; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |

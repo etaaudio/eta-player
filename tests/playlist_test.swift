@@ -102,6 +102,22 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "02.wav"]]; check(fresh.playing?.id == y2.id, "one of that name is it")
 
+        // Up Next, for the menu bar: the rest of the queue etad has, then what stands below it in the playlist.
+        let u = Player()
+        try await wait("another empty playlist") { u.loading == 0 }
+        u.ask = { _ in ["ok": true] }
+        let five = (0..<5).map { n in var t = Track(URL(fileURLWithPath: a)); t.title = "\(n)"; t.playable = n != 2; return t }
+        func next(_ most: Int = 3) -> [String] { u.upNext(most).map(\.title) }
+        u.tracks = five; u.queue = [five[0], five[1]]
+        check(next().isEmpty, "nothing plays: nothing is next")
+        u.status = ["player": ["state": "paused", "index": 1]]
+        check(next() == ["1", "3", "4"] && next(1) == ["1"], "the queue, then the playlist, without a song that can't play: \(next())")
+        u.remove([five[1].id]); check(next() == ["1"], "a song taken off the playlist is still in etad's queue: \(next())")
+        u.tracks = five; u.starting = five[3]
+        check(next() == ["4"], "a song on its way: what is below it, not the old queue: \(next())")
+        u.starting = nil; u.status = ["player": ["state": "playing", "index": 2]]; u.tracks = [five[0], five[1]]
+        check(next().isEmpty, "the last song: nothing is next")
+
         // Play after Stop: the song that was stopped, unless another row was selected meanwhile.
         let z = Player()
         try await wait("an empty playlist") { z.loading == 0 }
