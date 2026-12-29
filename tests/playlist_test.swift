@@ -102,6 +102,22 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "02.wav"]]; check(fresh.playing?.id == y2.id, "one of that name is it")
 
+        // Up Next, for the menu bar: the rest of the queue etad has, then what stands below it in the playlist.
+        let u = Player()
+        try await wait("another empty playlist") { u.loading == 0 }
+        u.ask = { _ in ["ok": true] }
+        let five = (0..<5).map { n in var t = Track(URL(fileURLWithPath: a)); t.title = "\(n)"; t.playable = n != 2; return t }
+        func next(_ most: Int = 3) -> [String] { u.upNext(most).map(\.title) }
+        u.tracks = five; u.queue = [five[0], five[1]]
+        check(next().isEmpty, "nothing plays: nothing is next")
+        u.status = ["player": ["state": "paused", "index": 1]]
+        check(next() == ["1", "3", "4"] && next(1) == ["1"], "the queue, then the playlist, without a song that can't play: \(next())")
+        u.remove([five[1].id]); check(next() == ["1"], "a song taken off the playlist is still in etad's queue: \(next())")
+        u.tracks = five; u.starting = five[3]
+        check(next() == ["4"], "a song on its way: what is below it, not the old queue: \(next())")
+        u.starting = nil; u.status = ["player": ["state": "playing", "index": 2]]; u.tracks = [five[0], five[1]]
+        check(next().isEmpty, "the last song: nothing is next")
+
         // Play after Stop: the song that was stopped, unless another row was selected meanwhile.
         let z = Player()
         try await wait("an empty playlist") { z.loading == 0 }
@@ -694,6 +710,10 @@ extension PlaylistTest {
             p.run("play next"); try await until(p) { p.starting == nil && p.playing?.title == "s10" }; p.run("play next"); try await until(p) { p.rings.finding == nil && p.playing?.title == "s11" }
             check(asked()["played"] as? [String] == [old[1], URL(fileURLWithPath: library[10].path), URL(fileURLWithPath: library[11].path)].map(\.path) && ((asked()["feedback"] as? [[String: Any]])?.first?["event"] as? String) == "skip", "and it hears of a skip: \(asked())")
             check(names(p) == ["old0.wav", "old1.wav"] + (10..<16).map { "s\($0).wav" } + ["old2.wav", "old3.wav"], "songs that were played don't come again: \(names(p))")
+        }
+        do { let (p, _) = try await on()
+            check(p.upNext(3).map(\.id) == p.tracks[2...4].map(\.id), "Up Next in the menu bar shows the radio's songs: \(p.upNext(3).map(\.title))")
+            p.rings.stop(); check(p.upNext(3).map(\.title) == ["old2", "old3"], "and the playlist's after Stop Radio: \(p.upNext(3).map(\.title))")
         }
         // Files that are gone, or never answer
         do { let (p, _) = try await tuned()

@@ -231,7 +231,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @discardableResult func poll() -> Task<Void, Never>? {
         // Each status redraws the whole window, track table included: once a second (the clock shows
         // seconds), and not at all while nothing is loaded and no window of ours can be seen.
-        guard watched || busy || NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
+        guard watched || busy || NSApp.windows.contains(where: { $0.canBecomeKey && $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
         ticks += 1
         let mine = asked, ask = ask, moving = moving, slow = ticks % 2 == 1   // pairing and network lists: every 2 s
         return Task.detached {
@@ -442,7 +442,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// The row that plays after this song.
     private func below(_ t: Track) -> Int? { spot(t).flatMap { at in tracks.indices.first { $0 > at && tracks[$0].playable } } }
 
-    private var led: Bool { rings.on != nil || owed != nil }
+    var led: Bool { rings.on != nil || owed != nil }
     /// The last song, from this one on, up to which the player's queue is as the playlist says. Nil: all of it is.
     private func right(_ t: Track) -> Track.ID? {
         guard let i = queue.firstIndex(where: { $0.id == t.id }), let at = spot(t) else { return t.id }
@@ -639,7 +639,7 @@ struct ETAPlayerApp: App {
                 CommandGroup(replacing: .newItem) {   // one window. When it was closed, macOS opens it again, as after a click in the Dock
                     Button("Show Window") { NSWorkspace.shared.open(Bundle.main.bundleURL) }.keyboardShortcut("n")
                 }
-                CommandGroup(before: .toolbar) { Toggle("Show Album Art", isOn: $art) }   // the View menu
+                CommandGroup(before: .toolbar) { Toggle("Show Album Art", isOn: $art); MenuBarToggle() }   // the View menu
                 CommandGroup(after: .appInfo) {
                     Button("Check for Updates…") { update.check() }.disabled(update.busy || parts.busy)
                     Button("Uninstall ETA…") { parts.uninstall() }.disabled(parts.busy)
@@ -651,6 +651,7 @@ struct ETAPlayerApp: App {
 /// Quitting stops the music, also on a receiver, and waits until the output is given back.
 @MainActor final class Quit: NSObject, NSApplicationDelegate {
     private var going = false
+    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.show() }
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         if going { return .terminateLater }
         guard Player.shared.busy else { return .terminateNow }
@@ -671,7 +672,8 @@ struct Closed: NSViewRepresentable {
         private var seen: AnyCancellable?
         override func viewDidMoveToWindow() {
             guard let window else { return }   // kept when it leaves: closing may take the views away first
-            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in self?.then() }
+            MenuBarItem.shared.window = window
+            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in MenuBarItem.shared.gone = true; self?.then() }
         }
     }
 }
@@ -848,6 +850,7 @@ struct ContentView: View {
         Button("Add Music…") { addWithPanel() }
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
+        MenuBarToggle()
         Button("DSP…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
     }
 
