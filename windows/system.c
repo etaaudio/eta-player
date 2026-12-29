@@ -330,6 +330,18 @@ static bool say(const wchar_t *title, const wchar_t *text, const wchar_t *yes)  
     TaskDialogIndirect(&c, &r, NULL, NULL);
     return r == 100;
 }
+static bool brings_other(const char *path)
+{
+    wchar_t w[LONG_PATH];
+    unsigned char b[196];
+    DWORD n = 0;
+    LARGE_INTEGER size = { 0 };
+    HANDLE f = CreateFileW(wide(path, w, N(w)), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    bool ok = ReadFile(f, b, sizeof b, &n, NULL) && GetFileSizeEx(f, &size);
+    CloseHandle(f);
+    return ok && rel_brings_other(b, n, (unsigned long long)size.QuadPart);
+}
 static void rx_answer(answer *a)
 {
     char e[sizeof rx_new.error] = "";
@@ -345,7 +357,12 @@ static void rx_answer(answer *a)
         jraw(status_j, "rx_version", now, sizeof now);
         jstr(status_j, "receiver", name, N(name));
         strcpy(v, a->version);
-        if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
+        if (!strcmp(system, "beta-os") && brings_other(a->path)) {   /* rx_no_way_back: no receiver says so yet, as on the Mac */
+            if (say(L"Install ODE beside \u03B2ETA OS, and switch to it?", L"ODE goes into the empty space on the same card. \u03B2ETA OS stays. The card needs about 1 GB. Sending the file takes a few minutes; then the Pi starts ODE once. If ODE doesn't come up, switch the Pi off and on: \u03B2ETA OS is back.", L"Install ODE and Switch")
+                && (!jbool(status_j, "rx_no_way_back") || say(L"There is no way back", L"This Pi can't try ODE first. If ODE doesn't start, the Pi stays off the network, and going back to \u03B2ETA OS means writing the card again on your computer.", L"Install Without a Way Back"))) {
+                a->kind = START; rx_new = (rel_rx){ .started = now_s() }; on_thread(dropped_file, a); return;
+            }
+        } else if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
                                                                        wide(rel_system(system), os, N(os)), now, v), L"Stop Music and Update")) { a->kind = START; rx_new = (rel_rx){ .started = now_s() }; on_thread(dropped_file, a); return; }
     }
     free(a);
