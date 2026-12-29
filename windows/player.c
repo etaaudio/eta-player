@@ -296,7 +296,7 @@ void play_row(int row)
     nqueue = n;
     awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
-    play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place_start(place.at, tracks[row]->seconds) : 0);
+    play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
 }
 static void near_queue(int at_)   /* what plays and what comes next: their keys are heard while music plays */
 {
@@ -474,12 +474,12 @@ static void on_player(const char *j)
     }
     if (!playing && now_row >= 0) {
         if (j && queue_over(was_playing, 0, was_at, was_long)) { place.at = 0; save_place(); }   /* it played to its end, in any queue: 0. Before the next row starts, which may be the same file */
-        else if (stopped_row < 0) stopped_row = now_row;   /* eta-send or the output went, or another output was chosen: Play means this song */
+        if (stopped_row < 0) stopped_row = now_row;   /* the bar goes on showing this song: Play means it */
     }
     now_row = row;
     int shown = playing ? row : place_row();   /* while nothing plays the last song shows, and where it goes on */
     const song *s = shown >= 0 ? tracks[shown] : NULL;
-    position = playing ? jnum_or(pl, "position_s", 0) : s ? place_start(place.at, s->seconds) : 0;
+    position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
     if (row >= 0 && strcmp(k, "loading")) keep_place(tracks[row]->path, position);
     if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : s ? s->seconds : 0;

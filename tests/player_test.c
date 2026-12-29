@@ -289,6 +289,7 @@ static void keys(void)
     key(VK_RETURN); press(MAIN, L"Next");
     check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
 }
+static void put(const char *name, const void *p, size_t n);
 static bool starts(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
 static bool goes_on(int from)   /* the third song, from 1.5 s on */
 {
@@ -299,11 +300,20 @@ static void last_song(void)
 {
     #define PLAYS(state) plays("{\"state\":\"" state "\",\"track\":\"Song 3.wav\",\"index\":2,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.5,\"duration_s\":2}")
     int from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
+    plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "the playlist is over: its last song shows, at its start");
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files")); Sleep(300);
+    check(asked(from, "play files 8\t") && !asked(from, "play seek"), "and Play starts that one, not the row that was clicked long ago");
+    from = nheard;
     twice_on(L"Song 3"); UNTIL(asked(from, "play files 2\t"));
     PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
     from = nheard;
     twice_on(L"Song 3"); press(MAIN, L"Next");
-    check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "the song that plays, chosen again, plays on");
+    UNTIL(asked(from, "play next")); Sleep(300);   /* a new start would be there by now */
+    check(asked(from, "play next") && !asked(from, "play files"), "the song that plays, chosen again, plays on");
     says(state, "READY"); Sleep(2500);   /* another computer took the receiver: the player still says "playing" */
     from = nheard;
     twice_on(L"Song 3");
@@ -318,9 +328,19 @@ static void last_song(void)
     from = nheard;
     key(VK_SPACE);
     check(UNTIL(goes_on(from)), "and Play goes on there");
+    static char half[44 + 176400];
+    FILE *f = fopen("Music\\Song 3.wav", "rb");
+    if (f) { fread(half, 1, 44, f); fclose(f); }
+    memcpy(half + 4, "\x34\xB1\2", 4); memcpy(half + 40, "\x10\xB1\2", 4);
+    put("Music\\Song 3.wav", half, sizeof half);
     from = nheard;
-    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next");
-    check(UNTIL(asked(from, "play next")) && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
+    key(VK_SPACE); UNTIL(asked(from, "play files 2\t")); Sleep(300);
+    check(asked(from, "play files 2\t") && !asked(from, "play seek"), "but from its start if the file got shorter than that meanwhile");
+    CopyFileA("Music\\Song 1.wav", "Music\\Song 3.wav", FALSE);
+    from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next"); UNTIL(asked(from, "play next"));
+    Sleep(300);
+    check(asked(from, "play next") && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
 }
 static void small_player(void)
 {
@@ -403,7 +423,6 @@ static void once_more(void)
 }
 
 /* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
-static void put(const char *name, const void *p, size_t n);
 static char all[20000];
 static const char *said(const char *what)
 {

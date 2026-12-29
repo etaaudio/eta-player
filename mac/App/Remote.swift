@@ -131,7 +131,7 @@ import SwiftUI
     private func tell() {
         guard let p else { return }
         let e = EtaPanel(p: p), pl = p.player
-        let t = pl == nil && p.shown?.station != nil ? nil : p.shown   // as the window; a station that was stopped is nothing for the phone
+        let t = pl == nil && p.shown?.station != nil ? nil : p.shown   // a station that was stopped is nothing for the phone
         var n = Now()
         n.music = musicNow
         if pl != nil {

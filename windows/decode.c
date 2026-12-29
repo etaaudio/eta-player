@@ -7,6 +7,7 @@
  * ALAC comes out bit-exact (16- and 24-bit samples survive float); MP3, AAC and WMA are lossy, and the
  * window says so. ponytail: skipping ahead faster than the decoder (about 1 s a track) skips a track. */
 #include "app.h"
+#include "modes.h"
 #include "lossy.h"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -212,6 +213,12 @@ static DWORD WINAPI play_thread(void *arg)
     play_job *j = arg;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ensure_decoded(j->first, &first_gen, j->at);
+    if (j->from > 0) {   /* the file as it is now: the playlist may not know its length yet, or an old one */
+        char u[3 * LONG_PATH];
+        song *s = read_song(utf8(j->first, u, sizeof u), 0);
+        j->from = place_start(j->from, s->seconds);
+        song_drop(s);
+    }
     free(j->first);
     run_turn(j->cmd, j->turn, j->from);
     free(j);

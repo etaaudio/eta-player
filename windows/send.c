@@ -157,7 +157,7 @@ void run_turn(char *cmd, LONG n, double from)
     AcquireSRWLockExclusive(&one_by_one);
     mine = n;
     if (n > done && (n == asked || !strcmp(cmd, "play stop"))) {
-        if (run_now(cmd) && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file, DSD too, may only play from its start, and the status says so */
+        if (run_now(cmd) && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
     } else free(cmd);
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
