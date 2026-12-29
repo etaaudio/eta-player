@@ -181,7 +181,8 @@ import AppKit
         // cover.jpg goes before the picture in a song. Where several albums share the folder, only one chosen in Album Art does.
         let mark = Data("ETA chosen cover".utf8), jpeg = picture(80, "public.jpeg"), png = picture(80, "public.png"), at = png.startIndex + 33
         var text = Data([0, 0, 0, 24]) + Data("tEXtComment\0".utf8) + mark
-        let crc = text.dropFirst(4).reduce(~UInt32(0)) { c, b in (0..<8).reduce(c ^ UInt32(b)) { x, _ in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 } } ^ ~0
+        let bit = { (x: UInt32, _: Int) -> UInt32 in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 }
+        let crc = ~text.dropFirst(4).reduce(~UInt32(0)) { (c: UInt32, b: UInt8) -> UInt32 in (0..<8).reduce(c ^ UInt32(b), bit) }
         text += Data([24, 16, 8, 0].map { UInt8(crc >> $0 & 255) })
         let dsd = nas.appendingPathComponent("song.dsf"); write(frame("APIC", [0] + mime + [3, 0] + [UInt8](picture(40, "public.png"))), dsd)   // 40 wide in the song, 80 beside it
         var jpegChosen = Data(jpeg.prefix(2)); jpegChosen += Data([0xFF, 0xFE, 0, 18]); jpegChosen += mark; jpegChosen += jpeg.dropFirst(2)
