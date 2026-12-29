@@ -383,6 +383,12 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         try await Task.sleep(for: .milliseconds(2200))
         away.status = ["crossfeed": "off", "dither": "on", "dsd": "auto"]
         check(cross.modes(away), "dither alone counts as on")
+        let rows = cross.effects(away)
+        check(rows.map(\.id) == ["crossfeed", "dither", "dsd", "eta filter"] && rows[1].on && rows[1].value == "On" && !rows[3].ready, "the DSP window: each effect of a receiver, dither on, the ETA Filter not yet: \(rows.map(\.id))")
+        asks = []
+        if case .choice(let now, _) = rows[1].control { now.wrappedValue = "off" }
+        try await Task.sleep(for: .milliseconds(300))
+        check(asks == ["dither off"], "its dither menu tells the service: \(asks)")
 
         // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
         let air = Player(); air.ask = { _ in ["ok": true] }
@@ -461,6 +467,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(Here.rate("x") == 0 && UserDefaults.standard.bool(forKey: "convert"), "off: its own sample rate, and Convert When Needed stays")
         cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
         check((UserDefaults.standard.dictionary(forKey: "rates") as? [String: Int])?["x"] == 128 && cross.of(ours).wrappedValue.on, "on: DSD and crossfeed are back")
+        let here = cross.effects(ours)
+        check(here.map(\.id) == ["crossfeed", "dither", "volume", "rate", "eta filter"] && here[3].value == "DSD128" && here[1].on, "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
         Here.shared.choose(nil)
         for k in ["convert", "crossfeed x", "crossfeed receiver"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
     }
