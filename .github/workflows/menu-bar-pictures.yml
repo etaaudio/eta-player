@@ -1,0 +1,58 @@
+name: Menu bar pictures
+
+# Only on this branch, not for main: pictures of the menu bar with DSP on and off, light and dark, for eta-player#122. Nothing plays.
+on:
+  push: { branches: [claude/menu-bar-dsp-indicator-25wgi7], paths: [.github/workflows/menu-bar-pictures.yml] }
+
+permissions: { contents: read }
+
+jobs:
+  pictures:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive, ref: 6d4aea6d0d91c52b9352d37ba369ed878e7a742a }   # the head of eta-player#122
+      - run: make -C mac app
+      - name: Take them
+        run: |
+          mkdir -p shots && cd shots
+          cat > where.swift <<'S'
+          import CoreGraphics
+          import Foundation
+          for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where w["kCGWindowOwnerName"] as? String == "ETA Player" {
+              print(w["kCGWindowLayer"]!, w["kCGWindowBounds"]!)
+          }
+          S
+          swiftc where.swift -o where
+          cat > plain.swift <<'S'
+          import AppKit
+          for (name, white) in [("light", 0.93), ("dark", 0.12)] {
+              let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640, pixelsHigh: 400, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+              NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+              NSColor(white: white, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: 640, height: 400).fill()
+              NSGraphicsContext.current!.flushGraphics()
+              try! r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "plain-\(name).png"))
+          }
+          S
+          swiftc plain.swift -o plain && ./plain
+          app="$GITHUB_WORKSPACE/mac/build/ETA Player.app"
+          d=com.etaaudio.player
+          defaults write $d output demo; defaults write $d outputName "Demo Output"   # no such device: nothing can play
+          feed() { printf '{"on":%s,"mode":"medium","db":6,"hz":700,"us":280,"res":1,"src":1}' "$1" | xxd -p | tr -d '\n'; }
+          for look in light dark; do
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([ $look = dark ] && echo true || echo false)"
+            osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$PWD/plain-$look.png\""
+            for dsp in on off; do
+              defaults write $d "crossfeed demo" -data "$(feed $([ $dsp = on ] && echo true || echo false))"
+              open "$app"; sleep 9
+              ./where | tee $look-$dsp.txt
+              screencapture -x $look-$dsp.png
+              pkill -x "ETA Player"; sleep 2
+            done
+          done
+          rm -f where plain; ls -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
