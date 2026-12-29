@@ -44,13 +44,14 @@ struct MenuBarStats: Equatable {
     var gone = false   // it was closed
     private var item: NSStatusItem?, panel: NSPopover?, closed = Date.distantPast, clicks: Any?
     private var glowing = false
+    private var wave: NSImageView?
     private var follow: Set<AnyCancellable> = []
 
     /// Puts it in the menu bar, or takes it away. At launch, and when the setting changes.
     func show() {
         guard on else {
             panel?.close()
-            item.map(NSStatusBar.system.removeStatusItem); item = nil
+            item.map(NSStatusBar.system.removeStatusItem); item = nil; wave = nil
             return
         }
         watch()
@@ -58,7 +59,7 @@ struct MenuBarStats: Equatable {
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item = i
         guard let b = i.button else { return }
-        b.image = MenuMark.image(on: glowing)
+        lit()
         b.toolTip = "Click to minimize ETA Player or show its window. Right-click for its controls"
         b.setAccessibilityLabel("ETA Player")
         b.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Show Controls") { [weak self] in self?.controls(); return true }])
@@ -111,7 +112,26 @@ struct MenuBarStats: Equatable {
         lit()
     }
 
-    private func lit() { item?.button?.image = MenuMark.image(on: glowing) }
+    private func lit() {
+        guard let b = item?.button else { return }
+        b.image = glowing ? MenuMark.pentagon : MenuMark.off
+        if glowing {
+            if wave == nil {
+                let v = WaveMark()
+                v.image = MenuMark.wave
+                v.imageScaling = .scaleNone
+                v.translatesAutoresizingMaskIntoConstraints = false
+                b.addSubview(v)
+                NSLayoutConstraint.activate([
+                    v.centerXAnchor.constraint(equalTo: b.centerXAnchor),
+                    v.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+                    v.widthAnchor.constraint(equalToConstant: 18),
+                    v.heightAnchor.constraint(equalToConstant: 18),
+                ])
+                wave = v
+            }
+        } else { wave?.removeFromSuperview(); wave = nil }
+    }
 
     private func watch() {
         guard follow.isEmpty else { return }
@@ -119,10 +139,14 @@ struct MenuBarStats: Equatable {
         Crossfeed.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
         Player.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
-        DistributedNotificationCenter.default().publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification")).receive(on: RunLoop.main).sink { [weak self] _ in if self?.glowing == true { self?.lit() } }.store(in: &follow)
         glow(Crossfeed.shared.modes(Player.shared))
         lit()
     }
+}
+
+/// The orange wave over the menu bar mark. Clicks go through to the button.
+private final class WaveMark: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The setting, in the View menu and in More.

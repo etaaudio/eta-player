@@ -832,7 +832,8 @@ static void tray_mark(void)
     wave_on = on;
     if (icon_wave) { DestroyIcon(icon_wave); icon_wave = NULL; }
     if (on) icon_wave = wave_icon();
-    tray(NIM_MODIFY, NULL, NULL);
+    NOTIFYICONDATAW n = { .cbSize = sizeof n, .hWnd = win, .uID = 1, .uFlags = NIF_ICON, .hIcon = icon_wave ? icon_wave : icon_small };
+    Shell_NotifyIconW(NIM_MODIFY, &n);   /* the icon only: the tooltip stays what the song says */
 }
 static void tray(DWORD msg, const wchar_t *tip, const wchar_t *info)
 {

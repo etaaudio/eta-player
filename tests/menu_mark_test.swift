@@ -24,19 +24,28 @@ import AppKit
 
         ck("the glow is DSP's orange, #ff6b57", abs(MenuMark.glow.redComponent - 1) < 0.001 && abs(MenuMark.glow.greenComponent - 0.420) < 0.001 && abs(MenuMark.glow.blueComponent - 0.341) < 0.001)
 
-        let off = MenuMark.image(on: false)
+        let off = MenuMark.off
         ck("off, the mark is a template", off.isTemplate)
         var offOrange = 0
         for y in 0..<36 { for x in 0..<36 { if orange(sample(off, x, y)) { offOrange += 1 } } }
         ck("off, the mark has no orange", offOrange == 0)
 
-        let on = MenuMark.image(on: true)
-        ck("on, the mark keeps its own colour", !on.isTemplate)
-        var wave = 0, pentagon = 0
-        for y in 14..<23 { for x in 4..<32 { if orange(sample(on, x, y)) { wave += 1 } } }
-        for y in 2..<10 { for x in 14..<22 { let c = sample(on, x, y); if c.3 > 0.4 && !orange(c) { pentagon += 1 } } }
+        ck("on, the pentagon stays a template", MenuMark.pentagon.isTemplate)
+        var pentagonOrange = 0, pentagonInk = 0
+        for y in 0..<36 { for x in 0..<36 {
+            let c = sample(MenuMark.pentagon, x, y)
+            if orange(c) { pentagonOrange += 1 }
+            if y < 10 && c.3 > 0.4 { pentagonInk += 1 }
+        } }
+        ck("on, the pentagon has no orange", pentagonOrange == 0)
+        ck("on, the pentagon is still drawn", pentagonInk > 4)
+
+        ck("on, the wave keeps its own colour", !MenuMark.wave.isTemplate)
+        var wave = 0, wavePentagon = 0
+        for y in 14..<23 { for x in 4..<32 { if orange(sample(MenuMark.wave, x, y)) { wave += 1 } } }
+        for y in 2..<10 { for x in 14..<22 { if sample(MenuMark.wave, x, y).3 > 0.4 { wavePentagon += 1 } } }
         ck("on, the sine wave is orange", wave > 8)
-        ck("on, the pentagon is not orange", pentagon > 4)
+        ck("on, the wave image has no pentagon", wavePentagon == 0)
 
         if bad > 0 { exit(1) }
     }
