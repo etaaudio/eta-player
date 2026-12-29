@@ -518,7 +518,7 @@ struct ETAPlayerApp: App {
 /// Quitting stops the music, also on a receiver, and waits until the output is given back.
 @MainActor final class Quit: NSObject, NSApplicationDelegate {
     private var going = false
-    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.show() }
+    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.stats = ListeningLogStats.shared; MenuBarItem.shared.show() }
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         if going { return .terminateLater }
         guard Player.shared.busy else { return .terminateNow }
