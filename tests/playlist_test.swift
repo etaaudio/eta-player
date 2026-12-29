@@ -341,7 +341,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let kinds = [("-f m4af -d aac", "x.m4a", "AAC 44.1"), ("-f WAVE -d LEF32", "f.wav", "WAV float/44.1"), ("-f WAVE -d LEI16 -c 1", "m.wav", "WAV 16/44.1 mono"), ("-f WAVE -d LEI16", "s.wav", "WAV 16/44.1")]
         for (how, name, format) in kinds { let t = try made(how, name); check(t.playable && t.format == format, "\(name) plays: \(t.format)") }
         let wma = URL(fileURLWithPath: "../tests/tagged.wma"), w = Track(wma)   // run in mac/
-        check(w.playable && w.format == "WMA 44.1" && w.title == "Invader" && w.artist == "Ningen" && w.album == "Sekai" && abs(w.seconds - 2) < 0.1, "WMA plays, with its tags: \(w.format), \(w.title)")
+        check(w.playable && w.format == "WMA 44.1" && w.title == "Lattice" && w.artist == "Odalys" && w.album == "Ember" && abs(w.seconds - 2) < 0.1, "WMA plays, with its tags: \(w.format), \(w.title)")
         check(audioFiles([wma]).count == 1, "and is music in a folder")
         var pro = try Data(contentsOf: wma)
         let kind = pro.range(of: Data([0x61, 1, 2, 0, 0x44, 0xAC]))!.lowerBound, pro_ = dir.appendingPathComponent("pro.wma")
@@ -408,16 +408,16 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
         // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
         let air = Player(); air.ask = { _ in ["ok": true] }
-        let jazz = Station.jazz88, other = Station(id: "2", name: "AC/DC", url: URL(string: "http://127.0.0.1:9/x")!, place: "Berlin", codec: "MP3")
+        let jazz = Station.jazz88, other = Station(id: "2", name: "Salt/Pine", url: URL(string: "http://127.0.0.1:9/x")!, place: "Berlin", codec: "MP3")
         UserDefaults.standard.removeObject(forKey: "stations"); Stations.shared.mine = [other]
         air.status = ["ok": true]; air.play(other)
         check(air.message?.contains("too old") == true && air.starting == nil, "an older service for the receiver can't play it, and says so")
         air.message = nil
         check(!air.radio("play toggle"), "without a station a command is the player's")
-        air.queue = [Track(other, format: "MP3 44.1", song: "Thunderstruck")]
-        air.status = ["ok": true, "live": true, "player": ["index": 1, "track": "AC/DC", "state": "playing", "position_s": 5.0, "duration_s": 0.0, "bit_perfect": false, "format": "24-bit packed", "rate": 44100]]
-        check(air.playing?.title == "Thunderstruck" && air.playing?.artist == "AC/DC" && air.song == "Thunderstruck" && air.quality == "Not bit-perfect · MP3 44.1", "the song, then the station, and what it is")
-        check(Track(jazz).title == "Jazz 88.3 KSDS" && Track(other).url.lastPathComponent == "AC-DC", "without a song: the station and its place")
+        air.queue = [Track(other, format: "MP3 44.1", song: "Rope and Tide")]
+        air.status = ["ok": true, "live": true, "player": ["index": 1, "track": "Salt/Pine", "state": "playing", "position_s": 5.0, "duration_s": 0.0, "bit_perfect": false, "format": "24-bit packed", "rate": 44100]]
+        check(air.playing?.title == "Rope and Tide" && air.playing?.artist == "Salt/Pine" && air.song == "Rope and Tide" && air.quality == "Not bit-perfect · MP3 44.1", "the song, then the station, and what it is")
+        check(Track(jazz).title == "Jazz 88.3 KSDS" && Track(other).url.lastPathComponent == "Salt-Pine", "without a song: the station and its place")
         check(air.radio("play seek 9") && air.radio("play resume") && air.busy && !air.radio("play volume 40"), "it can't be wound, and the volume is the player's")
         check(air.radio("play pause") && air.player == nil && air.stopped?.station == other, "pause stops it")
         air.status = ["ok": true, "live": true]; air.playPause(selected: nil)
@@ -436,7 +436,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             try await wait("an album whose song can't be played") { p.message?.hasPrefix("c: ") == true }
             p.radio(other, mine, .title("Blue")); p.radio(other, mine, .lost)
             check(p.playing?.title == "Blue" && p.waiting && s.log.isEmpty, "the station plays on, with its titles")
-            p.radio(other, mine, .over("gone")); check(p.message == "AC/DC: gone" && p.player == nil && p.stopped?.station == other, "and says why it ends")
+            p.radio(other, mine, .over("gone")); check(p.message == "Salt/Pine: gone" && p.player == nil && p.stopped?.station == other, "and says why it ends")
             p.radio(other, mine, .lost); check(!p.waiting, "nothing is heard of it after that") }
         do { let (p, _) = try await clicked(); p.play(other); p.play(album: bad, from: 0); check(p.radio?.stream == nil, "a station that still connects gives way to an album at once")
             try await wait("which can't be played") { p.message != nil }; check(!p.busy, "and nothing goes on without a Stop button") }
@@ -444,7 +444,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             p.radio(other, mine, .over("gone")); check(p.opening == p.asked, "a station that ends while an album is read doesn't keep it from playing")
             await Task.detached { release(pipe.path) }.value; try await wait("it is read") { p.loading == 0 } }
         do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); p.play(other); p.radio(other, p.asked, .over("gone"))
-            check(p.message == "AC/DC: gone" && p.starting == nil && p.playing?.id == p.tracks[2].id && s.log == ["start 2"], "a station that isn't there leaves the song before it alone: \(s.log)")
+            check(p.message == "Salt/Pine: gone" && p.starting == nil && p.playing?.id == p.tracks[2].id && s.log == ["start 2"], "a station that isn't there leaves the song before it alone: \(s.log)")
             p.stop(); p.play(other); p.radio(other, p.asked, .over("gone")); check(!p.busy && p.stopped?.station == other, "with nothing before it, it is what Play tries again")
             p.starting = p.tracks[1]; check(p.named(other, "MP3 44.1").station == other, "a station that is handed over late isn't called like the song asked for since") }
 
