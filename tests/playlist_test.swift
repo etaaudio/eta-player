@@ -94,9 +94,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         plays(1, "01.wav"); r.play(row: 1)
         check(r.playing?.id != y1.id, "a song that was asked for doesn't play yet")
         try await wait("it is sent") { sent.count == 2 }; try await Task.sleep(nanoseconds: 200_000_000)
-        plays(2, "01.wav"); check(r.playing?.id == y1.id && r.currentRow == 1 && r.coming.map(\.id) == [y1.id, y2.id], "the song that plays, and the next")
+        plays(2, "01.wav"); check(r.playing?.id == y1.id && r.currentRow == 1, "the song that plays")
         r.remove([x1.id]); check(r.playing?.id == y1.id && r.currentRow == 0, "also after another one is taken off the playlist")
-        r.remove([y1.id]); check(r.playing?.id == y1.id && r.currentRow == nil && r.coming.map(\.id) == [y1.id, y2.id], "and after it is taken off itself")
+        r.remove([y1.id]); check(r.playing?.id == y1.id && r.currentRow == nil, "and after it is taken off itself")
         r.status = [:]; r.tracks = [x1, y1]
         let fresh = Player(); fresh.tracks = [x1, y1, y2]
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
@@ -426,7 +426,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             p.stop(); p.play(other); p.radio(other, p.asked, .over("gone")); check(!p.busy && p.stopped?.station == other, "with nothing before it, it is what Play tries again")
             p.starting = p.tracks[1]; check(p.named(other, "MP3 44.1").station == other, "a station that is handed over late isn't called like the song asked for since") }
 
-        // Paused, a station has no player, but the media keys are still its. Paused by the widget or `eta`, the player still has it.
+        // Paused, a station has no player, but the media keys are still its. Paused by `eta`, the player still has it.
         do { let (p, s) = try await clicked(); _ = await tuned(p, s)
             p.run("play pause"); check(p.player == nil && p.quiet?.station == other, "a paused station is still there for the media keys")
             p.run("play pause"); check(!p.busy, "pausing it twice changes nothing")

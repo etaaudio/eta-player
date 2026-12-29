@@ -115,5 +115,4 @@ fi
 trap - EXIT
 launchctl bootstrap system "$PLIST" || {
     echo "ETA's files are in place, but macOS didn't start its background service. Restart the Mac. If ETA Player still doesn't find it, install the .pkg from github.com/etaaudio/ETA/releases." >&2; exit 1; }
-killall PlayerWidget 2>/dev/null || true   # an old widget still running keeps macOS from starting the new one
 echo "ok: ETA installed. Choose \"ETA\" in Sound settings; status: eta status or eta-tui"

@@ -203,12 +203,6 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { if !answered { say(true) } } }
     }
 
-    /// The song that plays and up to nine after it, as etad has them. For the widget (WidgetFeed.swift).
-    var coming: [Track] {
-        guard let t = playing else { return [] }
-        return [t] + (queue.firstIndex { $0.id == t.id }.map { queue[($0 + 1)...].prefix(9) } ?? [])
-    }
-
     /// "Bit-perfect · 16-bit / 44.1 kHz", or "Not bit-perfect · AAC 44.1": lossy and float files are made into 24-bit PCM. Only the format for a Mac's own speakers (`plain`) and what is converted or turned down. A DSD track: its own rate and how it travels, not the DoP carrier's 24-bit PCM rate.
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int, r > 0 else { return nil }   // 0: it loads
@@ -485,7 +479,16 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let a = CommandLine.arguments
         if a.count == 3, a[1] == "--play-here" { exit(out_process(a[2])) }
         NSWindow.allowsAutomaticWindowTabbing = false   // one window: the + of its tabs would make another
+        forget()
         ETAPlayerApp.main()
+    }
+
+    /// What the widget and the small player of 2.6.0 and before left behind. Each launch: once it is gone, nothing happens.
+    static func forget() {
+        for k in ["smallPlayerFolded", "smallPlayerAt"] { UserDefaults.standard.removeObject(forKey: k) }
+        let old = NSHomeDirectory() + "/Library/Application Support/ETA Player"
+        try? FileManager.default.removeItem(atPath: old + "/widget.json")
+        rmdir(old)   // only when nothing else is in it
     }
 }
 
@@ -501,12 +504,9 @@ struct ETAPlayerApp: App {
             .windowToolbarStyle(.unified(showsTitle: false))
             .commands {
                 CommandGroup(replacing: .newItem) {   // one window. When it was closed, macOS opens it again, as after a click in the Dock
-                    Button("Show Window") { if SmallPlayer.shared.shown { SmallPlayer.shared.back() } else { NSWorkspace.shared.open(Bundle.main.bundleURL) } }.keyboardShortcut("n")
+                    Button("Show Window") { NSWorkspace.shared.open(Bundle.main.bundleURL) }.keyboardShortcut("n")
                 }
-                CommandGroup(before: .toolbar) {
-                    Toggle("Show Album Art", isOn: $art)
-                    Button("Small Player") { SmallPlayer.shared.shown ? SmallPlayer.shared.back() : SmallPlayer.shared.show() }.keyboardShortcut("m", modifiers: [.command, .shift])
-                }   // the View menu
+                CommandGroup(before: .toolbar) { Toggle("Show Album Art", isOn: $art) }   // the View menu
                 CommandGroup(after: .appInfo) {
                     Button("Check for Updates…") { update.check() }.disabled(update.busy || parts.busy)
                     Button("Uninstall ETA…") { parts.uninstall() }.disabled(parts.busy)
@@ -527,7 +527,7 @@ struct ETAPlayerApp: App {
     }
 }
 
-/// Says when the window it is in is closed: not when it is minimised, or hidden for the small player.
+/// Says when the window it is in is closed: not when it is minimised.
 struct Closed: NSViewRepresentable {
     let then: () -> Void
     func makeNSView(context: Context) -> Spot { Spot() }
@@ -584,7 +584,7 @@ struct ContentView: View {
         .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
         .onChange(of: sel) { p.picked = true }
         .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
-        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; SmallPlayer.shared.p = p; WidgetFeed.shared.p = p; begin() }
+        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; begin() }
         .task(id: p.last?.url) { await Cover.keep(p.last?.station == nil ? p.last?.url : nil) }
         .background { Closed { if p.busy { p.stop() } } }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
@@ -715,7 +715,6 @@ struct ContentView: View {
         Button("Add Music…") { addWithPanel() }
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
-        Button("Small Player") { SmallPlayer.shared.show() }
         Button("Crossfeed…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
     }
 
@@ -1139,7 +1138,7 @@ struct NowPlaying: View {
                     Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill") }.help(p.here.map { "Stop and release \($0.name)" } ?? "Stop").transition(.scale.combined(with: .opacity))
                 }
             }.font(.system(size: 18)).labelStyle(.iconOnly).buttonStyle(.plain)
-            if art { Button { if !secondClick { SmallPlayer.shared.show() } } label: { CoverView(url: track?.url, side: 40) }.buttonStyle(.plain).help("Small player").accessibilityLabel("Small Player") }
+            if art { CoverView(url: track?.url, side: 40) }
             VStack(spacing: 1) {
                 HStack(spacing: 12) {
                     if let show { Button(action: show) { names.contentShape(Rectangle()) }.buttonStyle(.plain).help(pl == nil ? "Show its album" : "Show the album that plays") } else { names }
