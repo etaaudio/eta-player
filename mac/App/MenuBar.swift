@@ -26,6 +26,13 @@ struct MenuBarStats: Equatable {
     func stats(for song: Track) -> MenuBarStats?
 }
 
+extension ListeningLog: MenuBarStatsSource {
+    func stats(for song: Track) -> MenuBarStats? {
+        if song.station != nil { return nil }   // radio isn't recorded
+        return stats(for: song, on: .now).map { MenuBarStats(plays: $0.plays, today: $0.today) }
+    }
+}
+
 @MainActor final class MenuBarItem: NSObject, ObservableObject, NSPopoverDelegate {
     static let shared = MenuBarItem()
     @Published var on = UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true { didSet { UserDefaults.standard.set(on, forKey: "menuBar"); show() } }
