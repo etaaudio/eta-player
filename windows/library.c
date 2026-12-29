@@ -30,6 +30,7 @@ static void *take(struct block **m, size_t n)
     return p;
 }
 static char *text_in(struct block **m, const char *s) { size_t n = strlen(s) + 1; return memcpy(take(m, n), s, n); }
+static char *take_two(struct block **m, const char *a, const char *b) { size_t n = strlen(a); char *t = take(m, n + strlen(b) + 1); memcpy(t, a, n); strcpy(t + n, b); return t; }
 
 /* ---- a table of names ---- */
 
@@ -84,6 +85,64 @@ void plain_text(const char *s, char *out, size_t cap)
     }
     out[o] = 0;
 #endif
+}
+
+/* ---- names for an album without tags ---- */
+
+static const char *most_say(char *const *all, int n)   /* what more than half of them say, or "" */
+{
+    const char *is = "";
+    int lead = 0, times = 0;
+    for (int i = 0; i < n; i++) { if (!lead) is = all[i]; lead += strcmp(all[i], is) ? -1 : 1; }
+    for (int i = 0; i < n; i++) times += !strcmp(all[i], is);
+    return times * 2 > n ? is : "";
+}
+static const char *after_year(const char *s)   /* "1976 - Title"; "1984" and "1973-03-04" stay */
+{
+    if ((strncmp(s, "19", 2) && strncmp(s, "20", 2)) || !isdigit((unsigned char)s[2]) || !isdigit((unsigned char)s[3])) return s;
+    const char *p = s + 4 + strspn(s + 4, " ");
+    if (*p != '-') return s;
+    const char *q = p + 1 + strspn(p + 1, " ");
+    return !*q || (q == p + 1 && isdigit((unsigned char)*q)) ? s : q;
+}
+void album_named(const char *folder, const char *const *songs, const char *const *by, int n, const char *artist, const char *title, album_names *out)
+{
+    char **artists = calloc((size_t)n + 1, sizeof *artists), **titles = calloc((size_t)n + 1, sizeof *titles), name[800];
+    if (!artists || !titles) abort();
+    for (int i = 0; i < n; i++) {
+        tags t = { 0 };
+        eta_tags_from_name(songs[i], &t);
+        const char *a = t.artist ? t.artist : "", *b = t.album ? t.album : "";
+        if (!a[strspn(a, "0123456789")]) a = "";   /* "1976 - Title" isn't by 1976 */
+        if (eta_disc((const uint8_t *)b, strlen(b)) == 1) b = "";   /* the folder of a box's disc */
+        if (!(artists[i] = strdup(a)) || !(titles[i] = strdup(b))) abort();
+        eta_tags_free(&t);
+    }
+    *out = (album_names){ 0 };
+    snprintf(out->artist, sizeof out->artist, "%s", artist[0] ? artist : most_say((char *const *)by, n));
+    if (!out->artist[0]) { snprintf(out->artist, sizeof out->artist, "%s", most_say(artists, n)); out->guessed = out->artist[0]; }
+    snprintf(out->title, sizeof out->title, "%s", title);
+    if (!title[0]) {
+        const char *cut = folder;
+        for (const char *p = folder; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) cut = p + 1;
+        snprintf(name, sizeof name, "%s", cut);
+        eta_clean(name);
+        const char *whole = after_year(name), *t = after_year(most_say(titles, n));
+        snprintf(out->title, sizeof out->title, "%s", t[0] ? t : whole);
+        if (strcmp(whole, out->title)) snprintf(out->other, sizeof out->other, "%s", whole);
+        out->guessed = true;
+    }
+    for (int i = 0; i < n; i++) { free(artists[i]); free(titles[i]); }
+    free(artists); free(titles);
+}
+bool album_is(const char *tag, const char *title)
+{
+    char a[800], b[800];
+    plain_text(tag, a, sizeof a); plain_text(title, b, sizeof b);
+    size_t n = strlen(b);
+    if (!n || strncmp(a, b, n)) return !n && !a[0];
+    const char *rest = a + n + strspn(a + n, " ([,-");
+    return !a[n] || (rest > a + n && eta_disc((const uint8_t *)rest, strlen(rest)) == 1);
 }
 
 static int slash(const char *p) { int at = -1; for (int i = 0; p[i]; i++) if (p[i] == '/' || p[i] == '\\') at = i; return at; }
@@ -343,9 +402,10 @@ static void fill(album *a, struct block **m)
 {
     const song *s = a->songs[0];
     char w[1100], b[1100];
-    int n = a->n < 200 ? a->n : 200, nt = 0, nb = 0;   /* a folder with thousands of loose songs is no album: its start speaks for it */
-    double tagged[200], all[200], worth[200] = { 0 };
-    char (*v)[40] = malloc(200 * sizeof *v), (*g)[40] = malloc(200 * sizeof *g);
+    enum { MOST = 1000 };
+    int n = a->n < MOST ? a->n : MOST, nt = 0, nb = 0;   /* a folder with thousands of loose songs is no album: its start speaks for it */
+    double tagged[MOST], all[MOST], worth[MOST] = { 0 };
+    char (*v)[40] = malloc((size_t)n * sizeof *v), (*g)[40] = malloc((size_t)n * sizeof *g);
     if (!v || !g) abort();
     bool one = true;
     for (int i = 0; i < n; i++) {
@@ -443,6 +503,7 @@ shelf *shelf_parts(const keep *k)
     for (int i = 0; i < h->n; i++) {
         album *a = &h->a[i];
         fill(a, &h->mem);
+        a->face = text_in(&h->mem, a->songs[0]->path); a->dated = a->songs[0]->changed;   /* of its own: that song may turn out to be a copy, and go */
         a->versions = memset(take(&h->mem, sizeof(int)), 0, sizeof(int)); a->nversions = 1;
         *map_at(&h->home, a->id, true) = (void *)(uintptr_t)(i + 1);
     }
@@ -457,6 +518,20 @@ void shelf_free(shelf *s)
     while (s->mem) { struct block *b = s->mem->next; free(s->mem); s->mem = b; }
     map_free(&s->home); free(s->a); free(s);
 }
+void shelf_shared(const shelf *parts, map *out)
+{
+    map one = { 0 };   /* of each folder an album in it, counted from 1 */
+    char dir[1100];
+    for (int i = 0; i < parts->n; i++) for (int j = 0; j < parts->a[i].n; j++) {
+        const char *p = parts->a[i].songs[j]->path;
+        int cut = slash(p);
+        snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, p);
+        void **v = map_at(&one, dir, true), *own = (void *)(uintptr_t)(i + 1);
+        if (*v && *v != own) map_at(out, dir, true);
+        *v = own;
+    }
+    map_free(&one);
+}
 int shelf_find(const shelf *s, const char *id) { void **v = map_at((map *)&s->home, id, false); return v ? (int)(uintptr_t)*v - 1 : -1; }
 void album_version(const album *a, int i, int *from, int *to)
 {
@@ -464,7 +539,7 @@ void album_version(const album *a, int i, int *from, int *to)
     for (int k = 0; k < a->nversions; k++) { if (a->versions[k] <= i) *from = a->versions[k]; else { *to = a->versions[k]; break; } }
 }
 
-/* ---- albums with the same cover are one (the Mac's SameCover.swift) ---- */
+/* ---- albums with the same cover, album tag or songs are one (the Mac's SameCover.swift) ---- */
 
 /* As Explorer sorts: "CD 2" before "CD 10". */
 static int natural(const char *a, const char *b)
@@ -512,19 +587,140 @@ static void once(album *a, struct block **m)
     fill(a, m);
 }
 
-typedef struct { album *a; bool away; int v, from, n, disc; } part;   /* v: the version it is in; its songs in `in`; disc: its number, 0: not known, or it has several */
-static int by_best(const void *a, const void *b)   /* what can be played now, then the best format, then the most songs: "Deluxe" before the plain one */
+static bool same_format(const song *a, const song *b) { return !strcmp(a->f.kind, b->f.kind) && a->f.rate == b->f.rate && a->f.bits == b->f.bits; }
+
+typedef struct {
+    album *a;
+    bool away;
+    int rank;                             /* MFSL 0, another mastering 1, the album as it always was 2, a concert or a special mix 3 */
+    const char *title, *edition, *bare;   /* its title, plain; which edition that is; and that without "(Live)" or "(2018 Mix)" */
+    uint32_t made;                        /* eta_mastering */
+    int number, disc;                     /* number: in its title. disc: that, or its folder's. 0: not known, or it has several */
+    int v, from, n;                       /* the version it is in; its songs in `in` */
+} part;
+static int by_best(const void *a, const void *b)   /* what can be played now, then by rank, of each the best format, then the most songs: "Deluxe" before the plain one */
 {
     const part *x = a, *y = b;
     int c = x->away - y->away;
+    if (!c) c = x->rank - y->rank;
     if (!c) c = (x->a->worth < y->a->worth) - (x->a->worth > y->a->worth);
     if (!c) c = (x->a->n < y->a->n) - (x->a->n > y->a->n);
     return c ? c : strcmp(x->a->id, y->a->id);
 }
+static const char *edition_in(struct block **m, const char *plain, size_t n)
+{
+    char t[1100], e[256];
+    snprintf(t, sizeof t, "%.*s", (int)n, plain);
+    eta_edition(t, e, sizeof e);
+    return text_in(m, e);
+}
+static bool has_live(const char *s) { for (; (s = strstr(s, "live")); s += 4) if (s[-1] == ' ' && (!s[4] || s[4] == ' ')) return true; return false; }   /* never at the start */
+static void read_titles(part *p, int np, struct block **tmp)
+{
+    const char *name = NULL;   /* the shortest */
+    for (int i = 0; i < np; i++) {
+        const album *a = p[i].a;
+        char w[1100], cut[1000];
+        snprintf(cut, sizeof cut, "%s", a->title); plain_text(cut, w, sizeof w);
+        p[i].title = text_in(tmp, w);
+        p[i].edition = edition_in(tmp, w, strlen(w));
+        p[i].bare = edition_in(tmp, w, eta_without_take(w));
+        p[i].made = eta_mastering(a->title) | eta_mastering(a->songs[0]->album) | (eta_mastering(a->songs[0]->path) & ETA_MFSL);   /* MFSL also if only a folder says so */
+        p[i].number = eta_disc_number(a->title);
+        p[i].disc = p[i].number ? p[i].number : disc_of(a->songs[0]);
+        for (int j = 1; j < a->n && p[i].disc && !p[i].number; j++) if (disc_of(a->songs[j]) != p[i].disc) p[i].disc = 0;
+        size_t l = strlen(p[i].bare), least = name ? strlen(name) : 0;
+        if (!name || l < least || (l == least && strcmp(p[i].bare, name) < 0)) name = p[i].bare;
+    }
+    for (int i = 0; i < np; i++) {
+        uint32_t m = p[i].made;
+        if (!m && strcmp(p[i].bare, name) && eta_begins(p[i].bare, name)) p[i].rank = has_live(p[i].bare + strlen(name)) ? 3 : 1;   /* "Velvet Season - RCA" beside "Velvet Season" is another mastering, though no word says so */
+        else p[i].rank = m & ETA_TAKE ? 3 : m & ETA_MFSL ? 0 : m ? 1 : 2;
+    }
+}
+/* A song's title and artist, plain; keep: how much of the title counts, or NULL. */
+static void song_key(const song *s, size_t (*keep)(const char *), char *out, size_t cap)
+{
+    char t[1100];
+    size_t title = strcspn(s->text, "\n"), both = named(s);
+    snprintf(t, sizeof t, "%.*s", (int)title, s->text);
+    snprintf(out, cap, "%.*s%.*s", (int)(keep ? keep(t) : strlen(t)), t, (int)(both - title), s->text + title);
+}
+
 static song *const *parts_in;   /* for by_first: the songs of the parts. Only the thread that reads folders gets here */
 static int place(const part *p) { return p->disc ? p->disc : 1; }   /* "The Wall" is before "The Wall (Disc 2)" */
 static int by_first(const void *a, const void *b) { const part *x = a, *y = b; int c = x->v - y->v; if (!c) c = place(x) - place(y); return c ? c : natural(parts_in[x->from]->path, parts_in[y->from]->path); }
 static int by_track(const void *a, const void *b) { return (*(song *const *)a)->track - (*(song *const *)b)->track; }
+
+/* The bytes at s that are no part of a word: a space or a sign, also a curly quote or a long dash; 0: none. */
+static size_t gap(const char *s)
+{
+    uint8_t c = (uint8_t)s[0], d = c ? (uint8_t)s[1] : 0;
+    if (c < 0x80) return c && !isalnum(c);
+    if (c == 0xC2) return d ? 2 : 1;                                   /* U+0080 to U+00BF */
+    return c == 0xE2 && (d == 0x80 || d == 0x81) && s[2] ? 3 : 0;      /* U+2000 to U+207F */
+}
+static const char *next_word(const char *s, size_t *n)   /* NULL: no more */
+{
+    for (size_t g; (g = gap(s));) s += g;
+    for (*n = 0; s[*n] && !gap(s + *n);) ++*n;
+    return *n ? s : NULL;
+}
+/* Does every word of the artist's name stand in the other one? "Edith Marlow" and "Edith Marlow and the Lanterns", "Marlow, Edith" and "Edith Marlow". */
+static bool words_in(const char *few, const char *all)
+{
+    char x[1100], y[1100], cut[1000];
+    size_t n, l;
+    bool any = false;
+    snprintf(cut, sizeof cut, "%s", few); plain_text(cut, x, sizeof x);
+    snprintf(cut, sizeof cut, "%s", all); plain_text(cut, y, sizeof y);
+    for (const char *w = x; (w = next_word(w, &n)); w += n, any = true) {
+        bool in = false;
+        for (const char *o = y; !in && (o = next_word(o, &l)); o += l) in = l == n && !memcmp(o, w, n);
+        if (!in) return false;
+    }
+    return any;
+}
+static void one_artist(album *a, const part *p, int np, struct block **m)   /* of parts that write it differently, not "Various Artists" */
+{
+    char w[1100], cut[1000];
+    char *least = p[0].a->artist;
+    bool differ = false;
+    if (strcmp(a->artist, "Various Artists")) return;
+    for (int i = 0; i < np; i++) {
+        char *s = p[i].a->artist;
+        if (!strcmp(s, a->artist)) return;
+        differ |= strcmp(s, p[0].a->artist) != 0;
+        int c = (strchr(s, ',') != NULL) - (strchr(least, ',') != NULL);
+        if (!c) c = (strlen(s) > strlen(least)) - (strlen(s) < strlen(least));
+        if (c < 0 || (!c && strcmp(s, least) < 0)) least = s;
+    }
+    if (!differ) return;
+    for (int i = 0; i < np; i++) if (!words_in(least, p[i].a->artist)) return;
+    a->artist = text_in(m, least);   /* that song may be a copy, and go */
+    snprintf(cut, sizeof cut, "%s", least); plain_text(cut, w, sizeof w);
+    a->filed = text_in(m, eta_filed(w));
+}
+static void one_title(album *a, const part *p, int np, struct block **m)   /* "Northern Lines (Disc 1)" and its others are "Northern Lines", and the editions of "Ultramarine" are "Ultramarine" */
+{
+    bool differ = false, same = true, volumes = true;
+    for (int i = 0; i < np; i++) { differ |= strcmp(p[i].a->title, p[0].a->title) != 0; same &= !strcmp(p[i].edition, p[0].edition); volumes &= !strcmp(p[i].edition, "volume"); }
+    if (!differ) return;
+    if (same && !volumes) {   /* the discs of one edition keep its name */
+        char *t = text_in(m, a->title);
+        size_t take = eta_without_take(t);
+        const char *edition = a->title + take;
+        t[take] = 0; t[eta_without_disc(t)] = 0;
+        a->title = take_two(m, t, edition);
+        return;
+    }
+    if (volumes && a->artist[0]) { a->title = a->artist; return; }
+    const char *least = NULL;   /* not "The Complete Lantern Recordings - 1971 Copper Fable IV" */
+    size_t n = 0;
+    for (int i = 0; i < np; i++) { size_t l = eta_without_take(p[i].a->title); if (!least || l < n) { least = p[i].a->title; n = l; } }
+    a->title = text_in(m, least);
+    a->title[n] = 0; a->title[eta_without_disc(a->title)] = 0; a->title[eta_without_take(a->title)] = 0;
+}
 
 static album one(part *p, int np, struct block **m)
 {
@@ -532,62 +728,77 @@ static album one(part *p, int np, struct block **m)
     map there = { 0 }, *names = calloc((size_t)np, sizeof *names);   /* there: each song's name, to the last one of `in` with it, from there to the one before in `next` */
     struct block *tmp = NULL;
     int most_ = 0, n = 0, k = 0, out = 0;
+    read_titles(p, np, &tmp);
     qsort(p, (size_t)np, sizeof *p, by_best);
     for (int i = 0; i < np; i++) most_ += p[i].a->n;
     song **in = malloc((size_t)most_ * sizeof *in);
-    int *next = malloc((size_t)most_ * sizeof *next);
-    char **name = malloc((size_t)most_ * sizeof *name), **title = malloc((size_t)most_ * sizeof *title);   /* title: its album's, plain */
-    if (!names || !in || !next || !name || !title) abort();
-    bool discs = false;
+    int *next = malloc((size_t)most_ * sizeof *next), *of = malloc((size_t)most_ * sizeof *of);   /* of: the part each is from */
+    int *starts = malloc((size_t)np * sizeof *starts);   /* the part each version began with */
+    bool *had = malloc((size_t)most_ * sizeof *had);
+    if (!names || !in || !next || !of || !starts || !had) abort();
     for (int i = 0; i < np; i++) {
-        char called[1100], short_[1000];
-        snprintf(short_, sizeof short_, "%s", p[i].a->title); plain_text(short_, called, sizeof called);
-        char *own_title = text_in(&tmp, called);
-        discs |= strcmp(p[i].a->title, p[0].a->title) != 0;
-        p[i].from = n; p[i].n = 0;
-        p[i].disc = disc_of(p[i].a->songs[0]);
-        for (int j = 1; j < p[i].a->n && p[i].disc; j++) if (disc_of(p[i].a->songs[j]) != p[i].disc) p[i].disc = 0;
-        for (int j = 0; j < p[i].a->n; j++) {   /* a song that is there already in the same type, sample rate and bits stays out; its file isn't touched */
-            song *s = p[i].a->songs[j];
-            char w[2300], t[1100], cut[1000];
-            snprintf(cut, sizeof cut, "%s", s->title); plain_text(cut, t, sizeof t);
-            size_t l = (size_t)snprintf(w, sizeof w, "%s\n", t);
-            snprintf(cut, sizeof cut, "%s", s->artist); plain_text(cut, w + l, sizeof w - l);
+        const album *b = p[i].a;
+        char w[2300];
+        bool anew = false;   /* a song of another edition in the same format is longer or shorter: it was made anew, and stays whole, also with the songs that are as long by chance */
+        int new_ = 0;
+        for (int j = 0; j < b->n; j++) {   /* a song that is there already in the same type, sample rate and bits stays out; its file isn't touched */
+            const song *s = b->songs[j];
+            song_key(s, NULL, w, sizeof w);
             void **at = map_at(&there, w, false);
-            bool twice = false;
-            for (int q = at ? (int)(uintptr_t)*at : 0; q && !twice; q = next[q - 1]) {
+            bool twice = false, other = false;
+            for (int q = at ? (int)(uintptr_t)*at : 0; q; q = next[q - 1]) {
                 const song *o = in[q - 1];
-                int d = p[i].disc ? disc_of(o) : 0;
-                twice = q <= p[i].from && alike(o, s)
-                        && (eta_begins(title[q - 1], own_title) || eta_begins(own_title, title[q - 1]))   /* not "(Mono)" and "(Stereo)" */
-                        && (!d || d == p[i].disc);   /* nor on another disc */
+                const part *r = &p[of[q - 1]];
+                twice |= alike(o, s) && (eta_begins(r->title, p[i].title) || eta_begins(p[i].title, r->title))
+                         && r->made == p[i].made && !strcmp(r->bare, p[i].bare);   /* "Copper Fable (Black)" is none of "Copper Fable"; nor is "(Mono)" a copy of one that doesn't say, though it is as long */
+                other |= same_format(o, s) && strcmp(r->title, p[i].title);
             }
-            if (twice) { song_drop(s); continue; }
-            at = map_at(&there, w, true);
-            next[n] = (int)(uintptr_t)*at; name[n] = text_in(&tmp, w); title[n] = own_title; in[n++] = s;
-            *at = (void *)(uintptr_t)n;
+            had[j] = twice;
+            new_ += !twice;
+            anew |= !twice && other;
         }
-        p[i].n = n - p[i].from;
-        if (!p[i].n) { p[i].v = np; continue; }   /* nothing of it is new */
-        /* The same songs in another format are another version; other songs belong to the first: a compilation kept in a folder for each artist, or disc 2, even with the same songs live. */
+        if (anew) new_ = b->n;
+        p[i].from = n; p[i].n = new_;
+        for (int j = 0; j < b->n; j++) if (anew || !had[j]) { of[n] = i; in[n++] = b->songs[j]; } else song_drop(b->songs[j]);
+        if (!new_) { p[i].v = np; continue; }   /* nothing of it is new */
+        /* The same songs in another format are another version, and so is a disc of another edition; other songs belong to the first: a compilation kept in a folder for each artist,
+         * or disc 2, even with the same songs live. What a deluxe edition has besides the album, such as "Slow Tide (Mono)", belongs to it. */
+        bool take_ = p[i].made & ETA_TAKE;
+        size_t (*keep)(const char *) = take_ ? eta_without_take : new_ == b->n ? eta_without_edition : NULL;
         int v = 0;
         for (; v < k; v++) {
-            bool other = p[i].disc;   /* v has only other discs */
-            for (int j = 0; j < i && other; j++) if (p[j].v == v) other = p[j].disc && p[j].disc != p[i].disc;
+            bool edition = !strcmp(p[starts[v]].edition, p[i].edition), other = edition && p[i].number;   /* other: it has only other discs. By their titles: folders called "CD 2" and "CD 3" in two boxes may have the same album */
+            if ((p[i].number || take_) && !edition) continue;
+            for (int j = starts[v]; j < i && other; j++) if (p[j].v == v) other = p[j].number && p[j].number != p[i].number;
             if (other) break;
-            int had = 0; for (int j = p[i].from; j < n; j++) had += map_at(&names[v], name[j], false) != NULL;
-            if (had * 2 < p[i].n) break;
+            int shared = 0;
+            for (int j = p[i].from; j < n; j++) { song_key(in[j], keep, w, sizeof w); shared += map_at(&names[v], w, false) != NULL; }
+            if (shared * 2 < new_) break;
         }
-        if (v == k) k++;
-        for (int j = p[i].from; j < n; j++) map_at(&names[v], name[j], true);
+        if (v == k) starts[k++] = i;
         p[i].v = v;
+        for (int j = p[i].from; j < n; j++) {
+            song_key(in[j], keep, w, sizeof w); map_at(&names[v], w, true);
+            song_key(in[j], NULL, w, sizeof w); map_at(&names[v], w, true);
+            void **at = map_at(&there, w, true);
+            next[j] = (int)(uintptr_t)*at;
+            *at = (void *)(uintptr_t)(j + 1);
+        }
     }
-    a.id = p[0].a->id; a.l = p[0].a->l; a.small = p[0].a->small; a.n = n;
+    const album *seen = p[0].a;   /* whose cover shows */
+    for (int i = 1; i < np && !seen->l.known; i++) if (p[i].a->l.known) seen = p[i].a;
+    a.l = seen->l; a.small = seen->small; a.face = seen->face; a.dated = seen->dated;
+    a.id = p[0].a->id; a.n = n;
     a.songs = take(m, (size_t)n * sizeof *a.songs);
     a.versions = take(m, (size_t)k * sizeof(int)); a.nversions = k;
+    part *all = malloc((size_t)np * sizeof *all);   /* also those with nothing new, for the names */
+    if (!all) abort();
+    memcpy(all, p, (size_t)np * sizeof *all);
     int real = 0;
     for (int i = 0; i < np; i++) if (p[i].n) p[real++] = p[i];
-    for (int i = 0; i < real; i++) for (int j = 0; j < real && !p[i].disc; j++) {   /* without a number, but with a disc's title and none of its track numbers: more of that disc */
+    bool some = false;   /* has a number */
+    for (int i = 0; i < real; i++) some |= p[i].disc != 0;
+    for (int i = 0; i < real && some; i++) for (int j = 0; j < real && !p[i].disc; j++) {   /* without a number, but with a disc's title and none of its track numbers: more of that disc */
         if (!p[j].disc || p[j].v != p[i].v || strcmp(p[j].a->title, p[i].a->title)) continue;
         bool more = true;
         for (int x = p[i].from; x < p[i].from + p[i].n; x++) for (int y = p[j].from; y < p[j].from + p[j].n; y++) more &= in[x]->track > 0 && in[x]->track != in[y]->track;
@@ -612,13 +823,84 @@ static album one(part *p, int np, struct block **m)
         free(by);
     }
     for (int i = 0; i < k; i++) map_free(&names[i]);
-    while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
-    map_free(&there); free(names); free(in); free(next); free(name); free(title);
+    map_free(&there); free(names); free(in); free(next); free(of); free(starts); free(had);
     fill(&a, m);
-    if (discs) { a.title = text_in(m, a.title); a.title[eta_without_disc(a.title)] = 0; }   /* "The Wall (Disc 1)" and its others are "The Wall" */
+    one_artist(&a, all, np, m);
+    one_title(&a, all, np, m);
+    free(all);
+    while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
     return a;
 }
 
+/* ---- loose songs: Singles ---- */
+
+static const char SINGLES[] = "\nSingles";   /* no folder has this ID */
+bool album_singles(const album *a) { return !strcmp(a->id, SINGLES); }
+
+static bool in_mixes(const char *path) { return strstr(path, "/Unsorted/Mixes/") || strstr(path, "\\Unsorted\\Mixes\\"); }
+/* Are these albums, which are one, only a loose song? Or a folder of a mix without album tags, whose songs have nothing to do with each other. */
+static bool stray(const album *a, int first, const int *next)
+{
+    const song *s = a[first].songs[0];
+    size_t n = named(s);
+    for (int i = first; i >= 0; i = next[i]) if (!eta_loose(a[i].songs[0]->path)) return false;
+    if (next[first] < 0 && !s->album[0] && in_mixes(s->path)) return true;
+    for (int i = first; i >= 0; i = next[i]) for (int j = 0; j < a[i].n; j++) if (named(a[i].songs[j]) != n || memcmp(a[i].songs[j]->text, s->text, n)) return false;
+    return true;
+}
+typedef struct { song *s; int part, home; } left;   /* home: the album it stands behind, as in root; -1: none, it is in Singles */
+static int by_artist(const void *a, const void *b)
+{
+    const song *x = ((const left *)a)->s, *y = ((const left *)b)->s;
+    char v[2300], w[2300];
+    size_t i = strcspn(x->text, "\n"), j = strcspn(y->text, "\n");
+    snprintf(v, sizeof v, "%.*s\n%.*s", (int)(named(x) - i), x->text + i, (int)i, x->text);
+    snprintf(w, sizeof w, "%.*s\n%.*s", (int)(named(y) - j), y->text + j, (int)j, y->text);
+    int c = strcmp(v, w);
+    return c ? c : strcmp(x->path, y->path);
+}
+/* A song left over that an album has, as good or better, stands behind that one: the same title, as long, and the same artist, or without one only a single artist has it. */
+static void find_homes(left *l, int n, const album *a, int na, const int *root)
+{
+    typedef struct { const song *s; int part, next; } had;
+    map titles = { 0 };   /* to the last of `h` with it */
+    had *h = NULL;
+    int nh = 0, cap = 0;
+    char w[1100];
+#define TITLE(s) snprintf(w, sizeof w, "%.*s", (int)strcspn((s)->text, "\n"), (s)->text)
+    for (int i = 0; i < n; i++) { TITLE(l[i].s); if (w[0]) map_at(&titles, w, true); }
+    for (int i = 0; i < na && titles.n; i++) {
+        if (eta_loose(a[i].songs[0]->path)) continue;
+        for (int j = 0; j < a[i].n; j++) {
+            TITLE(a[i].songs[j]);
+            void **at = map_at(&titles, w, false);
+            if (!at) continue;
+            if (nh == cap && !(h = realloc(h, (size_t)(cap = cap ? 2 * cap : 64) * sizeof *h))) abort();
+            h[nh] = (had){ a[i].songs[j], i, (int)(uintptr_t)*at };
+            *at = (void *)(uintptr_t)++nh;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        const song *s = l[i].s, *is = NULL;
+        size_t t = strcspn(s->text, "\n"), len = named(s);
+        bool nobody = len <= t + 1, several = false;
+        int home = -1;
+        TITLE(s);
+        void **at = map_at(&titles, w, false);
+        for (int q = at ? (int)(uintptr_t)*at : 0; q; q = h[q - 1].next) {
+            const song *o = h[q - 1].s;
+            if (fabs(o->seconds - s->seconds) > 2 || (!nobody && (named(o) != len || memcmp(o->text, s->text, len)))) continue;
+            several |= is && (named(is) != named(o) || memcmp(is->text, o->text, named(o)));
+            is = o;
+            if (eta_sound_worth(o->f) >= eta_sound_worth(s->f)) home = root[h[q - 1].part];
+        }
+        if (is && !several && named(is) > t + 1) l[i].home = home;
+    }
+#undef TITLE
+    map_free(&titles); free(h);
+}
+
+static int by_content(const void *a, const void *b) { const eta_content *x = a, *y = b; int c = strcmp(x->title, y->title); return c ? c : by_number(&x->seconds, &y->seconds); }
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
 {
     shelf *h = shelf_parts(k);
@@ -630,25 +912,62 @@ shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg)
     struct block *tmp = NULL;
     char w[1100], cut[1000];
     if (!root || !head || !c || !p || !a) abort();
+    int most_ = 0, ns = 0, nl = 0;
+    for (int i = 0; i < h->n; i++) { once(&h->a[i], &h->mem); most_ += h->a[i].n; }
+    eta_content *inside = malloc(((size_t)most_ + 1) * sizeof *inside);
+    left *l = malloc(((size_t)most_ + 1) * sizeof *l);
+    if (!inside || !l) abort();
     for (int i = 0; i < h->n; i++) {
-        once(&h->a[i], &h->mem);
         const album *b = &h->a[i];
-        c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .artist = "" };
+        c[i] = (eta_cover){ .id = b->id, .small = b->small, .hue = b->l.hue, .light = b->l.light, .seen = b->l.known, .artist = "",
+                            .tagged = b->songs[0]->album[0], .loose = eta_loose(b->songs[0]->path), .count = b->n, .songs = inside + ns };
         snprintf(cut, sizeof cut, "%s", b->title); plain_text(cut, w, sizeof w); c[i].title = text_in(&tmp, w);
         if (strcmp(b->artist, "Various Artists")) { snprintf(cut, sizeof cut, "%s", b->artist); plain_text(cut, w, sizeof w); c[i].artist = text_in(&tmp, w); }
+        for (int j = 0; j < b->n; j++) {
+            const song *s = b->songs[j];
+            snprintf(w, sizeof w, "%.*s", (int)strcspn(s->text, "\n"), s->text);
+            inside[ns + j] = (eta_content){ text_in(&tmp, w), s->seconds, s->track };
+        }
+        qsort(inside + ns, (size_t)b->n, sizeof *inside, by_content);
+        ns += b->n;
     }
     if (!eta_together(c, h->n, root)) abort();
     /* The parts of each, one after the other. */
     for (int i = 0; i < h->n; i++) head[i] = -1;
     for (int i = h->n; i-- > 0;) { int r = root[i]; next[i] = head[r]; head[r] = i; }
+    /* Loose songs that are still alone share one album, at the end. */
+    for (int r = 0; r < h->n; r++) {
+        if (head[r] < 0 || !stray(h->a, head[r], next)) continue;
+        for (int i = head[r]; i >= 0; i = next[i]) for (int j = 0; j < h->a[i].n; j++) l[nl++] = (left){ h->a[i].songs[j], i, -1 };
+        head[r] = -1;
+    }
+    find_homes(l, nl, h->a, h->n, root);
+    int *at = root;   /* from here on: where each album is now, 0: not yet */
+    for (int i = 0; i < nl; i++) if (l[i].home >= 0) l[i].home = head[l[i].home];   /* one of its parts, as root goes */
+    for (int i = 0; i < h->n; i++) at[i] = 0;
     for (int r = 0; r < h->n; r++) {
         if (head[r] < 0) continue;
         int np = 0;
-        for (int i = head[r]; i >= 0; i = next[i]) { p[np++] = (part){ .a = &h->a[i], .away = away && away(h->a[i].songs[0], arg) }; *map_at(&h->home, h->a[i].id, true) = (void *)(uintptr_t)(count + 1); }
+        for (int i = head[r]; i >= 0; i = next[i]) { p[np++] = (part){ .a = &h->a[i], .away = away && away(h->a[i].songs[0], arg) }; at[i] = count + 1; }
         a[count++] = np == 1 ? *p[0].a : one(p, np, &h->mem);
     }
+    int still = 0;
+    for (int i = 0; i < nl; i++) if (l[i].home >= 0) { if (!at[l[i].part]) at[l[i].part] = at[l[i].home]; song_drop(l[i].s); } else l[still++] = l[i];
+    if (still) {
+        qsort(l, (size_t)still, sizeof *l, by_artist);
+        const album *first = &h->a[l[0].part];
+        album *s = &a[count++];
+        *s = (album){ .id = text_in(&h->mem, SINGLES), .songs = take(&h->mem, (size_t)still * sizeof *s->songs), .n = still, .nversions = 1, .l = first->l, .small = first->small };
+        s->versions = memset(take(&h->mem, sizeof(int)), 0, sizeof(int));
+        for (int i = 0; i < still; i++) { s->songs[i] = l[i].s; at[l[i].part] = count; }   /* a folder of a mix is in Singles as long as one of its songs is */
+        fill(s, &h->mem);
+        s->title = text_in(&h->mem, "Singles"); s->artist = text_in(&h->mem, "Various Artists");
+        s->face = l[0].s->path; s->dated = l[0].s->changed;
+        *map_at(&h->home, s->id, true) = (void *)(uintptr_t)count;
+    }
+    for (int i = 0; i < h->n; i++) *map_at(&h->home, h->a[i].id, true) = (void *)(uintptr_t)at[i];
     while (tmp) { struct block *b = tmp->next; free(tmp); tmp = b; }
-    free(root); free(head); free(c); free(p); free(h->a);
+    free(root); free(head); free(c); free(p); free(inside); free(l); free(h->a);
     h->a = a; h->n = count;
     return h;
 }
@@ -663,6 +982,7 @@ const char *look_name(look l) { return l.known ? eta_colour(l.hue, l.light) : "N
 const char *shelf_name(order o, const album *a, char *out, size_t cap)
 {
     char k[8];
+    if (album_singles(a) && o != BY_COLOUR) { snprintf(out, cap, "%s", a->title); return out; }   /* a section of its own */
     const char *genre = a->genre[0] ? a->genre : "No genre", *format = a->section[0] ? a->section : "No format";
     if (o == BY_ARTIST) { eta_initial(a->filed, k); snprintf(out, cap, "%s", k[0] ? k : "No artist"); }
     else if (o == BY_DATE) { if (a->year) snprintf(out, cap, "%ds", a->year / 10 * 10); else snprintf(out, cap, "No date"); }
@@ -673,7 +993,7 @@ const char *shelf_name(order o, const album *a, char *out, size_t cap)
 }
 
 typedef struct { eta_sortable k; order o; album *a; } placed;   /* the order in each: qsort has no argument for it */
-static int by_order(const void *a, const void *b) { const placed *x = a, *y = b; return eta_compare(x->o, &x->k, &y->k); }
+static int by_order(const void *a, const void *b) { const placed *x = a, *y = b; int c = album_singles(x->a) - album_singles(y->a); return c ? c : eta_compare(x->o, &x->k, &y->k); }   /* Singles is at the end in every order */
 static void sort_row(album **row, int n, order o)
 {
     placed *p = malloc((size_t)n * sizeof *p);
@@ -1047,6 +1367,7 @@ static double clamp(double x, double lo, double hi) { return x < lo ? lo : x > h
 static bool same_shelf(order o, const album *a, const album *b)   /* do they stand on the same one? */
 {
     char x[8], y[8];
+    if (album_singles(a) || album_singles(b)) return album_singles(a) && album_singles(b);
     if (o == BY_ARTIST) { eta_initial(a->filed, x); eta_initial(b->filed, y); return !strcmp(x, y); }
     return o == BY_DATE ? a->year / 10 == b->year / 10 : o == BY_GENRE || o == BY_BOTH ? !strcmp(a->genre_id, b->genre_id) : o == BY_FORMAT ? !strcmp(a->section, b->section) : o == BY_KEY ? a->key == b->key
          : (a->bpm ? (int)(a->bpm / 10) : -1) == (b->bpm ? (int)(b->bpm / 10) : -1);
