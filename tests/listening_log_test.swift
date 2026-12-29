@@ -93,7 +93,7 @@
         }
         try await say("paused", 0); try await say("paused", 1.5); check(l.plays.isEmpty, "a paused song isn't heard")
         try await say("playing", 0); try await say("playing", 1.5); check(l.plays.map(\.title) == ["Cupboard Moonlight"] && l.plays[0].seconds == 1.5, "a playing one is")
-        let radio = Track(Station(name: "Radio", url: "http://localhost/radio"))
+        let radio = Track(Station(id: "1", name: "Radio", url: URL(string: "http://127.0.0.1:9/radio")!))
         try await say("playing", 0, radio); try await say("playing", 1.5, radio)
         check(l.plays.map(\.title) == ["Cupboard Moonlight"], "radio isn't")
     }
