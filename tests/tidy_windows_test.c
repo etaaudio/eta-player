@@ -20,6 +20,7 @@
 static char dir[MAX_PATH];
 static PROCESS_INFORMATION it;
 static int bad;
+#define UNTAGGED "Glass Harbor - Northern Lines"   /* a folder with songs without tags */
 
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 
@@ -41,7 +42,12 @@ static int eta_meta(void)
         if (!strcmp(l, "open") && cut) { printf("failed\topen\tunfinished\n"); continue; }
         if (!strcmp(l, "try")) Sleep(1500);
         if (!strcmp(l, "dupes")) printf("twice\t1\t3\t9000000\t/B\t/A\n");
-        if (!strcmp(l, "arts")) printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\n");
+        if (!strcmp(l, "arts")) {
+            char at[MAX_PATH];
+            GetCurrentDirectoryA(sizeof at, at);
+            for (char *c = at; *c; c++) if (*c == '\\') *c = '/';
+            printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\nart\t2\tnone\t\t\t\t%s/Music/" UNTAGGED "\nart\t3\tnone\t\tGlass Harbor\tTide Tables\t/Music/Tide Tables\n", at);
+        }
         if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tMiles\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
@@ -172,13 +178,17 @@ static bool library_has(const char *name)
     if (f) fclose(f);
     return strstr(all, name) != NULL;
 }
+static void silence(const char *name)
+{
+    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
+    put(name, wav, sizeof wav);
+}
 static void look(const wchar_t *file)   /* the library finds this one, new */
 {
     char n[MAX_PATH], u[40];
-    static const char wav[44 + 352800] = "RIFF\x44\x62\x05\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\x20\x62\x05";   /* two silent seconds */
     snprintf(u, sizeof u, "%ls", file);
     snprintf(n, sizeof n, "Music\\%s", u); CreateDirectoryA(n, NULL);
-    snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); put(n, wav, sizeof wav);
+    snprintf(n, sizeof n, "Music\\%s\\%s.wav", u, u); silence(n);
     press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
     snprintf(n, sizeof n, "%s.wav", u); UNTIL(library_has(n));
 }
@@ -246,10 +256,31 @@ static void key(void)
     check(UNTIL(can(L"Save")), "and on again after it");
     press(TIDY, L"Back");
 }
+static BOOL CALLBACK find_text(HWND h, LPARAM arg)   /* a field that shows has this in it: then it is NULL */
+{
+    const wchar_t **want = (const wchar_t **)arg;
+    wchar_t t[300] = L"";
+    if (IsWindowVisible(h)) SendMessageW(h, WM_GETTEXT, sizeof t / sizeof *t, (LPARAM)t);
+    if (*want && !wcscmp(t, *want)) *want = NULL;
+    return TRUE;
+}
+static bool field_has(const wchar_t *text) { EnumChildWindows(FindWindowW(TIDY, NULL), find_text, (LPARAM)&text); return !text; }
+static void names(void)   /* an album without tags: its songs, and an artist and titles from its names */
+{
+    press(TIDY, L"" UNTAGGED);
+    check(UNTIL(there(TIDY, L"Quiet Room, 0:02") && there(TIDY, L"Paper Moons, 0:02")), "an album shows its songs");
+    check(UNTIL(field_has(L"Glass Harbor") && field_has(L"Northern Lines")), "the artist and the title come from its names");
+    check(there(TIDY, L"Search for the title " UNTAGGED), "the folder's name is another title");
+    press(TIDY, L"Search for the title Tide Tables");
+    check(UNTIL(field_has(L"Tide Tables")), "and so is another album by the same artist");
+    press(TIDY, L"Back");
+}
 static void album_art(void)
 {
     char p[MAX_PATH + 20];
-    press(TIDY, L"Open Album Art"); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
+    CreateDirectoryA("Music\\" UNTAGGED, NULL);
+    silence("Music\\" UNTAGGED "\\01 Quiet Room.wav"); silence("Music\\" UNTAGGED "\\02 Paper Moons.wav");
+    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
     snprintf(p, sizeof p, "%s\\cover.png", dir);
     UNTIL(box()); Sleep(500);
     bool is = UNTIL(typed(p));

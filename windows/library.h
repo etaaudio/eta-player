@@ -96,6 +96,12 @@ int search_hints(const char *query, const shelf *all, order o, hint *out, int ca
 int search_boxes(const char *query);   /* bytes of the query, from its start, that are finished filters: they show as boxes */
 void plain_text(const char *s, char *out, size_t cap);   /* without capitals and accents */
 
+/* What Album Art searches for, as the Mac's AlbumInside.swift. songs: their paths; by: the artist in each one's tags, or "". artist, title: what the album's tags say, or "", and then the songs' and the folder's names are asked.
+ * other: the folder's name, if the title was guessed and is another. */
+typedef struct { char artist[800], title[800], other[800]; bool guessed; } album_names;   /* guessed: from names, not from tags */
+void album_named(const char *folder, const char *const *songs, const char *const *by, int n, const char *artist, const char *title, album_names *out);
+bool album_is(const char *tag, const char *title);   /* is a song with this album tag of the album ETA Meta calls that? It leaves "(Disc 1)" off */
+
 /* Where each album is on the slab below the covers, 0 to 1. Each has the same share, so a colour, a genre, a format, a key or 10 BPM is as long as the part of the albums that have it. */
 typedef struct { double *at; int n, *from, nshelves; } strip;   /* from[i]: the first album of shelf i, from[nshelves] = n; none by colour */
 strip strip_make(album *const *row, int n, order o);
