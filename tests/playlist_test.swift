@@ -214,10 +214,21 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
         // Quick clicks while the service or the NAS is slow: the last one counts. The service here is one with a state.
         final class Slow: @unchecked Sendable {
-            let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false, pos = 0.0, state = "playing", link = "STREAMING"   // link: to the receiver
+            let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false, refuseSeek = false, pos = 0.0, state = "playing", link = "STREAMING"   // link: to the receiver
             func ask(_ c: String) -> [String: Any] {
                 if c == "play stop" { let d = l.withLock { stops.isEmpty ? 0 : stops.removeFirst() }; usleep(UInt32(d * 1e6)); l.withLock { log.append("stop"); at = -1 } }
-                else if c.hasPrefix("play ") { l.withLock { log.append(String(c.dropFirst(5))); if c == "play resume" { state = "playing" }; if c.hasPrefix("play seek ") { pos = Double(c.dropFirst(10)) ?? -1 } } }
+                else if c.hasPrefix("play ") {
+                    let refuse = l.withLock { () -> Bool in
+                        log.append(String(c.dropFirst(5)))
+                        if c == "play resume" { state = "playing" }
+                        if c.hasPrefix("play seek ") {
+                            if refuseSeek { return true }
+                            pos = Double(c.dropFirst(10)) ?? -1
+                        }
+                        return false
+                    }
+                    if refuse { return ["ok": false, "error": "can't seek"] }
+                }
                 return l.withLock { c == "status" && at >= 0 ? ["ok": true, "live": true, "state": link, "player": ["state": state, "index": at + 1, "position_s": pos, "duration_s": 99.0]] : ["ok": true, "live": true] }
             }
             func send(_ f: [(name: String, fd: Int32)], _ i: Int) -> String? { f.forEach { close($0.fd) }; usleep(UInt32(sending * 1e6)); return l.withLock { if fails { return "no" }; log.append("start \(i)"); (at, pos, state) = (i, 0, "playing"); return nil } }
@@ -268,6 +279,17 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             await hears(p, s, 43, "paused"); p.play(row: 2); try await pause(0.3); check(s.log == ["start 2", "resume"] && !p.paused, "and when it was paused, too: \(s.log)")
             s.link = "READY"; await hears(p, s, 44); s.log = []; p.play(row: 2); try await pause(0.3); check(s.log == ["start 2", "seek 44.0"], "another computer took the receiver: the song takes it back, and goes on: \(s.log)")
             await hears(p, s, 45, "paused"); s.log = []; p.play(row: 2); try await pause(0.3); check(s.log == ["resume"], "paused, it needs no new start for that: \(s.log)") }
+        do { let (p, s) = try await clicked()
+            var dsd = Track(URL(fileURLWithPath: file("row 4.dsf")), title: "Row 4", artist: "", format: "DSD64")
+            dsd.seconds = 90; dsd.playable = true; p.tracks.append(dsd)
+            p.play(row: 4); try await pause(0.3); await hears(p, s, 12); p.stop()
+            check(p.startsAt(p.tracks[4]) == 12, "a DSD song keeps its place")
+            p.playPause(selected: nil); try await pause(0.3)
+            check(s.log.suffix(2) == ["start 4", "seek 12.0"], "and goes on there, like any other song: \(s.log)") }
+        do { let (p, s) = try await clicked(); s.refuseSeek = true
+            p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.stop(); s.log = []
+            p.playPause(selected: nil); try await pause(0.3)
+            check(s.log.contains("start 2") && s.at == 2 && p.busy, "if the place can't be found, the song still starts: \(s.log)") }
         do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }
         UserDefaults.standard.removeObject(forKey: "playlist")
 
@@ -466,6 +488,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         }
         do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.stop(); try await pause(0.2); _ = await tuned(p, s); await hears(p, s, 60); s.log = []
             p.play(row: 2); try await pause(0.3); check(s.log == ["start 2", "seek 42.0"] && p.playing?.id == p.tracks[2].id, "after the radio a song goes on where it was: \(s.log)") }
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.stop(); try await pause(0.2); s.log = []
+            p.play(other); try await pause(0.2)
+            check(!s.log.contains(where: { $0.hasPrefix("seek") }), "Play on the radio connects to what is on now, without a jump: \(s.log)")
+            p.radio?.stream.stop(); p.stop() }
         let bad = [URL(fileURLWithPath: c)]   // an empty file
         do { let (p, s) = try await clicked(), mine = await tuned(p, s); p.play(album: bad, from: 0)
             try await wait("an album whose song can't be played") { p.message?.hasPrefix("c: ") == true }
