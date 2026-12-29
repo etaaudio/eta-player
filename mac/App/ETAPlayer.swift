@@ -612,7 +612,7 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) { if finding { finds } }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; height = $0.height }
         .onChange(of: browsing) { finding = false; if $1 { radio = false } }
-        .overlay { CrossfeedOver(p: p, wide: crossWide, end: fieldEnd, tint: Color(hue: hue ?? 0, saturation: hue == nil ? 0 : scheme == .dark ? 0.65 : 0.75, brightness: scheme == .dark ? 0.88 : 0.55), floor: floor) }
+        .overlay { DSPOver(p: p, wide: crossWide, end: fieldEnd, tint: Color(hue: hue ?? 0, saturation: hue == nil ? 0 : scheme == .dark ? 0.65 : 0.75, brightness: scheme == .dark ? 0.88 : 0.55), floor: floor) }
         .task(id: browsing ? library.front : art ? p.shown?.url : nil) { let found = await Wash.hue(of: browsing ? library.front : art ? p.shown?.url : nil); if !Task.isCancelled { withAnimation(still ? nil : .easeInOut(duration: 0.8)) { hue = found } } }
         .onReceive(Crossfeed.shared.$open) { if $0 { finding = false; if panel { show(false) } } }   // one at a time
         .animation(.easeOut(duration: 0.15), value: over)
@@ -672,11 +672,11 @@ struct ContentView: View {
         SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - 748 - (panel ? 430 : 210))
     }
 
-    /// The search, crossfeed and the More menu in one glass: open, the field grows between the first two.
+    /// The search, DSP and the More menu in one glass: open, the field grows between the first two.
     private var buttons: some View {
         HStack(spacing: 4) {
             search
-            Headphones(p: p)
+            DSPButton(p: p)
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
             Group {   // one More menu; over the library it starts with the folders
                 if browsing { LibraryFolders(library: library, more: AnyView(Group { TidyItem(library: library, ground: AnyView(Ground(p: p))); Section { more } })) { p.remove(folder: $0) } }
@@ -715,7 +715,7 @@ struct ContentView: View {
         Button("Add Music…") { addWithPanel() }
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
-        Button("Crossfeed…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
+        Button("DSP…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
     }
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.

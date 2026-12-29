@@ -482,7 +482,7 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (to != is) word_to(M[i].w, to);
     }
 }
-/* The headphones in the bar: a click opens crossfeed's window below them, a double-click switches the sound modes. */
+/* DSP in the bar: a click opens its window below it, a double-click switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
@@ -563,6 +563,38 @@ static float knob_row(view *v, float x, float y, float w, int i, ink tint)
     round_box(v, at(kx - 10, m - 8, 20, 16), 8, grey(1, 1));
     return y + 50;
 }
+/* Every effect, one row each, as on the Mac (DSPWindow): its name, what it does, and what it does now or its menu. A new effect is one more row. */
+static float effect_row(view *v, float x, float y, float w, wchar_t code, const wchar_t *name, const wchar_t *about, const wchar_t *value, int id, bool ready)
+{
+    if (id) { spot_add(v, at(x, y, w, 40), id, 0, ROLE_BUTTON, F(L"%ls: %ls", name, value)); if (is_hot(v, id, 0)) round_box(v, at(x - 6, y, w + 12, 40), 8, fg(0.06f)); }
+    float a = ready ? 1 : 0.5f;
+    tile(v, x, y + 7, code);
+    text(v, at(x + 36, y + 2, w - 150, 20), name, 14, REGULAR, LEFT, fg(a));
+    text(v, at(x + 36, y + 21, w - 150, 17), about, 12, REGULAR, LEFT, fg(0.6f * a));
+    text(v, at(x + w - 110, y, 110 - (id ? 18 : 0), 40), value, 14, REGULAR, RIGHT, fg((id ? 1 : 0.6f) * a));
+    if (id) icon(v, x + w - 6, y + 21, 0xE70D, 9, fg(0.6f));
+    return y + 44;
+}
+static float effects(view *v, float x, float y, float w)
+{
+    int r = out_rate(), shown = kind_shown();
+    bool conv = setting(L"convert", 1);
+    const wchar_t *feed = L"Off";
+    for (int i = 1; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == shown) feed = FEEDS[i].name;
+    text(v, at(x, y, w, 20), L"DSP", 15, SEMIBOLD, LEFT, fg(1));
+    y += 28;
+    y = effect_row(v, x, y, w, 0xE7F6, L"Crossfeed", L"Brings the two sides of headphones together", sound_can() ? feed : L"Off", 0, true);
+    if (out_here) {
+        y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Added by itself while ETA changes the sound", conv ? L"Automatic" : L"Off", 0, true);
+        y = effect_row(v, x, y, w, 0xE767, L"Volume", L"Below 100 %, turned down here", conv ? F(L"%d %%", setting(L"volume", 100)) : L"Off", 0, true);
+        y = effect_row(v, x, y, w, 0xE9D9, L"Sample Rate", L"One rate, or DSD, for every song", out_dsd() ? F(L"DSD%d", r) : r > 1000 ? F(L"%g kHz", r / 1000.0) : L"Automatic", 0, true);
+    } else {
+        if (up && jfind(status_j, "dither")) y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Automatic: only while ETA changes the sound", DITHER_NAMES[word_of(&dither)], R_DITHER, true);
+        if (up && jfind(status_j, "dsd")) y = effect_row(v, x, y, w, 0xE8D6, L"DSD", L"Automatic: native if the DAC takes it, else PCM", DSD_NAMES[word_of(&dsd)], R_DSD, true);
+    }
+    y = effect_row(v, x, y, w, 0xE9F5, L"ETA Filter", L"A filter of ETA's own", L"Coming soon", 0, false);
+    return y + 10;
+}
 static float sound_draw(pane *p)
 {
     view *v = &p->v;
@@ -574,6 +606,7 @@ static float sound_draw(pane *p)
     for (int i = 0; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == kind_shown()) shown = i;
     feed_send(false);
     lights(v);
+    y = effects(v, x, y, in);
     if (!sound_can()) {
         text(v, at(x, y, in, 20), L"Crossfeed", 15, SEMIBOLD, LEFT, fg(1));
         y += 26;
@@ -615,10 +648,10 @@ static void sound_press(pane *p, int id, int arg) { panel_click(&p->v, id, arg);
 static void sound_key(pane *p, WPARAM k) { tab_key(&p->v, k); }
 void sound_show(float right, float top, float room)
 {
-    float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 310) + 52));   /* the drawing grows with it, and all of it stays above the player; 310: all but the drawing */
+    float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 580) + 52));   /* the drawing grows with it, and all of it stays above the player; 580: all but the drawing */
     POINT to = { (LONG)((right - wide_) * k), (LONG)(top * k) };
     ClientToScreen(win, &to);
-    pane p = { .owner = win, .at = to, .floor = true, .lives = true, .name = L"Crossfeed", .w = wide_, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
+    pane p = { .owner = win, .at = to, .floor = true, .lives = true, .name = L"DSP", .w = wide_, .draw = sound_draw, .drag = sound_drag, .press = sound_press, .key = sound_key };
     panel_show(false);
     pane_run(&p);
     feed_send(true);

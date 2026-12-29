@@ -1,4 +1,4 @@
-// Crossfeed for headphones: the bar's button, and the window below the bar with BAE's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); the wells and the glass around them are the player's own.
+// DSP: the bar's button, and the window below the bar with every effect and crossfeed's stage. The drawings are from BAE Sender (app/BAEPlayer.swift); the wells and the glass around them are the player's own.
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
@@ -76,8 +76,22 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     }
 }
 
-/// The headphones in the bar. A click opens crossfeed's window, and a double-click turns the sound modes on or off. They glow in the colour of BAE's effects while those are on.
-struct Headphones: View {
+/// A sine wave in steps, as a DAC holds each sample: the DSP button's icon.
+struct SteppedSine: Shape {
+    var steps = 8
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            for i in 0..<steps {
+                let w = r.width / CGFloat(steps), y = r.midY - r.height / 2 * sin(2 * .pi * (CGFloat(i) + 0.5) / CGFloat(steps))   // each step holds the wave's middle
+                if i == 0 { p.move(to: CGPoint(x: r.minX, y: y)) } else { p.addLine(to: CGPoint(x: r.minX + w * CGFloat(i), y: y)) }
+                p.addLine(to: CGPoint(x: r.minX + w * CGFloat(i + 1), y: y))
+            }
+        }
+    }
+}
+
+/// DSP in the bar. A click opens its window, and a double-click turns the sound modes on or off. It glows in the colour of BAE's effects while those are on.
+struct DSPButton: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true   // drawn again when it changes
@@ -87,12 +101,13 @@ struct Headphones: View {
     var body: some View {
         let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String
         Button { click(NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : 1 } ?? 1, on) } label: {
-            Image(systemName: "headphones").fontWeight(on ? .semibold : .regular).foregroundStyle(on ? AnyShapeStyle(Color.glow) : AnyShapeStyle(.primary)).shadow(color: on ? Color.glow.opacity(0.8) : .clear, radius: 5)
+            SteppedSine().stroke(on ? AnyShapeStyle(Color.glow) : AnyShapeStyle(.primary), style: StrokeStyle(lineWidth: on ? 2 : 1.6, lineCap: .round, lineJoin: .round))
+                .frame(width: 22, height: 15).shadow(color: on ? Color.glow.opacity(0.8) : .clear, radius: 5)
                 .frame(width: 36, height: 36).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!can).opacity(can ? 1 : 0.4)
-        .help("Click for crossfeed. Double-click to turn crossfeed, dither and your DSD mode \(on ? "off" : "on")")
-        .accessibilityLabel("Crossfeed").accessibilityValue(on ? "On" : "Off").accessibilityAction(named: on ? "Turn Off" : "Turn On") { c.setModes(p, !on) }
+        .help("Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode \(on ? "off" : "on")")
+        .accessibilityLabel("DSP").accessibilityValue(on ? "On" : "Off").accessibilityAction(named: on ? "Turn Off" : "Turn On") { c.setModes(p, !on) }
     }
 
     /// The window waits a moment for the second click, so that a double-click doesn't make it flash. After a slow one it is again as before.
@@ -103,7 +118,7 @@ struct Headphones: View {
 }
 
 /// The window, below the bar as what the search finds. A click beside it or Esc closes it.
-struct CrossfeedOver: View {
+struct DSPOver: View {
     @ObservedObject var p: Player
     let wide: CGFloat, end: CGFloat   // from its right end to the window's
     let tint: Color, floor: Color   // the album's
@@ -114,13 +129,54 @@ struct CrossfeedOver: View {
             Color.clear
             if c.open {
                 Color.clear.contentShape(Rectangle()).onTapGesture { c.open = false }.accessibilityHidden(true)
-                let window = CrossfeedWindow(feed: c.of(p), calm: tint, wide: wide, close: { c.open = false })
+                let window = DSPWindow(p: p, calm: tint, wide: wide, close: { c.open = false })
                 ViewThatFits(in: .vertical) { window; ScrollView { window }.scrollIndicators(.never).frame(width: wide) }   // it scrolls in a very low window
                     .modifier(OnFloor(floor: floor, round: 28))
                     .contentShape(Rectangle()).onTapGesture {}
                     .padding(.trailing, end).padding(.vertical, 6).transition(.opacity)
             }
         }.animation(.easeOut(duration: 0.15), value: c.open)
+    }
+}
+
+// MARK: the effects
+
+/// One row of the DSP window. A new effect is one more entry in Crossfeed.effects.
+struct Effect: Identifiable {
+    enum Control { case none, crossfeed, choice(Binding<String>, [(String, String)]) }
+    let id: String, name: String, about: String
+    var value: String   // what it does now: Off, a mode, a number
+    var on = false   // whether it changes the sound now
+    var control = Control.none
+    var ready = true
+}
+
+extension Crossfeed {
+    /// Every effect there is for what plays the music, in the window's order.
+    func effects(_ p: Player) -> [Effect] {
+        let feed = of(p).wrappedValue
+        var all = [Effect(id: "crossfeed", name: "Crossfeed", about: "Brings the two sides of headphones together, as speakers do.", value: feed.on ? feed.shown.capitalized : "Off", on: feed.on, control: .crossfeed)]
+        if let id = p.here?.id {
+            let d = UserDefaults.standard, volume = d.object(forKey: "volume") == nil ? 100 : Int(d.double(forKey: "volume").rounded()), rate = Here.rate(id)
+            all += [
+                Effect(id: "dither", name: "Dither", about: "Added by itself while ETA changes the sound: volume, crossfeed or a conversion.", value: converts ? "Automatic" : "Off", on: converts && (volume < 100 || feed.on)),
+                Effect(id: "volume", name: "Volume", about: "Below 100 %, the music is turned down here. Set it under Play To.", value: converts ? "\(volume) %" : "Off", on: converts && volume < 100),
+                Effect(id: "rate", name: "Sample Rate", about: "One rate, or DSD, for every song. Set it under Play To.", value: rate == 0 ? "Automatic" : rate < 1000 ? "DSD\(rate)" : "\(String(format: "%g", Double(rate) / 1000)) kHz", on: converts && rate > 0),
+            ]
+        } else {
+            if let dither = p.status["dither"] as? String {
+                let words = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]
+                all.append(Effect(id: "dither", name: "Dither", about: "Automatic: only while ETA changes the sound. On: also for other apps' sound.", value: words.first { $0.0 == dither }?.1 ?? dither, on: dither == "on",
+                                  control: .choice(Binding(get: { dither }, set: { p.run("dither \($0)") }), words)))
+            }
+            if let dsd = p.status["dsd"] as? String {
+                let words = [("auto", "Automatic"), ("native", "Native"), ("dop", "DoP"), ("pcm", "PCM")]
+                all.append(Effect(id: "dsd", name: "DSD", about: "Automatic: native DSD if the DAC takes it, else PCM.", value: words.first { $0.0 == dsd }?.1 ?? dsd, on: dsd != "auto",
+                                  control: .choice(Binding(get: { dsd }, set: { p.run("dsd \($0)") }), words)))
+            }
+        }
+        all.append(Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false))   // ponytail: no filter yet, only its place
+        return all
     }
 }
 
@@ -289,37 +345,81 @@ struct CrossfeedKinds: View {
     }
 }
 
-struct CrossfeedWindow: View {
-    @Binding var feed: Feed
+/// All effects, one row each, and below them crossfeed's own: its kinds, its stage and what can be set.
+struct DSPWindow: View {
+    @ObservedObject var p: Player
     var calm = Color.accentColor, wide: CGFloat = 440
     var close: () -> Void = {}
-    @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var c = Crossfeed.shared
+    @AppStorage("convert") private var convert = true   // drawn again when these change
+    @AppStorage("volume") private var volume = 100.0
+    @State private var feeds = true   // crossfeed's own shows
 
     var body: some View {
+        let feed = c.of(p), on = c.modes(p)
         VStack(alignment: .leading, spacing: 12) {
-            CrossfeedKinds(feed: $feed, calm: calm, wide: wide - 28)
-            VStack(spacing: 8) {
-                if feed.mode == "resistor" { ResistorDrawing(below: feed.below, on: feed.on, calm: calm) } else { Stage(db: feed.db, us: feed.us, hz: feed.hz, on: feed.on, calm: calm) }
-                Text(feed.shown.capitalized).font(.headline).foregroundStyle(Color.ink)
+            HStack {
+                Text("DSP").font(.headline).foregroundStyle(Color.ink)
+                Spacer()
+                Toggle("All", isOn: Binding(get: { on }, set: { c.setModes(p, $0) })).toggleStyle(.switch).controlSize(.small)
+                    .help("Turns crossfeed, dither and your DSD mode \(on ? "off" : "on"), as a double-click on the button in the bar does")
+            }.padding(.horizontal, 4)
+            VStack(spacing: 10) {
+                let all = c.effects(p)
+                ForEach(all) { e in
+                    row(e)
+                    if e.id != all.last?.id { Divider() }
+                }
             }.modifier(Well())
-            if feed.on, feed.mode == "resistor" {   // off, there is nothing to set
-                knobs {
-                    knob("Resistor", "resistor", $feed.res, 0...6, 1) { ohms[Int($0)] ?? "" }
-                    knob("Source", "source", $feed.src, -1...3, 1) { ohms[Int($0)] ?? "" }
-                }
-            } else if feed.on {
-                knobs {
-                    knob("Amount", "amount", Binding { -feed.db } set: { own(\.db, -$0) }, -15 ... -1, 0.5) { "\u{2212}\((-$0).formatted()) dB" }   // more to the right
-                    knob("Cutoff", "cutoff", Binding { feed.hz } set: { own(\.hz, $0) }, 300...2000, 10) { "\(Int($0)) Hz" }
-                    knob("Delay", "delay", Binding { feed.us } set: { own(\.us, $0) }, 100...700, 10) { "\(Int($0)) µs" }
-                }
-            }
+            if feeds { crossfeed(feed) }
         }.padding(14).frame(width: wide).background { Lights(calm: calm) }
         .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }.tint(calm).accessibilityAction(.escape, close)
     }
 
+    /// Its name and what it does, and on the right what it does now, or a menu.
+    private func row(_ e: Effect) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(e.on ? calm : Color.primary.opacity(0.18)).frame(width: 7, height: 7).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).foregroundStyle(Color.ink)
+                Text(e.about).font(.caption).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            switch e.control {
+            case .none: Text(e.value).foregroundStyle(e.ready ? Color.ink : Color.soft).fontWeight(e.on ? .semibold : .regular)
+            case .crossfeed:
+                Button { feeds.toggle() } label: {
+                    HStack(spacing: 4) { Text(e.value).fontWeight(e.on ? .semibold : .regular); Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(feeds ? 0 : -90)) }.contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(Color.ink).accessibilityLabel(feeds ? "Hide Crossfeed's Settings" : "Show Crossfeed's Settings")
+            case .choice(let now, let words):
+                Picker(e.name, selection: now) { ForEach(words, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().fixedSize()
+            }
+        }
+        .opacity(e.ready ? 1 : 0.55).accessibilityElement(children: .contain).accessibilityLabel(e.name)
+    }
+
+    @ViewBuilder private func crossfeed(_ b: Binding<Feed>) -> some View {
+        let feed = b.wrappedValue
+        CrossfeedKinds(feed: b, calm: calm, wide: wide - 28)
+        VStack(spacing: 8) {
+            if feed.mode == "resistor" { ResistorDrawing(below: feed.below, on: feed.on, calm: calm) } else { Stage(db: feed.db, us: feed.us, hz: feed.hz, on: feed.on, calm: calm) }
+            Text(feed.shown.capitalized).font(.headline).foregroundStyle(Color.ink)
+        }.modifier(Well())
+        if feed.on, feed.mode == "resistor" {   // off, there is nothing to set
+            knobs {
+                knob("Resistor", "resistor", b.res, 0...6, 1) { ohms[Int($0)] ?? "" }
+                knob("Source", "source", b.src, -1...3, 1) { ohms[Int($0)] ?? "" }
+            }
+        } else if feed.on {
+            knobs {
+                knob("Amount", "amount", Binding { -b.wrappedValue.db } set: { own(b, \.db, -$0) }, -15 ... -1, 0.5) { "\u{2212}\((-$0).formatted()) dB" }   // more to the right
+                knob("Cutoff", "cutoff", Binding { b.wrappedValue.hz } set: { own(b, \.hz, $0) }, 300...2000, 10) { "\(Int($0)) Hz" }
+                knob("Delay", "delay", Binding { b.wrappedValue.us } set: { own(b, \.us, $0) }, 100...700, 10) { "\(Int($0)) µs" }
+            }
+        }
+    }
+
     /// Moving a preset's slider makes it Custom.
-    private func own(_ what: WritableKeyPath<Feed, Double>, _ v: Double) { var f = feed; f.mode = "custom"; f[keyPath: what] = v; feed = f }
+    private func own(_ feed: Binding<Feed>, _ what: WritableKeyPath<Feed, Double>, _ v: Double) { var f = feed.wrappedValue; f.mode = "custom"; f[keyPath: what] = v; feed.wrappedValue = f }
     private func knobs(@ViewBuilder _ rows: () -> some View) -> some View { let r = rows(); return VStack(spacing: 10) { r }.modifier(Well()) }
     private func knob(_ name: String, _ icon: String, _ v: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double, _ text: (Double) -> String) -> some View {
         HStack(spacing: 10) {

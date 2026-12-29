@@ -655,6 +655,19 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
+/* DSP's icon: a sine wave in steps, as a DAC holds each sample, around x and y. The Mac's SteppedSine (mac/App/Crossfeed.swift). */
+static void stepped_sine(view *v, float x, float y, float thick, ink c)
+{
+    enum { STEPS = 8 };
+    const float w = 22, h = 15;
+    D2D1_POINT_2F p[2 * STEPS];
+    for (int i = 0; i < STEPS; i++) {
+        float at_y = y - h / 2 * sinf(6.2831853f * ((float)i + 0.5f) / STEPS);   /* each step holds the wave's middle */
+        p[2 * i] = (D2D1_POINT_2F){ x - w / 2 + w * (float)i / STEPS, at_y };
+        p[2 * i + 1] = (D2D1_POINT_2F){ x - w / 2 + w * (float)(i + 1) / STEPS, at_y };
+    }
+    stroke(v, p, 2 * STEPS, thick, c);
+}
 static float search_right;   /* where the search's glass ends, and the results below it */
 enum { PILL = 132 };
 static float pill_right(void) { return V.w - 12 - (350 - PILL) * panel_room(); }
@@ -678,9 +691,9 @@ static void bar(view *v)
         box b = at(places[i], 8, 36, 36);
         if (ids[i] == P_SOUND) {
             bool on = sound_on();
-            click_button(v, b, P_SOUND, 0, on ? L"Crossfeed. The sound modes are on" : L"Crossfeed");
-            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for crossfeed. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
-            icon(v, b.x + 18, 26, 0xE7F6, 17, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
+            click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
+            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
+            stepped_sine(v, b.x + 18, 26, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
         } else {
             click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
             icon(v, b.x + 18, 26, ids[i] == P_ADD ? 0xE710 : 0xE712, 17, fg(1));
@@ -807,7 +820,7 @@ static void more(void)
         }
         if (tidy_there()) { PUT(L"Tidy Up Library (Beta)\u2026", ID_TIDY); PUT(NULL, 0); }
     }
-    PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"Crossfeed\u2026", FEED); PUT(NULL, 0);
+    PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"DSP\u2026", FEED); PUT(NULL, 0);
     PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
     #undef PUT
     POINT to = { (LONG)((pill_right() - PILL - 12 - 38) * V.dpi / 96), (LONG)(BAR * V.dpi / 96) };   /* below its button */

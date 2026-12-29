@@ -50,10 +50,11 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | to do |
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
-| Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
+| Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| Crossfeed at the top of the window, whatever plays the music: the headphones in the bar, a double-click turns all sound modes on or off | yes | yes |
-| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on those headphones | yes | yes |
+| DSP at the top of the window, whatever plays the music: a stepped sine wave in the bar opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all sound modes on or off | yes | yes |
+| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on DSP | yes | yes |
+| The same switch as All in the DSP window | yes | to do |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
 | Small player | no | yes |
