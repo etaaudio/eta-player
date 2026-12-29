@@ -61,13 +61,19 @@ import Network
         a.send(Press(key: .next))
         check(until(5) { pressed.count >= 2 } && pressed.count == 2 && pressed[1].key == .next, "anything not on the list does nothing")
 
+        a.send(Press(key: .stop))
+        check(until(5) { pressed.count == 3 } && pressed[2].key == .stop && pressed[2].source == .files, "Stop arrives")
+        macs[0].send(News(now: Now(stop: true)))
+        macs[0].c.send(content: Data(#"{"now":{"files":{"playing":false,"title":"","artist":"","album":"","note":"","at":0,"of":0,"cover":""},"music":{"playing":false,"title":"","artist":"","album":"","note":"","at":0,"of":0,"cover":""},"receiver":"","receivers":[]}}"#.utf8) + [10], completion: .idempotent)
+        check(until(5) { news().count == 4 } && news()[2].now?.stop == true && news()[3].now != nil && news()[3].now?.stop == nil, "the phone hears whether there is something to stop, and an older Mac doesn't say")
+
         let (b, bn, bs) = phone(Link.parameters(other))
         _ = until(3) { if case .failed = bs() { return true }; if case .waiting = bs() { return true }; return bs() == .ready }
         check(bs() != .ready && bn().isEmpty && ready == 1, "a phone with another key gets nothing")
         let (d, dn, _) = phone(.tcp)
         d.c.send(content: Data("{\"key\":\"play\",\"source\":\"files\"}\n".utf8), completion: .idempotent)
         _ = until(1.5) { !dn().isEmpty }
-        check(dn().isEmpty && pressed.count == 2 && ready == 1, "without encryption: nothing")
+        check(dn().isEmpty && pressed.count == 3 && ready == 1, "without encryption: nothing")
 
         a.c.send(content: Data(repeating: 65, count: 100_000), completion: .idempotent)
         check(until(5) { macs[0].c.state == .cancelled }, "an endless line ends the connection")

@@ -64,6 +64,7 @@ struct Now: Codable, Equatable {
     var receiver = "", receivers: [Receiver] = []   // empty: nothing else to choose
     var mode: String?                               // nil: the user's own values
     var trouble: String?
+    var stop: Bool?                                 // whether there is something to stop, as the Mac's own button shows; nil: an older Mac, which doesn't know `stop`
 
     /// Whether a sleeping phone must hear of it: another song, play or pause, or a jump. The clock running on is no news.
     func news(since o: Now, after s: Double) -> Bool {
@@ -99,7 +100,7 @@ enum Shelved {
 
 /// Phone to Mac. This list is all a phone can do: no pairing, updates, settings or files.
 struct Press: Codable {
-    enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
+    enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta, stop }
     var key: Key, source = Source.files
     var at: Double?, id: String?
     var songs: [Int]?   // of the album `id`, to add to the playlist; none: all of them
