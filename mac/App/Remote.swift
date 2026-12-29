@@ -209,6 +209,7 @@ import SwiftUI
 
     private func press(_ k: Press, _ w: Wire<Press>) {
         guard let p else { return }
+        if ![.library, .cover, .lists, .list].contains(k.key) { p.message = nil }   // a button: the last error is over. The others the phone asks by itself
         switch (k.key, k.source) {
         case (.receiver, _):
             if let c = EtaPanel(p: p).receiverChoices.first(where: { $0.id == k.id }) { p.run(c.command) }   // only one from the list
@@ -220,23 +221,23 @@ import SwiftUI
             tick()
         case (.song, _):
             guard let r = p.tracks.firstIndex(where: { $0.id.uuidString == k.id }) else { return }
-            pauseMusic(); left = nil; p.message = nil
+            pauseMusic(); left = nil
             p.play(row: r)
         case (.library, _), (.cover, _): shelf.asked(k, w)
         case (.album, _):
             guard let a = shelf.songs(k.id, at: k.at.flatMap { Int(exactly: $0) } ?? 0) else { return }
-            pauseMusic(); left = nil; p.message = nil
+            pauseMusic(); left = nil
             p.play(album: a.all, from: a.from)
         case (.add, _):
             guard let a = shelf.album(k.id) else { return }
             p.add(urls: (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url })
-        case (.remove, _): if let t = p.tracks.first(where: { $0.id.uuidString == k.id }) { p.remove([t.id]) }
-        case (.volume, _):
+        case (.remove, .files): if let t = p.tracks.first(where: { $0.id.uuidString == k.id }) { p.remove([t.id]) }
+        case (.volume, .files):
             guard let at = k.at, at.isFinite, p.here != nil, converts, p.player?["dop"] as? Bool != true else { return }
             UserDefaults.standard.set(min(max(at.rounded(), 0), 100), forKey: "volume")
             Task.detached { Here.shared.setVolume() }
         case (.play, .files):
-            pauseMusic(); p.message = nil   // the last error is over
+            pauseMusic()
             if p.player != nil { p.run("play resume") }
             else if let l = left, l.asked == p.asked, let r = p.tracks.firstIndex(where: { $0.id == l.id }) { p.play(row: r, at: l.at) }
             else { p.playPause(selected: nil) }
