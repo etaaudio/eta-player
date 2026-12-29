@@ -18,7 +18,7 @@ SENDER  = ../eta-sender
 COMMON  = $(SENDER)/eta-protocol/common
 PLAYER  = $(SENDER)/linux/eta-send/player.c $(COMMON)/eta_decode.c $(COMMON)/eta_flac.c $(COMMON)/eta_format.c $(COMMON)/eta_proto.c
 LIBRARY = ../eta-library
-DISC    = ../mac/App/cd.c
+DISC    = ../mac/App/cd.c ../mac/App/art_query.c
 comma   := ,
 LIBS    = -lws2_32 -lcomctl32 -lshell32 -lshlwapi -lole32 -loleaut32 -luuid -loleacc -ladvapi32 -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi \
           -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lruntimeobject -lshcore -liphlpapi -lavrt

@@ -349,8 +349,10 @@ static uint8_t *cover_of(const char *song, size_t *n, bool files)
     char ext[12];
     uint8_t *in = NULL, *b = NULL;
     size_t nin = 0;
+    bool there = false;
     wide(song, p, N(p));
     ext_of(song, ext, sizeof ext);
+    if (!strcmp(ext, "jpg") || !strcmp(ext, "jpeg") || !strcmp(ext, "png")) return whole_file(p, false, n, &there);   /* no song but a picture: Album Art shows one that isn't chosen yet */
     FILE *f = _wfopen(p, L"rb");
     if (f) {
         tags t;
@@ -362,7 +364,7 @@ static uint8_t *cover_of(const char *song, size_t *n, bool files)
     wchar_t *cut = wcsrchr(p, L'\\');
     if (cut) cut[1] = 0;
     /* Before the one inside the song go only cover.jpg and cover.png; where albums share the folder, only a chosen one: the first of the two that is there, or none */
-    bool there = false, chosen = in && !cover_alone(song);
+    bool chosen = in && !cover_alone(song);
     for (size_t i = 0; i < (in ? 2 : N(COVER_FILES)) && cut && files && !b && !(chosen && there); i++) {
         swprintf(q, N(q), L"%ls%ls", p, COVER_FILES[i]);
         b = whole_file(q, chosen, n, &there);
