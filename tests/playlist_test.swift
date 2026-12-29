@@ -471,5 +471,230 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(here.map(\.id) == ["crossfeed", "dither", "volume", "rate", "eta filter"] && here[3].value == "DSD128" && here[1].on, "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
         Here.shared.choose(nil)
         for k in ["convert", "crossfeed x", "crossfeed receiver"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
+        try await rings(dir, check)
+    }
+}
+
+// MARK: The radio from a song
+
+/// A player with a queue, as etad has one: a start replaces all of it. Each song has 100 s, and the test says where it is.
+final class Deck: @unchecked Sendable {
+    private let l = NSLock()
+    private var queue: [String] = [], at = -1, shown = -1, place = 0.0, paused = false, log: [String] = []
+    var late = false { didSet { l.withLock { if !late { shown = at } } } }   // its status still shows the song before
+    var fails = false
+    var said: [String] { l.withLock { log } }
+    var has: [String] { l.withLock { queue } }
+    func goes(to s: Double) { l.withLock { place = s } }
+    func ends() { l.withLock { at = at + 1 < queue.count ? at + 1 : -1; shown = at; place = 0 } }   // the song does, by itself
+    func ask(_ c: String) -> [String: Any] {
+        l.withLock {
+            if c.hasPrefix("play ") {
+                log.append(String(c.dropFirst(5)))
+                switch c {
+                case "play next": at = at + 1 < queue.count ? at + 1 : -1; place = 0
+                case "play prev": at = max(0, at - 1); place = 0
+                case "play toggle": paused.toggle()
+                default: at = -1
+                }
+                if !late || at < 0 { shown = at }
+            }
+            return shown < 0 ? ["ok": true, "live": true] : ["ok": true, "live": true, "player": ["state": paused ? "paused" : "playing", "track": queue[shown], "index": shown + 1, "position_s": place, "duration_s": 100.0]]
+        }
+    }
+    func send(_ f: [(name: String, fd: Int32)], _ i: Int) -> String? {
+        f.forEach { if $0.fd >= 0 { close($0.fd) } }
+        return l.withLock {
+            log.append("start \(f[i].name)")
+            if fails || f[i].fd < 0 { return "can't open this song" }
+            queue = f.map(\.name); at = i; shown = i; place = 0; paused = false
+            return nil
+        }
+    }
+}
+
+extension PlaylistTest {
+    @MainActor static func rings(_ dir: URL, _ check: (Bool, String) -> Void) async throws {
+        func le(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8(v >> (8 * $0) & 255) } }
+        let head: [[UInt8]] = [Array("RIFF".utf8), le(36 + 8820, 4), Array("WAVEfmt ".utf8), le(16, 4), le(1, 2), le(1, 2), le(44100, 4), le(88200, 4), le(2, 2), le(16, 2), Array("data".utf8), le(8820, 4)]
+        let wav = Data(head.joined()) + Data(count: 8820)
+        func file(_ n: String) throws -> URL { let u = dir.appendingPathComponent(n); try wav.write(to: u); return u }
+        let old = try (0..<4).map { try file("old\($0).wav") }
+        let library = try (0..<80).map { i in
+            MixSong(path: try file("s\(i).wav").path, title: "s\(i)", artist: ["Bright Cartography", "Copper Fable", "Velvet Parallax"][i % 3], album: ["Atlas of Small Rooms", "Ultramarine"][i % 2] + " \(i / 6)", genre: "", bpm: nil)
+        }
+        var log: [String] = []
+        /// Four songs, one of them plays, and a library to shuffle; no add-on.
+        func tuned(_ plays: Int? = 1) async throws -> (Player, Deck) {
+            for k in ["playlist", "lastPlayed"] { UserDefaults.standard.removeObject(forKey: k) }
+            let p = Player(), d = Deck()
+            p.watched = true; p.ask = { d.ask($0) }; p.send = { d.send($0, $1) }
+            p.rings.library = { library }; p.rings.addOn = { throw SuggestAddon.Failure.missing }
+            p.rings.log = { e, t, m in log.append("\(e.kind == .listen ? "listen" : "skip") \(t.title) \(m)") }
+            log = []
+            try await until(p) { p.loading == 0 }
+            p.tracks = old.map { Track($0) }
+            if let plays { p.play(row: plays); try await until(p) { p.starting == nil && p.playing?.id == p.tracks[plays].id } }
+            return (p, d)
+        }
+        func until(_ p: Player, _ done: () -> Bool) async throws { for _ in 0..<200 where !done() { await p.poll()?.value; try await Task.sleep(for: .milliseconds(30)) } }
+        /// With the radio on, and its songs found.
+        func on() async throws -> (Player, Deck) { let (p, d) = try await tuned(); p.rings.start(.shuffle); try await until(p) { p.rings.on != nil }; return (p, d) }
+        /// The same, with its first song playing.
+        func begun() async throws -> (Player, Deck) { let (p, d) = try await on(); p.run("play next"); try await until(p) { p.starting == nil && p.playing?.id == p.tracks[2].id }; return (p, d) }
+        func names(_ p: Player) -> [String] { p.tracks.map(\.url.lastPathComponent) }
+        func open() -> Int { (0..<2048).filter { fcntl(Int32($0), F_GETFD) >= 0 }.count }
+        func rest(_ s: Double) async throws { try await Task.sleep(for: .seconds(s)) }
+
+        // It starts while a song plays: that song plays on, and the player gets the radio at its end.
+        do { let (p, d) = try await on(), n = names(p)
+            check(d.said == ["start old1.wav"] && p.playing?.title == "old1" && p.rings.finding == nil, "a radio starts, and the song that plays isn't started again: \(d.said)")
+            check(n.count == 29 && Array(n[0...1]) == ["old0.wav", "old1.wav"] && Array(n[27...]) == ["old2.wav", "old3.wav"] && n[2..<27].allSatisfy { $0.hasPrefix("s") }, "its songs stand right below that one, the rest of the playlist below them: \(n)")
+            check(UserDefaults.standard.stringArray(forKey: "playlist") == p.tracks.map(\.url.path), "and that is saved")
+            d.goes(to: 90); await p.poll()?.value; try await rest(0.3)
+            check(d.said.count == 1, "10 s before its end nothing is sent yet")
+            d.goes(to: 99.8); try await until(p) { p.starting == nil && d.said.count == 2 }
+            check(d.said == ["start old1.wav", "start " + n[2]] && p.playing?.id == p.tracks[2].id, "at its end the radio's first song starts: \(d.said)")
+            check(d.has == Array(n[..<27]), "the player's queue ends with the radio's last song: \(d.has)")
+            check(p.owed == nil && log.isEmpty, "and is right. The song before was none of the radio's: \(log)")
+            d.goes(to: 99); await p.poll()?.value; d.ends(); await p.poll()?.value
+            check(log == ["listen \(p.tracks[2].title) shuffle"] && p.playing?.id == p.tracks[3].id && d.said.count == 2 && names(p) == n, "one of its songs that ends by itself was listened to, and changes nothing: \(log)")
+        }
+
+        // Next: from the song before the radio to its first song; in the radio a skip, after which it finds other songs.
+        do { let (p, d) = try await begun(), n = names(p)
+            check(d.said == ["start old1.wav", "start " + n[2]] && log.isEmpty, "Next starts the radio's first song at once: \(d.said)")
+            p.run("play next"); try await until(p) { p.rings.finding == nil && p.playing?.id == p.tracks[3].id }
+            check(d.said.last == "next" && d.said.count == 3 && log == ["skip \(p.tracks[2].title) shuffle"] && p.rings.on?.events.count == 1, "Next in the radio is the player's own, and one skip: \(d.said) \(log)")
+            check(Array(names(p)[..<4]) == Array(n[..<4]) && names(p)[4..<29] != n[4..<29] && names(p).count == 31 && p.owed == p.tracks[3].id, "the songs after the one that plays are other ones, and the player gets them after it")
+            check(p.rings.on?.played == p.tracks[1...3].map(\.url.path), "what was played, the oldest first")
+            d.goes(to: 99.8); try await until(p) { d.said.count == 4 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[4] && d.has == Array(names(p)[..<29]), "at that song's end the first of them starts: \(d.said)")
+        }
+        // Next twice, while the player's status is late.
+        do { let (p, d) = try await begun(), two = p.tracks[2...4].map { $0 }
+            d.late = true
+            p.run("play next"); p.run("play next"); try await until(p) { p.rings.finding == nil && d.said.count >= 4 }
+            for _ in 0..<3 { await p.poll()?.value }
+            check(log == ["skip \(two[0].title) shuffle", "skip \(two[1].title) shuffle"] && p.rings.current?.id == two[2].id, "two quick clicks on Next are two skips, though the status still shows the first song: \(log)")
+            check(p.spot(two[2]) == 4 && p.owed == two[2].id && p.tracks.count == 32 && p.playing?.id == two[0].id, "the new songs stand below the third, which plays")
+            d.late = false; await p.poll()?.value; try await rest(0.2)
+            check(p.playing?.id == two[2].id && d.said == ["start old1.wav", "start " + two[0].url.lastPathComponent, "next", "next"], "and it isn't cut off: \(d.said)")
+        }
+        // The new songs come between two clicks: the second one starts the first of them, once the player has done what the first one said.
+        do { let (p, d) = try await begun()
+            p.run("play next"); try await until(p) { p.rings.finding == nil }; let to = p.tracks[4]
+            p.run("play next"); try await until(p) { p.starting == nil && p.playing?.id == to.id }
+            check(d.said.suffix(2) == ["next", "start " + to.url.lastPathComponent] && log.count == 2, "Next after the new songs came: \(d.said)")
+        }
+
+        // The hand-over is made ready: other songs, Stop, a pause, a jump and a song taken off the playlist meanwhile.
+        do { let (p, d) = try await on(), first = p.tracks[2]
+            d.goes(to: 98); await p.poll()?.value; try await rest(0.2)
+            p.rings.start(.shuffle); try await until(p) { p.rings.finding == nil && p.tracks[2].id != first.id }
+            d.goes(to: 99.8); try await until(p) { d.said.count == 2 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[2] && d.has == Array(names(p)[..<27]), "songs found meanwhile are the ones that count: \(d.said)")
+        }
+        do { let (p, d) = try await on(), were = open()
+            d.goes(to: 98); await p.poll()?.value; try await rest(0.2); check(open() > were, "the songs are opened before the end")
+            p.stop(); d.goes(to: 99.8); try await rest(0.5); try await until(p) { open() <= were }
+            check(d.said == ["start old1.wav", "stop"] && !p.busy && p.rings.on != nil && open() <= were, "Stop meanwhile: nothing starts, the files are closed, and the radio stays: \(d.said)")
+            p.playPause(selected: nil); try await until(p) { p.starting == nil && p.player != nil }
+            check(d.said.last == "start old1.wav" && p.rings.on != nil && d.has.count == 27, "Play goes on with it")
+            d.goes(to: 99); await p.poll()?.value; p.playTo(nil); try await rest(1.2)
+            check(d.said.last == "stop" && d.said.count == 4 && !p.busy && p.rings.on != nil, "another output is chosen near the end: the music stops, and nothing follows: \(d.said)")
+        }
+        do { let (p, d) = try await on(), were = open()
+            d.goes(to: 98); await p.poll()?.value; try await rest(0.2)
+            p.run("play toggle"); d.goes(to: 99.9); try await rest(0.5); try await until(p) { open() <= were }
+            check(d.said == ["start old1.wav", "toggle"] && p.paused && open() <= were, "a pause near the end: nothing starts: \(d.said)")
+            p.run("play toggle"); try await until(p) { d.said.count == 4 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[2], "after it the radio does")
+        }
+        do { let (p, d) = try await on()
+            d.goes(to: 98); await p.poll()?.value; try await rest(0.2); d.goes(to: 30); await p.poll()?.value; try await rest(1.2)
+            d.goes(to: 60); await p.poll()?.value; try await rest(0.3); check(d.said.count == 1, "wound back near the end: nothing starts")
+            p.remove([p.tracks[1].id]); d.goes(to: 99.8); try await until(p) { d.said.count == 2 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[1] && p.rings.on != nil, "also when the song that plays was taken off the playlist, the radio follows: \(d.said)")
+        }
+        do { let (p, d) = try await on(); try FileManager.default.removeItem(at: p.tracks[2].url)
+            d.goes(to: 99.8); try await until(p) { d.said.count == 2 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[3] && p.message == nil, "a song whose file has gone is passed over: \(d.said)"); _ = try file(names(p)[2])
+        }
+        do { let (p, d) = try await begun(), n = names(p); p.remove([p.tracks[3].id])
+            d.goes(to: 99.8); try await until(p) { d.said.count == 3 && p.starting == nil }; check(d.said.last == "start " + n[4] && p.owed == nil, "a song of the radio that was taken off the playlist isn't played: \(d.said)")
+        }
+        do { let (p, d) = try await on(); p.run("play prev"); try await until(p) { p.playing?.title == "old0" }
+            d.goes(to: 99.8); await p.poll()?.value; try await rest(0.4); d.ends(); try await until(p) { p.playing?.title == "old1" }
+            check(d.said == ["start old1.wav", "prev"], "after Previous the player goes on by itself up to the radio's first song: \(d.said)")
+            d.goes(to: 99.8); try await until(p) { d.said.count == 3 && p.starting == nil }; check(d.said.last == "start " + names(p)[2] && log.isEmpty, "which it gets then")
+        }
+        // The player was faster: it plays a song of its old queue.
+        do { let (p, d) = try await on(); d.ends(); try await until(p) { d.said.count == 2 && p.starting == nil }
+            check(d.said.last == "start " + names(p)[2] && p.playing?.id == p.tracks[2].id && log.isEmpty, "the end was missed: the radio's first song starts at once: \(d.said)")
+        }
+        // A start that fails: the song goes on, and the radio is tried again at its end.
+        do { let (p, d) = try await on(); d.fails = true; p.run("play next"); try await until(p) { p.starting == nil && p.message != nil }
+            check(p.playing?.title == "old1" && p.owed == p.tracks[1].id && p.rings.current?.title == "old1", "Next to a song that can't be opened says so, and the old one plays on"); d.fails = false; p.message = nil
+            d.goes(to: 99.8); try await until(p) { d.said.count == 3 && p.starting == nil }; check(p.playing?.id == p.tracks[2].id, "until its end")
+        }
+
+        // Few songs are left: more join them, without a new start.
+        do { let (p, d) = try await begun(); p.play(row: 22); try await until(p) { p.tracks.count > 40 && p.starting == nil }
+            let n = names(p); check(n.count == 54 && Array(n[52...]) == ["old2.wav", "old3.wav"] && Set(n).count == 54 && p.owed == nil && d.said.last == "start " + n[22] && log.isEmpty, "more songs join the radio, none of them twice: \(n)")
+            p.play(row: 26); try await until(p) { p.starting == nil }; check(d.has.last == n[51], "a start sends them too")
+        }
+        do { let (p, d) = try await begun(); p.play(row: 22); try await until(p) { p.tracks.count > 40 && p.starting == nil }
+            for _ in 0..<4 { d.ends(); await p.poll()?.value }; let n = names(p)
+            check(p.playing?.id == p.tracks[26].id && d.said.count == 3, "the player goes on by itself as far as its queue goes")
+            d.goes(to: 99.8); try await until(p) { d.said.count == 4 && p.starting == nil }; check(d.said.last == "start " + n[27] && p.rings.on != nil, "and then gets the ones that joined: \(d.said)")
+        }
+
+        // Stop Radio: its songs to come leave the playlist, which goes on below the song that plays.
+        do { let (p, d) = try await begun(), first = p.tracks[2]; p.rings.stop()
+            check(names(p) == ["old0.wav", "old1.wav", first.url.lastPathComponent, "old2.wav", "old3.wav"] && p.playing?.id == first.id && d.said.count == 2, "the radio is stopped, the song plays on: \(names(p))")
+            d.goes(to: 99.8); try await until(p) { d.said.count == 3 && p.starting == nil }
+            check(d.said.last == "start old2.wav" && d.has == names(p) && p.owed == nil, "then the playlist goes on: \(d.said)")
+        }
+        do { let (p, d) = try await begun(); p.rings.stop(); p.remove(Set(p.tracks[3...].map(\.id)))
+            d.goes(to: 99.8); try await until(p) { !p.busy }; try await rest(0.3); check(d.said.last == "stop" && d.said.count == 3 && p.next(nil) == 2, "at the playlist's end the music stops: \(d.said)")
+        }
+        do { let (p, d) = try await on(); p.rings.stop(); check(p.owed == nil && names(p).count == 4, "stopped before any of its songs played: the player's queue was right all the time")
+            d.goes(to: 99.8); await p.poll()?.value; try await rest(0.4); d.ends(); await p.poll()?.value; try await rest(0.2); check(d.said == ["start old1.wav"] && p.playing?.title == "old2", "and goes on without a new start: \(d.said)")
+        }
+
+        // Another song than the radio's, or a station of internet radio, ends it.
+        do { let (p, d) = try await begun(); p.play(row: 28); try await until(p) { p.starting == nil }
+            check(d.said.last == "start old3.wav" && p.rings.on == nil && names(p).count == 5 && p.playing?.title == "old3" && d.has == names(p), "another song ends the radio: \(names(p))")
+        }
+        do { let (p, _) = try await on(); p.play(Station(id: "2", name: "x", url: URL(string: "http://127.0.0.1:9/x")!)); check(p.rings.on == nil && p.tracks.count == 4, "a station does, too"); p.stop() }
+        do { let (p, d) = try await begun(); p.play(row: 1); try await until(p) { p.starting == nil }; check(p.rings.on != nil && d.said.last == "start old1.wav" && log.isEmpty, "the song it started from doesn't") }
+
+        // Without the add-on.
+        do { let (p, d) = try await tuned(); p.rings.start(.calm); try await until(p) { p.rings.finding == nil }
+            check(p.rings.on == nil && p.rings.note == "Suggestions add-on not installed" && p.tracks.count == 4 && d.said.count == 1, "a mood needs the add-on, and says so: \(p.rings.note ?? "-")")
+            p.rings.start(.shuffle); try await until(p) { p.rings.on != nil }; let n = names(p); check(p.rings.note == nil && n.count == 29, "the library can be shuffled without it")
+            p.rings.start(.energetic); try await until(p) { p.rings.finding == nil }
+            check(p.rings.note != nil && p.rings.on?.mood == .shuffle && names(p) == n && p.rings.last == .energetic, "a mood that can't be had leaves the radio as it was")
+            p.rings.library = { nil }; p.rings.stop(); p.rings.start(.shuffle); try await until(p) { p.rings.finding == nil }; check(p.rings.on == nil && p.rings.note == "Add music to your library first", "no library: \(p.rings.note ?? "-")")
+        }
+        // Nothing plays.
+        do { let (p, d) = try await tuned(nil); p.rings.start(.calm); check(p.rings.note == "Play a song first, or shuffle your library" && p.rings.finding == nil, "nothing was ever played: a mood has no song to start from")
+            p.rings.start(.shuffle); try await until(p) { p.starting == nil && p.player != nil }
+            check(d.said == ["start " + names(p)[4]] && names(p).count == 29 && p.playing?.id == p.tracks[4].id, "but the library can be shuffled: \(d.said)")
+            p.stop(); try await until(p) { d.said.count == 2 }; p.rings.start(.shuffle); p.stop(); try await until(p) { p.rings.finding == nil }; try await rest(0.2)
+            check(!p.busy && d.said.filter { $0.hasPrefix("start") }.count == 1, "Stop while songs are looked for: nothing starts: \(d.said)")
+        }
+        // The add-on is asked for the song that plays, with what was played and skipped.
+        do { let (p, _) = try await tuned(), exe = dir.appendingPathComponent("suggests"), told = dir.appendingPathComponent("told.json")
+            try "#!/bin/sh\ncat > '\(told.path)'\necho '{\"version\":1,\"songs\":[\((10..<16).map { "{\"path\":\"\(library[$0].path)\"}" }.joined(separator: ","))]}'\n".write(to: exe, atomically: true, encoding: .utf8); chmod(exe.path, 0o755)
+            func asked() -> [String: Any] { (try? Data(contentsOf: told)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
+            p.rings.addOn = { exe }; p.rings.start(.calm); try await until(p) { p.rings.on != nil }
+            check(names(p) == ["old0.wav", "old1.wav"] + (10..<16).map { "s\($0).wav" } + ["old2.wav", "old3.wav"] && asked()["seed"] as? String == old[1].path && asked()["mood"] as? String == "calm" && asked()["played"] as? [String] == [old[1].path], "a mood's songs come from the add-on: \(asked())")
+            p.run("play next"); try await until(p) { p.starting == nil && p.playing?.title == "s10" }; p.run("play next"); try await until(p) { p.rings.finding == nil && p.playing?.title == "s11" }
+            check(asked()["played"] as? [String] == [old[1], URL(fileURLWithPath: library[10].path), URL(fileURLWithPath: library[11].path)].map(\.path) && ((asked()["feedback"] as? [[String: Any]])?.first?["event"] as? String) == "skip", "and it hears of a skip: \(asked())")
+            check(names(p) == ["old0.wav", "old1.wav"] + (10..<16).map { "s\($0).wav" } + ["old2.wav", "old3.wav"], "songs that were played don't come again: \(names(p))")
+        }
+        for k in ["playlist", "lastPlayed"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

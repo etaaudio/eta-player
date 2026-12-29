@@ -1,0 +1,27 @@
+name: Scratch, the radio's rings on a hosted Mac (not for merging)
+on: { push: { branches: [radio-rings-mvp] } }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - run: make -C mac check 2>&1 | grep -E 'error:|warning:' && exit 1 || true
+      - run: make -C mac test-app
+        env: { GH_TOKEN: '${{ github.token }}' }
+  look:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - if: matrix.os == 'macos-15'
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - run: bash scratch/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'rings-${{ matrix.os }}', path: scratch/results }
