@@ -5,14 +5,15 @@ jobs:
   all:
     runs-on: macos-15-intel
     timeout-minutes: 40
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive }
-      - run: sudo xcode-select -s /Applications/Xcode_26.3.app && sh scratch/older.sh
+      - run: sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off; sudo xcode-select -s /Applications/Xcode_26.3.app
       - run: bash scratch/run.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: rings, path: scratch/results }
       - if: always()
-        run: killall "ETA Player"; make -C mac test-app
+        run: killall "ETA Player"; sudo pkill -f fake_etad; make -C mac test-app
         env: { GH_TOKEN: '${{ github.token }}' }
