@@ -1,0 +1,38 @@
+#!/bin/sh
+# An add-on is taken when it is signed with any of the certificates the player knows, and not with another one of the same name: what
+# lets ETA change its certificate. With throwaway ones, after make -C mac test-app. It makes keychains, so it only runs on a
+# GitHub-hosted Mac. SPDX-License-Identifier: MIT
+set -eu
+cd "$(dirname "$0")/.."
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "not on a GitHub-hosted Mac: no keychains made"; exit 0; }
+test=mac/build/addon_test d=$(mktemp -d)
+search=$(security list-keychains -d user | xargs)   # codesign finds an identity only in a keychain on this list
+# shellcheck disable=SC2086
+trap 'security list-keychains -d user -s $search; for k in old new other; do security delete-keychain "$d/$k.keychain-db" 2>/dev/null || true; done; rm -rf "$d"' EXIT
+for k in old new other; do   # as packaging/mac-sign.sh finds ETA's: all of them are called "ETA Audio"
+    /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ETA Audio" \
+        -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning -keyout "$d/key" -out "$d/$k.pem" 2>/dev/null
+    /usr/bin/openssl pkcs12 -export -inkey "$d/key" -in "$d/$k.pem" -passout pass:throwaway -out "$d/id.p12"
+    security create-keychain -p throwaway "$d/$k.keychain-db"
+    security import "$d/id.p12" -k "$d/$k.keychain-db" -P throwaway -T /usr/bin/codesign >/dev/null
+    security set-key-partition-list -S apple-tool:,apple: -s -k throwaway "$d/$k.keychain-db" >/dev/null
+    # shellcheck disable=SC2086
+    security list-keychains -d user -s "$d/$k.keychain-db" $search
+    cp "$test" "$d/$k"
+    codesign -s "ETA Audio" --keychain "$d/$k.keychain-db" -f "$d/$k"
+done
+sha1() { /usr/bin/openssl x509 -in "$d/$1.pem" -noout -fingerprint -sha1 | sed 's/.*=//' | tr -d :; }
+says() {   # says <what is wanted> <signed with> <certificates that count...>
+    want=$1 by=$2; shift 2
+    got=$("$test" "$d/$by" "$@")
+    [ "$got" = "$want" ] || { echo "FAIL: signed with the $by one, of $# known: $got, not $want"; exit 1; }
+    echo "ok   signed with the $by one, of $# known: $got"
+}
+old=$(sha1 old) new=$(sha1 new)
+says "taken" old "$old"
+says "not taken" new "$old"      # a player from before the change
+says "taken" old "$old" "$new"   # the version in between
+says "taken" new "$old" "$new"
+says "not taken" other "$old" "$new"
+says "not taken" old "$new"      # once the old one is gone
+says "not taken" new             # ETA's own
