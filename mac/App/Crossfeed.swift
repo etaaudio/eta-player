@@ -203,11 +203,10 @@ extension Crossfeed {
                                   control: .choice(Binding(get: { dsd }, set: { p.run("dsd \($0)") }), words)))
             }
         }
-        let filter = self.filter(p), bass = "A little more sub-bass."
-        let installed = p.player?["filter_installed"] as? Bool == true
-        all.append(p.here == nil ? Effect(id: "eta filter", name: "ETA Filter", about: bass + " Not on receivers yet.", value: "Off", ready: false)   // eta-sender makes a receiver's sound
-            : !installed ? Effect(id: "eta filter", name: "ETA Filter", about: "The ETA Filter isn't installed.", value: "Not installed", ready: false)
-            : Effect(id: "eta filter", name: "ETA Filter", about: bass, value: filter.wrappedValue ? "On" : "Off", on: filtering(p),
+        let filter = self.filter(p)
+        let installed = p.here != nil && p.player?["filter_installed"] as? Bool == true   // not on receivers: eta-sender makes their sound
+        all.append(!installed ? Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false)
+            : Effect(id: "eta filter", name: "ETA Filter", about: "A little more sub-bass.", value: filter.wrappedValue ? "On" : "Off", on: filtering(p),
                      control: .toggle(filter, "Until you use this switch, lossy songs such as MP3 and AAC have it while Dither is Automatic. The music is a little quieter with it, so that nothing clips.")))
         return all
     }

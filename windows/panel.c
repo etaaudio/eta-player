@@ -628,7 +628,7 @@ static float effects(view *v, float x, float y, float w)
         if (sound_filtered()) circle(v, x + w - 46, y + 20, 3.5f, calm(0));   /* it changes the sound now */
         switch_box(v, x + w - 34, y + 10, filter_on());
     }
-    y = effect_row(v, x, y, w, 0xE9F5, L"ETA Filter", installed ? L"A little more sub-bass" : out_here ? L"The ETA Filter isn't installed" : L"A little more sub-bass. Not on receivers yet", installed ? L"" : out_here ? L"Not installed" : L"Off", 0, installed);
+    y = effect_row(v, x, y, w, 0xE9F5, L"ETA Filter", installed ? L"A little more sub-bass" : L"A filter of ETA's own", installed ? L"" : L"Coming soon", 0, installed);
     return y + 10;
 }
 static float sound_draw(pane *p)

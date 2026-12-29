@@ -392,7 +392,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         away.status = ["crossfeed": "off", "dither": "on", "dsd": "auto"]
         check(cross.modes(away), "dither alone counts as on")
         let rows = cross.effects(away)
-        check(rows.map(\.id) == ["crossfeed", "dither", "dsd", "eta filter"] && rows[1].on && rows[1].value == "On" && !rows[3].ready && rows[3].value == "Off", "the DSP window: each effect of a receiver, dither on, the ETA Filter not there yet: \(rows.map(\.id))")
+        check(rows.map(\.id) == ["crossfeed", "dither", "dsd", "eta filter"] && rows[1].on && rows[1].value == "On" && !rows[3].ready && rows[3].value == "Coming soon", "the DSP window: each effect of a receiver, dither on, the ETA Filter not there yet: \(rows.map(\.id))")
         asks = []
         if case .choice(let now, _) = rows[1].control { now.wrappedValue = "off" }
         try await Task.sleep(for: .milliseconds(300))
@@ -484,7 +484,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let lossy: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": true, "filter_installed": true]], bass = cross.filter(ours)
         func row(_ id: String) -> Effect { cross.effects(ours).first { $0.id == id }! }
         ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false]]
-        check(row("eta filter").value == "Not installed" && !row("eta filter").ready, "without the add-on, the row says the ETA Filter isn't installed")
+        check(row("eta filter").value == "Coming soon" && !row("eta filter").ready, "without the add-on, the row says that the ETA Filter is coming soon")
         ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": true]]
         check(!bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on && row("eta filter").ready && !row("dither").on, "off at first, with a lossless song")
         check(!cross.dithering(ours) && !cross.modes(ours), "and the bar's button is dark")
@@ -505,7 +505,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         ours.status = [:]
         Here.shared.choose(nil)
         away.status = lossy
-        check(!cross.filtering(away) && !cross.filter(away).wrappedValue, "not on a receiver")
+        check(!cross.filtering(away) && !cross.filter(away).wrappedValue && cross.effects(away).last?.value == "Coming soon", "not on a receiver, where it is coming soon")
         for k in ["convert", "crossfeed x", "crossfeed receiver", "filter x"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
     }
 }
