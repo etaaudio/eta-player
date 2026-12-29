@@ -371,9 +371,10 @@ static void mode_slider(view *v, box b, bool can)
         float a = !can || no[0] ? 0.4f : 1;
         int weight = i == on ? SEMIBOLD : REGULAR;
         ink tint = dark ? rgba(0.45f, 0.7f, 1, a) : rgba(0, 0.42f, 0.9f, a);
-        if (n > 3) { icon(v, c.x + w / 2, c.y + 13, MODE_ICONS[i], 15, tint); text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
+        ink icon_c = i == on ? tint : fg(a);
+        if (n > 3) { icon(v, c.x + w / 2, c.y + 13, MODE_ICONS[i], 15, icon_c); text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
         float tw = text_width(MODES[i], 14, weight), x = c.x + (w - tw - 21) / 2;
-        icon(v, x + 8, c.y + c.h / 2, MODE_ICONS[i], 15, tint);
+        icon(v, x + 8, c.y + c.h / 2, MODE_ICONS[i], 15, icon_c);
         text(v, at(x + 21, c.y, tw + 4, c.h), MODES[i], 14, weight, LEFT, fg(a));
     }
 }
