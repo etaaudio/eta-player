@@ -1215,6 +1215,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else leave();
         return 0;
     case WM_DESTROY:
+        if (!out_here) stop_now();   /* eta-send would play on; out_close ends this PC's own sound */
         tidy_end();
         out_close();
         library_end();
