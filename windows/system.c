@@ -208,10 +208,10 @@ static int look_at(void *ctx, const char *version)
     swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, version);
     int c = fetch(HOST, path, &text, 1 << 20, NULL, NULL, NULL, &why);
     bool there = c == 200 && (a->rx ? rel_sum(text, NULL, a->sum, a->name) : rel_setup(text, version, has_driver(), a->sum, a->name));
-    if (c == 404 && a->rx) {   /* a release without SHA256SUMS */
+    if (c == 404) {   /* a draft, or a release without SHA256SUMS: only a receiver's is offered then */
         swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, version);
         c = fetch(L"api.github.com", path, &text, 4 << 20, NULL, NULL, NULL, &why);
-        there = c == 200 && rel_described(text, a->sum, a->name);
+        there = c == 200 && a->rx && rel_described(text, a->sum, a->name);
     }
     free(text);
     if (c == 200) return there ? REL_NEW : REL_NO_FILE;
