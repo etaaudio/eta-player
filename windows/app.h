@@ -109,6 +109,8 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
+bool out_dop(void);                                 /* DSD songs go to it as DoP, because the user says that it knows DoP; else as PCM. Not for ASIO */
+void out_set_dop(bool on);
 int out_feed(void);                                  /* its crossfeed, as in BAE: 1 low, 2 medium, 3 strong, 5 custom, 6 resistor; below 0: off, and which it was */
 void out_set_feed(int f);
 int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3, 4: the resistor and the source, powers of ten in ohms */

@@ -297,6 +297,7 @@ int main(void)
     uint32_t r;
     assert(conv_try_as(128, 96000, false, 0, &q, &r, &dsd) && dsd && r == 384000 && conv_try_as(128, 96000, false, 1, &q, &r, &dsd) && r == 352800 && conv_try_as(128, 44100, false, 2, &q, &r, &dsd) && dsd && r == 176400);
     assert(conv_try_as(64, 44100, false, 2, &q, &r, &dsd) && !dsd && r == 44100 && conv_try_as(0, 44100, false, 0, &q, &r, &dsd) && !dsd && conv_try_as(96000, 44100, false, 0, &q, &r, &dsd) && !dsd);
+    assert(dsd_pcm(88200) == 88200 && dsd_pcm(96000) == 96000 && dsd_pcm(352800) == 88200 && !dsd_pcm(44100));   /* and a DSD song as PCM */
     assert(conv_dsd_name(176400) == 64 && conv_dsd_name(192000) == 64 && conv_dsd_name(705600) == 256);
 
     /* the bits hold the tone at half of DSD's range, as on an SACD, and little else up to 20 kHz */
