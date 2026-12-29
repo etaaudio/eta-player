@@ -315,19 +315,21 @@ bool ask_windows(const char *path, tags *t)
     IPropertyStore *p = NULL;
     PROPVARIANT v = { 0 };
     GUID is;
-    UINT32 rate = 0, ch = 0, bits = 0;
+    UINT32 rate = 0, ch = 0, bits = 0, bytes = 0;
     HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(MFCreateSourceReaderFromURL(wide(path, w, N(w)), NULL, &r))) goto out;
     if (SUCCEEDED(IMFSourceReader_GetNativeMediaType(r, S, 0, &m))) {
         IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
         IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_NUM_CHANNELS, &ch);
         IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
+        IMFMediaType_GetUINT32(m, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &bytes);
         if (rate && SUCCEEDED(IMFMediaType_GetGUID(m, &MF_MT_SUBTYPE, &is)))
             for (size_t i = 0; i < N(KINDS); i++) if (IsEqualGUID(&is, KINDS[i].is)) { strcpy(t->f.kind, KINDS[i].kind); t->f.bits = KINDS[i].lossless ? (int)bits : 0; }
         IMFMediaType_Release(m);
     }
     if (!rate) goto out;
     t->f.rate = (int)rate; t->f.channels = (int)ch;
+    if (!t->f.bits && !t->kbps && bytes < 1250000) t->kbps = (int)(bytes * 8 / 1000);   /* to know the better of two copies */
     if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(r, ALL, &MF_PD_DURATION, &v)) && v.vt == VT_UI8) t->seconds = (double)v.uhVal.QuadPart / 1e7;
     PropVariantClear(&v);
     if (SUCCEEDED(IMFSourceReader_GetServiceForStream(r, ALL, &MF_PROPERTY_HANDLER_SERVICE, &IID_IPropertyStore, (void **)&p)) && p) {

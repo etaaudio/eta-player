@@ -15,6 +15,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Double-click on Genre or Format: by both | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | to do |
+| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | no |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
@@ -31,6 +32,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
+| WMA plays (versions 1 and 2; on the Mac no WMA Pro or Lossless), with its tags and cover | yes | yes |
 | Lossy songs (MP3, AAC, WMA) play on such an output at four times their sample rate, through a linear-phase filter and with dither | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
@@ -44,17 +46,20 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| Crossfeed at the top of the window, whatever plays the music: on the Mac the headphones in the bar, a double-click turns all sound modes on or off; in the menu of the three dots on Windows | yes | yes |
-| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: in the bar on the Mac, in that menu on Windows | yes | yes |
+| Crossfeed at the top of the window, whatever plays the music: the headphones in the bar, a double-click turns all sound modes on or off | yes | yes |
+| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on those headphones | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
 | Small player | yes | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
+| Large covers are kept, too | yes | no |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
 | Media keys | yes | yes |
 | Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | yes |
 | An open album whose track numbers look wrong offers To Be Sorted | yes | yes |
 | Singles, the album at the end, offers To Be Sorted | yes | to do |

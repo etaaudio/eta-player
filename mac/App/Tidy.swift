@@ -12,7 +12,7 @@ import SwiftUI
         var name: String { ["Unpack", "Duplicates", "Merge", "Fix tags", "Sort", "Covers", "To Be Sorted"][rawValue] }
         var about: String {
             ["Takes music out of .zip files", "Moves extra copies to another folder", "Joins albums split over several folders",
-             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Asks MusicBrainz for missing covers", "Puts wrong track numbers and lost songs right"][rawValue]
+             "Asks MusicBrainz for missing names", "Puts songs in folders: Artist / Album / Song", "Finds missing covers, and puts those inside songs beside them", "Puts wrong track numbers and lost songs right"][rawValue]
         }
         var key: String { "tidy" + ["Unpack", "Doubles", "Merge", "Fix", "Sort", "Covers", "Rest"][rawValue] }
         /// What it asks ETA Meta for, one after the other.
@@ -26,6 +26,7 @@ import SwiftUI
         var under: Int?
         var songs = 0, on = true, doubt = false, found = false
         var head = "", sub = "", folder = "", picture: NSImage?
+        var copy: CoverCopy?        // its cover is inside the songs already; the engine knows nothing of it
     }
 
     @Published private(set) var state = State.idle { didSet { if turns != was { turnedNow() } } }
@@ -48,6 +49,8 @@ import SwiftUI
     @Published private(set) var keyThere = false
     @Published var typed = ""                   // the key, in its field until ETA Meta has answered
     var written: ([String]) -> Void = { _ in }  // the library has to look again: files have moved, and songs or covers in these folders were written to
+    var albums: () -> [CoverCopy] = { [] }      // those in the library
+    private var finding: Task<Void, Never>?
 
     private let exe: URL, settings: UserDefaults
     private var eng: MetaEngine?
@@ -112,7 +115,7 @@ import SwiftUI
     }
     func stop() {
         if state == .review { if let step { results[step.rawValue] = "Skipped" }; finish("Stopped", "Earlier changes stay") }
-        else if turns, !stopping { stopping = true; _ = eng?.send("stop") }
+        else if turns, !stopping { stopping = true; finding?.cancel(); _ = eng?.send("stop") }
     }
     func skip() {
         guard state == .review, let step else { return }
@@ -145,7 +148,7 @@ import SwiftUI
         waiting = 0; note = ""
         switch step {
         case .unpack: order("unpack", l); count = "Unpacking"
-        case .covers: t.forEach { order("save", String($0.id)) }; count = "Saving"
+        case .covers: count = "Saving"; t.forEach { if $0.copy == nil { order("save", String($0.id)) } }; save(t.compactMap(\.copy))
         default:
             if writes { order("write", l); count = "Writing" } else { order("move", list, allTicked ? "all" : l); count = "Moving" }
         }
@@ -204,7 +207,32 @@ import SwiftUI
         let sent = c != nil ? eng?.send(a, b ?? "", c!) : b != nil ? eng?.send(a, b!) : eng?.send(a)
         if sent == true { waiting += 1 }
     }
-    private func stopEngine() { eng?.end(); eng = nil; waiting = 0 }
+    // The engine's `covers` are only the albums without any cover; its `use` would write into songs. So these two are the player's own, and count as orders.
+    private func findCopies() {
+        let e = eng, all = albums().filter { ($0.folder + "/").hasPrefix(root + "/") }
+        waiting += 1
+        finding = Task {
+            let found = await Self.aside { CoverCopy.lacking(all) }
+            guard let e, eng === e else { return }   // the window is closed
+            for c in found { var i = Item(id: -1 - items.count); i.head = c.title; i.sub = c.artist; i.folder = c.folder; i.found = true; i.copy = c; add(i) }
+            ended(true, "copies", "")
+        }
+    }
+    private func save(_ copies: [CoverCopy]) {
+        if copies.isEmpty { return }
+        let e = eng; var bad = 0
+        waiting += 1
+        Task {
+            // Nobody is told: the covers look as before, and the library sees the new dates of the folders at its next look.
+            for c in copies where !stopping && eng === e { if await Self.aside({ c.save() }) { done += 1; say("\(done) saved") } else { bad += 1 } }
+            guard let e, eng === e else { return }
+            if bad > 0 { keepNote = true; note = "\(bad) cover\(bad == 1 ? "" : "s") couldn't be saved beside the songs. Is the folder write-protected?" }
+            ended(true, "copies", "")
+        }
+    }
+    /// Not on one of Swift's few threads: a NAS can take long.
+    private nonisolated static func aside<R: Sendable>(_ job: @escaping @Sendable () -> R) async -> R { await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: autoreleasepool { job() }) } } }
+    private func stopEngine() { finding?.cancel(); eng?.end(); eng = nil; waiting = 0 }
     private func clear() { items = []; place = [:] }
     private func finish(_ title: String, _ more: String) {
         stopEngine()
@@ -230,7 +258,7 @@ import SwiftUI
         keepNote = false; archive = ""; closed = 0; waiting = 0
         if !opened { order("open", folder) }
         order(list)
-        if step == .covers { order("search", "musicbrainz") }
+        if step == .covers { order("search", "musicbrainz"); findCopies() }
         state = .looking
     }
 
@@ -547,7 +575,9 @@ struct TidyView: View {
 
     private var title: String {
         switch t.step {
-        case .covers: return "\(t.items.count) cover\(t.items.count == 1 ? "" : "s") found. Clear the ones that are wrong."
+        case .covers:
+            let n = t.items.count, inside = t.items.filter { $0.copy != nil }.count
+            return "\(n) cover\(n == 1 ? "" : "s") found\(inside == 0 ? "" : ", \(inside) of them inside the songs"). Clear the ones that are wrong."
         case .fix: return "This adds only what is missing. It keeps the originals."
         case .unpack: return "The music goes to Unsorted/Unpacked. You can sort it next."
         case .doubles: return "You have two copies of these. Nothing is deleted."
@@ -606,7 +636,7 @@ struct TidyView: View {
     private func cover(_ i: Tidy.Item) -> some View {
         Button { t.tick(i.id) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Group { if let p = i.picture { Image(nsImage: p).resizable().scaledToFill() } else { Rectangle().fill(.quaternary) } }
+                Group { if let p = i.picture { Image(nsImage: p).resizable().scaledToFill() } else if let u = i.copy?.cover { Kept(url: u) } else { Rectangle().fill(.quaternary) } }
                     .frame(width: 124, height: 124).clipShape(RoundedRectangle(cornerRadius: 6)).opacity(i.on ? 1 : 0.35)
                     .overlay(alignment: .topTrailing) { Image(systemName: i.on ? "checkmark.circle.fill" : "circle").symbolRenderingMode(.palette).foregroundStyle(.white, .blue).font(.title3).padding(6) }
                 Text(i.head).font(.callout.weight(.medium)).lineLimit(1)
@@ -614,7 +644,7 @@ struct TidyView: View {
             }
             .frame(width: 124)
         }
-        .buttonStyle(.plain).accessibilityLabel("\(i.head), \(i.sub)").accessibilityAddTraits(i.on ? .isSelected : [])
+        .buttonStyle(.plain).help(i.folder).accessibilityLabel("\(i.head), \(i.sub)").accessibilityAddTraits(i.on ? .isSelected : [])
     }
 
     private var says: String {
@@ -678,6 +708,13 @@ struct TidyItem: View {
     }
 }
 
+/// A cover the library has, from this Mac.
+private struct Kept: View {
+    let url: URL
+    @State private var image: NSImage?
+    var body: some View { ZStack { Rectangle().fill(.quaternary); if let image { Image(nsImage: image).resizable().scaledToFill() } }.task { image = await Cover.of(url) } }
+}
+
 /// Its window. Closing it stops what runs.
 @MainActor final class TidyWindow: NSObject, NSWindowDelegate {
     static let shared = TidyWindow()
@@ -691,6 +728,7 @@ struct TidyItem: View {
         t.folder = folders.count == 1 ? folders[0] : ""   // of several, the user chooses
         if let rest { t.offer(rest: rest) }
         t.written = { library.scan(in: $0) }; t.art.library = { library.parts }; t.dates.library = { library.parts }
+        t.albums = { library.parts.flatMap { a in Dictionary(a.songs.map { ($0.folder, $0.url) }) { first, _ in first }.map { CoverCopy(folder: $0, title: a.title, artist: a.artist, song: $1, cover: a.look == nil ? nil : a.cover) } } }
         let w = NSWindow(contentViewController: NSHostingController(rootView: TidyView(t: t, folders: folders, ground: ground)))
         w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true
         title = t.$page.sink { [weak w] in w?.title = $0 == .art ? "Album Art" : $0 == .dates ? "Release Dates" : "Tidy Up Library (Beta)"; w?.titleVisibility = $0 == nil ? .visible : .hidden }   // the pages have a heading

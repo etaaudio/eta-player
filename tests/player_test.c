@@ -26,10 +26,12 @@ static int bad;
 
 /* ---- the stand-ins ---- */
 
-/* The status stays as it was, whatever is asked: as in the second before the next one. */
+/* The status stays as it was, whatever is asked: as in the second before the next one. But crossfeed and dither are as asked:
+ * the player believes its own question for 2 s only, and a slow computer needs longer between two double-clicks. */
 static DWORD WINAPI eta_send(void *l)
 {
-    static char q[8000], a[2000];
+    static char q[8000], a[2000], dither[20] = "auto";
+    bool feed = false;
     for (;;) {
         SOCKET s = accept((SOCKET)l, NULL, NULL);
         int n = 0, k;
@@ -37,9 +39,10 @@ static DWORD WINAPI eta_send(void *l)
         q[n ? n - 1 : 0] = 0;
         AcquireSRWLockExclusive(&lock);
         if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
-            "\"dither\":\"auto\",\"dsd\":\"auto\",\"crossfeed\":\"off\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", asks, player);
+            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", dither, feed ? "6.0 700 280" : "off", asks, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
-        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; } }
+        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; }
+            if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
         ReleaseSRWLockExclusive(&lock);
         send(s, a, (int)strlen(a), 0);
         closesocket(s);
@@ -120,6 +123,18 @@ static void mouse(UINT msg, const wchar_t *name, double along)   /* on something
     if (msg != WM_MOUSEWHEEL) ScreenToClient(t.h, &p);
     PostMessageW(t.h, msg, msg == WM_MOUSEWHEEL ? MAKEWPARAM(0, -20 * WHEEL_DELTA) : 0, MAKELPARAM(p.x, p.y));
 }
+static void twice_on(const wchar_t *name)   /* a double-click, all of it at once: the player waits only a moment for the second one */
+{
+    thing t;
+    LONG x, y, w, h;
+    if (!UNTIL(see(MAIN, name, &t))) return;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + w / 2, y + h / 2 };
+    ScreenToClient(t.h, &p);
+    static const UINT ALL[] = { WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP };
+    for (int i = 0; i < 4; i++) PostMessageW(t.h, ALL[i], 0, MAKELPARAM(p.x, p.y));
+}
 static void key(WPARAM k) { PostMessageW(FindWindowW(MAIN, NULL), WM_KEYDOWN, k, 1); }
 static HWND box(void)   /* the player's message box */
 {
@@ -155,6 +170,15 @@ static void at_start(void)
     if (!check(UNTIL(library_has("Invader\tNingen\tSekai\t")), "and its tags") || !wma) library_line("tagged.wma");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
+static void close_settings(void)   /* on GitHub's computers the press is lost now and then, and nobody knows why yet: the log says when */
+{
+    for (int i = 0; i < 3; i++) {
+        press(MAIN, L"Close the settings");
+        for (int k = 0; k < 100; k++) { if (there(MAIN, L"Receiver")) return; Sleep(20); }
+        printf("     the settings are still open after \"Close the settings\", time %d\n", i + 1);
+    }
+    check(false, "the settings close");
+}
 static void receiver(void)
 {
     int from = nheard;
@@ -167,7 +191,7 @@ static void receiver(void)
     Sleep(300);   /* a second one would be there by now */
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
     check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
-    press(MAIN, L"Close the settings");
+    close_settings();
 }
 static void quick_clicks(void)
 {
@@ -179,12 +203,14 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "group aa,bb,cc")), "two receivers clicked one after the other both play");
 
     from = nheard;
-    press(MAIN, L"More"); press(MENU, L"Sound Modes"); UNTIL(asked(from, "dither on") && !there(MENU, L"Sound Modes"));
-    press(MAIN, L"More"); press(MENU, L"Sound Modes");
-    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "Sound Modes switched on, and off again at once, are off");
-
-    static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Off", "play feed off" } };
-    press(MAIN, L"More"); press(MENU, L"Crossfeed"); UNTIL(there(MENU, L"Resistor"));
+    twice_on(L"Crossfeed"); UNTIL(asked(from, "dither on") && there(MAIN, L"Crossfeed. The sound modes are on"));
+    twice_on(L"Crossfeed");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on the headphones, and off again at once, are off");
+    Sleep(500);
+    check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
+    mouse(WM_LBUTTONDOWN, L"Crossfeed", 0.5); mouse(WM_LBUTTONUP, L"Crossfeed", 0.5);
+    check(UNTIL(there(MENU, L"Medium")), "a click on the headphones does");
+    static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];
         from = nheard;
@@ -192,9 +218,23 @@ static void quick_clicks(void)
         snprintf(what, sizeof what, "crossfeed's mode %ls: %s", MODES[i].mode, MODES[i].says);
         check(UNTIL(asked(from, MODES[i].says)), what);
     }
-    check(UNTIL(!there(MENU, L"Amount")), "off, crossfeed has nothing to set");
-    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
-    UNTIL(!FindWindowW(MENU, NULL));
+    thing t;
+    LONG x, y, w, h;
+    from = nheard;
+    if (!check(UNTIL(see(MENU, L"Amount", &t)), "a preset has its sliders")) return;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + 1, y + h / 2 };
+    ScreenToClient(t.h, &p);
+    PostMessageW(t.h, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y)); PostMessageW(t.h, WM_LBUTTONUP, 0, MAKELPARAM(p.x, p.y));
+    check(UNTIL(asked(from, "play feed 15.000 700 280")), "Amount all to the left is the least crossfeed");
+    press(MENU, L"Low"); UNTIL(asked(from, "play feed 9.500 700 280"));
+    from = nheard;
+    press(MENU, L"Custom");
+    check(UNTIL(asked(from, "play feed 15.000 700 280")), "which made it Custom, and that keeps its values while another mode is chosen");
+    press(MENU, L"Off");
+    check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "off, crossfeed has nothing to set");
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)
 {
@@ -242,12 +282,12 @@ static void small_player(void)
 }
 static bool some_away(void)   /* as the menu has it */
 {
-    press(MAIN, L"Music folders"); UNTIL(there(MENU, L"Remove from Library"));
-    bool is = there(MENU, L"Remove from Library (some");
+    press(MAIN, L"More"); UNTIL(there(MENU, L"Remove from Library"));
+    bool is = there(MENU, L"Can't Be Read Now");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
     return is;
 }
-static void look(void) { press(MAIN, L"Music folders"); press(MENU, L"Look for Changed Files"); }
+static void look(void) { press(MAIN, L"More"); press(MENU, L"Look for Changed Files"); }
 static void folders(void)
 {
     press(MAIN, L"Library");
@@ -270,7 +310,7 @@ static void search_closes(void)
 }
 static void tidy_up(void)
 {
-    press(MAIN, L"Music folders"); press(MENU, L"Tidy Up Library");
+    press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
     press(TIDY, L"Undo Last Move"); UNTIL(box()); answer(IDOK);
     UNTIL(!access("Music\\back.wav", 0));
     press(TIDY, L"Stop");

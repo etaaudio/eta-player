@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 // What Tidy Up Library tells the library, and Stop during an undo, with a script in ETA Meta's place. Run by mac/App/build.mk (test-app), after Tidy.swift's first part.
 
 // Stand-ins for the two pages and the covers
 @MainActor final class ArtPicker { var online = true, changed: ([String]) -> Void = { _ in }; init(_ exe: URL) {}; func start(_ folder: String) {}; func close() {} }
 typealias ReleaseDates = ArtPicker
-@MainActor enum Cover { static var forgotten = 0; static func forget() { forgotten += 1 } }
+@MainActor enum Cover { static var forgotten = 0; static func forget() { forgotten += 1 }; nonisolated static let names = ["cover.jpg", "cover.png"]; nonisolated static func of(_ u: URL) async -> NSImage? { nil }; nonisolated static func small(_ s: CGImageSource?, _ most: Int) -> NSImage? { s.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }.map { NSImage(cgImage: $0, size: .zero) } } }
 
 @main struct TidyTest {
     @MainActor static func main() async throws {
@@ -63,6 +64,32 @@ typealias ReleaseDates = ArtPicker
         check(c.results[Tidy.Step.covers.rawValue] == "1 saved" && told == [[root + "/One"]] && Cover.forgotten == 1, "the library looks at that album again, and the player at its covers: \(told)")
         c.start(); try await wait("once more") { c.state == .review }
         c.stop(); check(c.head == "Stopped" && told.count == 1, "nothing was changed: nothing is told")
+
+        // A cover that is only inside the songs: shown with the others, and saved beside them, but the library's covers stay as they are.
+        func made(_ name: String, in at: String) throws -> CoverCopy {
+            let d = URL(fileURLWithPath: at).appendingPathComponent(name), song = d.appendingPathComponent("1.dsf"); try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            let g = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, png = NSMutableData()
+            let w = CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil)!; CGImageDestinationAddImage(w, g.makeImage()!, nil); CGImageDestinationFinalize(w)
+            let art = Array("\0image/png\0\u{3}\0".utf8) + [UInt8](png as Data), n = art.count + 10
+            var b = Array("DSD ".utf8) + [UInt8](repeating: 0, count: 16) + [80, 0, 0, 0, 0, 0, 0, 0] + Array("fmt ".utf8)
+            b += [52, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0x11, 0x2b, 0, 1] + [UInt8](repeating: 0, count: 19)
+            b += Array("ID3".utf8) + [3, 0, 0] + [21, 14, 7, 0].map { UInt8(n >> $0 & 127) }
+            b += Array("APIC".utf8) + [24, 16, 8, 0].map { UInt8(art.count >> $0 & 255) } + [0, 0] + art
+            try Data(b).write(to: song)
+            return CoverCopy(folder: d.path, title: name, artist: "Artist", song: song, cover: song)
+        }
+        func there(_ c: CoverCopy) -> Bool { FileManager.default.fileExists(atPath: c.folder + "/cover.png") }
+        let three = try made("Three", in: root), four = try made("Four", in: root), other = try made("Other", in: root + "-other"); defer { try? FileManager.default.removeItem(atPath: root + "-other") }
+        let i = tidy(.covers); i.albums = { [three, four, other] }
+        i.start(); try await wait("two more are inside songs, one is in another folder") { i.state == .review && i.items.count == 4 }
+        check(!there(three) && !there(four), "nothing is written before a yes")
+        for x in i.items where x.head != "Three" { i.tick(x.id) }
+        i.doIt(); try await wait("one is saved beside its songs") { i.state == .idle }
+        check(there(three) && !there(four) && !there(other) && i.results[Tidy.Step.covers.rawValue] == "1 saved" && told.count == 1 && Cover.forgotten == 1, "only the one with a tick, and no song is read again")
+        chmod(four.folder, 0o555); i.start(); try await wait("the rest") { i.state == .review && i.items.count == 3 }
+        for x in i.items where x.head != "Four" { i.tick(x.id) }
+        i.doIt(); try await wait("a locked folder") { i.state == .idle }
+        chmod(four.folder, 0o755); check(!there(four) && i.note.hasPrefix("1 cover couldn't be saved"), "says so: \(i.note)")
 
         let f = tidy(.fix)
         f.start(); try await wait("two albums lack tags") { f.state == .review && f.ticked.count == 1 }
