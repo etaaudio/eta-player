@@ -805,12 +805,12 @@ static HICON wave_icon(void)
     }
     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
         unsigned char *q = p + (y * n + x) * 4;
-        int near = wave[y * n + x];
-        for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++) {
+        int beside = wave[y * n + x];
+        for (int dy = -1; dy <= 1 && !beside; dy++) for (int dx = -1; dx <= 1; dx++) {
             int xx = x + dx, yy = y + dy;
-            if (xx >= 0 && yy >= 0 && xx < n && yy < n && wave[yy * n + xx]) near = 1;
+            if (xx >= 0 && yy >= 0 && xx < n && yy < n && wave[yy * n + xx]) beside = 1;
         }
-        if (!near) continue;
+        if (!beside) continue;
         float a = wave[y * n + x] ? 1 : 0.45f;
         q[0] = (unsigned char)(q[0] * (1 - a) + 0.341f * 255 * a);
         q[1] = (unsigned char)(q[1] * (1 - a) + 0.420f * 255 * a);
