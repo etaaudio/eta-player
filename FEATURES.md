@@ -20,6 +20,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
+| Editions of an album are one ("Revolver", "Revolver [2009 Mono Remaster]"), whatever their covers | yes | to do |
+| A switch beside the orders shows each edition by itself | yes | to do |
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |

@@ -469,7 +469,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1140, minHeight: 560)
+        .frame(minWidth: 1218, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -552,7 +552,7 @@ struct ContentView: View {
     private var crossWide: CGFloat { max(300, min(480, (height - 380) / 0.5 + 52)) }   // 380: all but the drawing, 288, and the player with what lies between them
 
     private var search: some View {
-        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 702 : 342) - (panel ? 430 : 210))
+        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - (browsing && !library.inAlbum ? 780 : 342) - (panel ? 430 : 210))
     }
 
     /// The search, crossfeed and the More menu in one glass: open, the field grows between the first two.
@@ -569,6 +569,9 @@ struct ContentView: View {
         }.background { End { fieldEnd = $0 - 4 } }.padding(.horizontal, 4).modifier(Pill())   // 4: to the glass's end
     }
 
+    /// How the library is sorted, and whether all editions of an album are one: 78 wide with the room between.
+    private var orders: some View { HStack(spacing: 12) { OrderSlider(); EditionsLens(on: $library.editions) } }
+
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0; if !$0 { radio = secondClick } } })) {   // a click on Playlist always shows the playlist, a double-click the radio. A click on Album, the open one, leads back to the covers; not the second of a double-click on Library
@@ -576,7 +579,7 @@ struct ContentView: View {
             }.pickerStyle(.segmented).labelsHidden()
         }
         if browsing, !library.inAlbum {
-            if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { OrderSlider() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { OrderSlider().padding(.leading, 10) } }   // without glass the bar leaves no room between the two
+            if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { orders }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { orders.padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         }
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
         if #available(macOS 26, *) {
