@@ -2,9 +2,6 @@
 import Combine
 import SwiftUI
 
-/// What travels: the songs of every album, and the looks of their covers by album.
-struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
-
 @MainActor final class RemoteLibrary {
     var library: MusicLibrary? { didSet { watch = library?.$albums.sink { [weak self] _ in self?.byID = nil; self?.changed = true } } }
     var pause = 20.0   // seconds between two versions: while a new folder is read it changes all the time
@@ -52,11 +49,7 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
         packing = true; changed = false
         let all = library.parts   // a remote makes its albums of the songs by itself, by folder
         Task {
-            packed = await Task.detached(priority: .utility) {
-                let a = all.sorted { $0.id < $1.id }
-                let (one, home) = Album.together(a), looks = Dictionary(one.map { ($0.id, $0.look) }) { a, _ in a }   // the same look for all that are one: so they are at the other end, without the small covers. None for a folder without a picture: its cover would be asked for
-                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in a.look.map { own in var l = home[a.id].flatMap { looks[$0] ?? nil } ?? own; l.small = nil; return (a.id, l) } }) { a, _ in a }))
-            }.value ?? packed
+            packed = await Task.detached(priority: .utility) { Shelved.pack(Shelf(parts: all)) }.value ?? packed
             packing = false; packedAt = .now
         }
     }
