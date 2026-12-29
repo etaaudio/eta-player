@@ -20,13 +20,13 @@
 - **Bit-perfect** to a receiver across the room, or to a DAC on this computer, past the system's mixer.
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
 - **Four play modes** for a receiver. Quick is for video, Everyday for most music, Smooth for weak Wi-Fi, and Stored sends whole songs ahead.
-- **DSP, only if you want it.** The sine wave at the top opens one window with Crossfeed for headphones, Dither and how DSD is played. For a DAC on this computer it also has Volume and Sample Rate. A double-click on the sine wave turns the sound modes on or off.
+- **DSP, only if you want it.** The sine wave at the top opens one window with Crossfeed for headphones, Dither and how DSD is played. For a DAC on this computer it also has Volume, Sample Rate and BAE's tone controls, a free add-on. A double-click on the sine wave turns the sound modes on or off.
 
 ![The playlist with Red Clay Radio, and the receiver panel beside it: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
 
 The Mac and the Windows app differ in places: [FEATURES.md](FEATURES.md) lists what each can do. The pictures show the Mac app, and the music in them is made up.
 
-Under the [MIT licence](LICENSE); `windows/dsd.h`, `windows/stage.c` and `mac/App/Crossfeed.swift` are from [BAE Sender](https://github.com/etaaudio/bae-sender), under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
+Under the [MIT licence](LICENSE); `windows/dsd.h`, `windows/stage.c` and `mac/App/Crossfeed.swift` are from [BAE Sender](https://github.com/etaaudio/bae-sender), and `bae/bae_ffi.h` and `bae/bae_addon.h` from [bae-core](https://github.com/etaaudio/bae-core), under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
 
 ---
 

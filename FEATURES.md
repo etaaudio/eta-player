@@ -50,6 +50,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed's window with the stage and settings of one's own | yes | yes |
 | Crossfeed as a resistor between the two sides | yes | yes |
 | Crossfeed's modes: Off, Low, Medium, Strong, Custom and Resistor | yes | yes |
+| BAE as a free add-on, for each output of this computer: B-Mode, Harmonics, Saturator, impulse response, gain, clip guard and presets; downloaded in the DSP window, and loaded only when it is on | yes | yes |
 | Album Queue: long DSD songs that don't fit in the computer's memory load while they play | yes | yes |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
 | DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | yes |
