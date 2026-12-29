@@ -1,0 +1,11 @@
+func sideBySide<A, B>(_ all: [A], _ f: @escaping (A) -> B) -> [B] {
+    var out = [B?](repeating: nil, count: all.count)
+    out.withUnsafeMutableBufferPointer { o in
+        nonisolated(unsafe) let o = o   // each its own place
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 16; q.qualityOfService = .userInitiated
+        for i in all.indices { q.addOperation { o[i] = f(all[i]) } }
+        q.waitUntilAllOperationsAreFinished()
+    }
+    return out.map { $0! }
+}
