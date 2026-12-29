@@ -251,7 +251,8 @@ void panel_here(const char *j)
     memcpy(again, status_j, sizeof again);
     panel_status(again);
 }
-bool panel_updating(void) { return updating || switching || rel_begins(&rx_new, now_s()); }
+bool panel_switching(void) { return rel_switch_runs(switching ? "asking" : "", rx_switched, now_s()); }
+bool panel_updating(void) { return updating || panel_switching() || rel_begins(&rx_new, now_s()); }
 void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); want_on(&wish, now_s()); who_asks(); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
 
 const wchar_t *panel_waiting(void)
@@ -774,7 +775,7 @@ static float switch_row(view *v, float x, float y, float w)
     jraw(u, "state", updates, sizeof updates);
     jsub(status_j, "switch", u, sizeof u);
     jraw(u, "state", state, sizeof state);
-    rel_row r = rel_switch_says(other, updates, state, utf8(jstr(u, "error", we, N(we)), e, sizeof e), rx_switched, now_s());
+    rel_row r = rel_switch_says(other, rel_update_for_switch(&rx_new, updates, now_s()), state, utf8(jstr(u, "error", we, N(we)), e, sizeof e), rx_switched, now_s());
     if (rx_switched > 0 && now_s() - rx_switched < 2) go_on();   /* the status that comes next may stay as it is */
     if (r.note[0]) y += para(v, x, y, w, W(r.note), 12, REGULAR, LEFT, 0, r.red ? dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1) : fg(0.6f)) + 6;
     if (r.button) {

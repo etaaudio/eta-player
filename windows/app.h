@@ -220,6 +220,7 @@ const wchar_t *panel_says(void);
 void panel_outs(const outs *o);                      /* the menu of outputs */
 void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
+bool panel_switching(void);                          /* the receiver switches to ODE, or was just asked to */
 bool panel_updating(void);                           /* the receiver gets an update, or is about to, or it switches to ODE */
 extern char status_j[16384];
 

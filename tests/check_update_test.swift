@@ -5,7 +5,7 @@ import SwiftUI
 
 // Stand-ins for ETAPlayer.swift
 enum Etad { static func ask(_ c: String) -> [String: Any] { [:] } }
-@MainActor final class Player: ObservableObject { @Published var status: [String: Any] = [:]; func poll() {} }
+@MainActor final class Player: ObservableObject { @Published var status: [String: Any] = [:]; var switches = 0; func poll() {} }
 
 let repo = "etaaudio/beta-os"
 var bad = 0
@@ -127,16 +127,17 @@ final class Said: @unchecked Sendable { private(set) var all: [String] = []; fun
         do { let u = ReceiverUpdate(), said = Said()
             func switches(_ reply: [String: Any], _ then: [String: Any]) async {
                 u.ask = { said.add($0); return $0 == "status" ? then : reply }
-                u.switchToODE(p); u.switchToODE(p)
+                u.switchToODE(p); u.switchToODE(p); ck("the Installer waits while it is asked", u.switches([:]))
                 for _ in 0..<100 where u.toODE == .asking { try? await Task.sleep(nanoseconds: 10_000_000) }
             }
             p.status = ["rx_other": "ode-os"]
             await switches(["ok": true], sw("asking"))
+            ck("a status read before it is dropped", p.switches == 1)
             ck("etad is asked once, and the row knows at once", said.all == ["rx switch ode-os", "status"] && u.toODE == .asked && ReceiverUpdate.runs(p.status["switch"]))
             u.closedODE(p); ck("the panel closed meanwhile: it is remembered", u.toODE == .asked)
             p.status = sw("done"); u.closedODE(p); ck("until its end was seen", u.toODE == .none)
             await switches(["ok": false, "error": "No receiver is connected."], [:])
-            ck("a refusal is told", u.toODE == .refused("No receiver is connected.")) }
+            ck("a refusal is told", u.toODE == .refused("No receiver is connected.") && !u.switches([:])) }
         // mac/App/Install.swift: nothing is missing here, as after an install that put all files in place but couldn't start the service.
         let parts = SystemParts()
         ck("nothing to say about the installed parts", !parts.shows)

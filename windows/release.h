@@ -178,11 +178,14 @@ static inline rel_row rel_says(const rel_rx *r, const char *system, const char *
 static inline const char *rel_switch_ask(bool no_way_back) { return no_way_back ? REL_SWITCH_ASK "\n\n" REL_SWITCH_AGAIN : REL_SWITCH_ASK; }
 /* The row in the receiver panel. other: rx_other; update, state: how far eta-send's update and its switch are; why: the switch's error.
  * since: when it was asked for here; 0: it wasn't, and the end of an older one isn't shown. In the first 2 s the status may still have that one. */
+static inline bool rel_switch_runs(const char *state, double since, double now) { return rel_runs(state) || (since > 0 && now - since < 2); }
+/* The update's state for rel_switch_says: one that is still downloaded, or just handed over, counts as under way. */
+static inline const char *rel_update_for_switch(const rel_rx *r, const char *update, double now) { return !rel_runs(update) && rel_begins(r, now) ? "asking" : update; }
 static inline rel_row rel_switch_says(const char *other, const char *update, const char *state, const char *why, double since, double now)
 {
     rel_row o = { 0 };
     const char *note = "";
-    o.busy = rel_runs(state) || (since > 0 && now - since < 2);
+    o.busy = rel_switch_runs(state, since, now);
     if (o.busy) note = "Switching to ODE\342\200\246";
     else if (since > 0 && !strcmp(state, "done")) note = "ODE is running.";
     else if (since > 0 && !strcmp(state, "failed")) {

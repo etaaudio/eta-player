@@ -608,6 +608,9 @@ static void test_release(void)
     SAYS("", "", "failed", "ODE doesn't answer. Switch the receiver's power off and on: the old system comes back.", 50, 100);
     assert(!strcmp(w.note, "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: \316\262ETA OS comes back, or ODE starts again.") && w.red);
     SAYS("ode-os", "", "failed", "The receiver doesn't answer. Check its power and the network, then try again.", 50, 100); assert(strstr(w.note, "Check its power"));   /* it was never asked */
+    r = (rel_rx){ .getting = true }; SAYS("ode-os", rel_update_for_switch(&r, "done", 100), "", "", 0, 100); assert(!w.button);   /* an update is downloaded */
+    r = (rel_rx){ 0 }; SAYS("ode-os", rel_update_for_switch(&r, "done", 100), "", "", 0, 100); assert(w.button);
+    assert(rel_switch_runs("", 99, 100) && !rel_switch_runs("done", 90, 100) && !rel_switch_runs("", 0, 1));   /* the installer waits from the click on */
 #undef SAYS
     static const char FIRST[] = "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System \342\206\222 \316\262ETA OS.";
     assert(!strcmp(rel_switch_ask(false), FIRST) && !strncmp(rel_switch_ask(true), FIRST, sizeof FIRST - 1));

@@ -199,12 +199,15 @@ enum Releases {
         toODE = .asking
         Task {
             let r = await Task.detached { [ask] () -> (reply: [String: Any], status: [String: Any]) in (ask("rx switch ode-os"), ask("status")) }.value
-            if r.reply["ok"] as? Bool == true { p.status["switch"] = r.status["switch"]; toODE = .asked } else { toODE = .refused(r.reply["error"] as? String ?? "The switch failed.") }
+            if r.reply["ok"] as? Bool == true { p.switches += 1; p.status["switch"] = r.status["switch"]; toODE = .asked } else { toODE = .refused(r.reply["error"] as? String ?? "The switch failed.") }
         }
     }
 
     /// Whether the status' "update" or "switch" is still under way
     static func runs(_ s: Any?) -> Bool { (s as? [String: Any]).map { !UpdateReceiver.ended.contains($0["state"] as? String ?? "") } ?? false }
+
+    /// Whether a switch to ODE is being asked for or is under way
+    func switches(_ st: [String: Any]) -> Bool { toODE == .asking || Self.runs(st["switch"]) }
 
     /// The panel is closed: next time the row starts afresh, unless something is still under way.
     func closed(_ p: Player) {
@@ -344,7 +347,7 @@ struct SwitchToODE: View {
 
     /// True while the receiver is being updated or switches to ODE: the Installer would end etad, which sends the update and follows the switch.
     private func receiverFirst() -> Bool {
-        let st = Etad.ask("status"), switches = ReceiverUpdate.runs(st["switch"])
+        let st = Etad.ask("status"), switches = ReceiverUpdate.shared.switches(st)
         guard switches || ReceiverUpdate.runs(st["update"]) else { return false }
         say(switches ? "The receiver is switching to ODE" : "The receiver is being updated", "Wait until it finishes. Then update ETA.")
         return true

@@ -388,9 +388,7 @@ static void rx_answer(answer *a)
 static bool rx_busy(void)   /* the installer stops eta-send, which would be in the middle of it */
 {
     if (!panel_updating()) return false;
-    char s[1024], state[20];
-    jsub(status_j, "switch", s, sizeof s);
-    say(rel_runs(jraw(s, "state", state, sizeof state)) ? L"The receiver is switching to ODE" : L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
+    say(panel_switching() ? L"The receiver is switching to ODE" : L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
     return true;
 }
 void update_answer(LPARAM lp)
