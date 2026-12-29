@@ -61,14 +61,17 @@ typedef struct {
     int key;                        /* the one most of its songs have, or NO_KEY */
     look l;
     const uint8_t *small;           /* NULL: no cover, or not known yet */
+    const char *face; double dated; /* the song whose cover it shows, and that file's date. Not always one of `songs` */
     double bpm, worth;
     bool heard;
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
-/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that have the same cover put together: only of the same artist or with the same title, as a shop's logo on everything must not make one
- * album of it all. away: it can't be played now, so another copy goes first; may be NULL. */
+/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: when they are is at eta_together in LibraryCore.h.
+ * Loose songs that are still alone then share one album, Singles; one that an album has already, as good or better, stands behind that. away: it can't be played now, so another copy goes
+ * first; may be NULL. */
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg);
+bool album_singles(const album *a);
 void shelf_free(shelf *s);
 void shelf_shared(const shelf *parts, map *out);   /* the folders with songs of several albums */
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */

@@ -325,7 +325,7 @@ void play_pause(void)
 }
 void show_artist(const char *name) { if (covers_artist(name)) { browsing = true; set_setting(L"library", 1); redraw(); } }
 static void browse(bool on) { browsing = on; set_setting(L"library", on); V.focus_id = 0; search_open(false); redraw(); }
-static void to_covers(void) { covers_open(NULL); browse(true); }
+void to_covers(void) { int id = V.ring ? V.focus_id : 0; covers_open(NULL); browse(true); V.focus_id = id; }   /* the keyboard stays where it is in the bar */
 
 static void added_here(added *a)
 {
@@ -689,8 +689,7 @@ static void bar(view *v)
     float places[3] = { 0 };
     for (int i = 0; i < 3; i++) if (ids[i] != P_ADD || !browsing) places[i] = x -= 38;
     search_right = x - 2;
-    bool orders = browsing && !covers_album();
-    float edge = orders ? fminf(198 + 366, x - 46) : 186, l = search_place(search_right, edge);
+    float edge = fminf(198 + 366, x - 46), l = search_place(search_right, edge);
     round_box(v, at(l, 8, ends - l, 36), 18, fg(0.09f));   /* one glass for all of them; the open field grows in it */
     for (int i = 0; i < 3; i++) {
         if (ids[i] == P_ADD && browsing) continue;
@@ -705,8 +704,8 @@ static void bar(view *v)
             icon(v, b.x + 18, 26, ids[i] == P_ADD ? 0xE710 : 0xE712, 17, fg(1));
         }
     }
-    if (orders && l >= edge) covers_order(v, 198, 9, x - 46);   /* the open field needs its place in a narrow window */
-    if (loading && (l > search_right - 40 || l - 130 >= edge)) text(v, at(l - 130, 8, 122, 36), L"Reading music\u2026", 13, REGULAR, RIGHT, fg(0.6f));
+    if (l >= edge) covers_order(v, 198, 9, x - 46);   /* the open field needs its place in a narrow window */
+    if (loading && l - 100 >= edge) text(v, at(l - 130, 8, 122, 36), L"Reading music\u2026", 13, REGULAR, RIGHT, fg(0.6f));
     search_draw(v, search_right, 8, P_SEARCH);
     if (panel_room() < 1) {
         box b = at(pill_right() - 132, 8, 132, 36);
@@ -1215,6 +1214,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else leave();
         return 0;
     case WM_DESTROY:
+        if (!out_here) stop_now();   /* eta-send would play on; out_close ends this PC's own sound */
         tidy_end();
         out_close();
         library_end();
