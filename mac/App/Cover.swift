@@ -19,11 +19,26 @@ enum Cover {
     nonisolated(unsafe) private static var stale: Set<String>? = []   // songs whose album has another cover since the start; nil: all
     static let changed = Notification.Name("ETACoverChanged")
 
+    /// The song that played last: its large cover stays on this Mac, and shows while its disk is away.
+    static func keep(_ song: URL?) async {
+        lock.withLock { last = song?.path }
+        guard let song, await Task.detached(operation: { sample(of: song, 700) != nil }).value else { return }   // away already: what is kept is its
+        let has = await large(song) != nil
+        await Task.detached { try? FileManager.default.removeItem(at: lastFile); if has, let f = sample(of: song, 700) { link(f.path, lastFile.path) } }.value
+    }
+    nonisolated(unsafe) private static var last: String?
+    private static var lastFile: URL { samples.appending(path: "last.jpg") }
+    private static func lastCover(_ url: URL, _ most: Int) async -> NSImage? {
+        guard lock.withLock({ last == url.path }) else { return nil }
+        return await Task.detached { access(url.path, F_OK) == 0 ? nil : small(CGImageSourceCreateWithURL(lastFile as CFURL, nil), most) }.value
+    }
+
     static func of(_ url: URL) async -> NSImage? {
         if let i = kept.object(forKey: url as NSURL) { return i === none ? nil : i }
         let i = await Task.detached(priority: .utility) { await here(url, sample(url), 160, 160, 0.8) { sample(url) } }.value
         if let i { kept.setObject(i, forKey: url as NSURL) }
         else if await Task.detached(operation: { FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) }).value { kept.setObject(none, forKey: url as NSURL) }   // not while its drive is away
+        if i == nil { return await lastCover(url, 160) }
         return i
     }
 
@@ -61,7 +76,8 @@ enum Cover {
 
     /// For the top of the window: sharp. `most`: up to 700.
     static func large(_ url: URL, _ most: Int = 700) async -> NSImage? {
-        await Task.detached(priority: .userInitiated) { await here(url, sample(of: url, 700), 700, most, 0.9) { sample(of: url, 700) } }.value
+        if let i = await Task.detached(priority: .userInitiated, operation: { await here(url, sample(of: url, 700), 700, most, 0.9) { sample(of: url, 700) } }).value { return i }
+        return await lastCover(url, most)
     }
     /// The covers in an album's folder, the first one goes before the others.
     static let names = ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg"]
