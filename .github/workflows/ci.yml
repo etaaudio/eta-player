@@ -116,6 +116,7 @@ jobs:
       - name: tests/mac.sh
         env: { GH_TOKEN: '${{ github.token }}' }   # to look up what the parts passed already
         run: |
+          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
           command -v flac >/dev/null || brew install flac
           sh tests/mac.sh
       - run: make -C mac app ARCH=arm64 OUT=build/arm64 && ditto -c -k --keepParent "mac/build/arm64/ETA Player.app" eta-player-mac.zip
@@ -141,6 +142,7 @@ jobs:
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
       - name: tests/mac.sh
         run: |
+          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
           command -v flac >/dev/null || brew install flac
           sh tests/mac.sh
       - id: report-sha   # a pull request's own commit, not GitHub's merge of it: packaging/mac-updates.sh looks there
