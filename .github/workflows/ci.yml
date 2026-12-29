@@ -88,7 +88,7 @@ jobs:
         windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/library.h windows/modes.h windows/release.h windows/util.h
         tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_*.c
 
-  no-mac:   # main requires the status "Mac", which macos-arm64, skipped here, would post
+  no-mac:   # main requires the status "Mac", which the job macOS, skipped here, would post
     needs: scope
     if: ${{ needs.scope.outputs.mac == 'false' && github.event.pull_request.head.repo.full_name == github.repository }}
     name: Nothing for a Mac
@@ -105,8 +105,9 @@ jobs:
     needs: scope
     # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again, for the other image.
     if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
-    name: macOS (x86_64)
-    # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: macos-arm64 runs the tests there.
+    name: macOS   # posts the status "Mac", which main requires
+    permissions: { contents: read, statuses: write }
+    # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: ci-apple-silicon.yml tests it when a Mac is free.
     runs-on: ${{ contains('1 3 5 7 9 11', github.run_attempt) && 'macos-15-intel' || 'macos-26-intel' }}
     timeout-minutes: 60
     env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # Liquid Glass needs the macOS 26 SDK
@@ -122,29 +123,6 @@ jobs:
       - run: make -C mac app ARCH=arm64 OUT=build/arm64 && ditto -c -k --keepParent "mac/build/arm64/ETA Player.app" eta-player-mac.zip
       - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
         with: { name: eta-player-mac, path: eta-player-mac.zip }
-
-  macos-arm64:
-    needs: [scope, macos]
-    # Without a pass on Intel it fails, on Linux: a skipped job would count as passed, and a Mac's time would be wasted.
-    if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
-    name: macOS (arm64)   # posts the status "Mac", which main requires
-    permissions: { contents: read, statuses: write }
-    runs-on: ${{ needs.macos.result == 'success' && 'macos-26' || 'ubuntu-latest' }}
-    timeout-minutes: 90
-    # One at a time, in turn: GitHub is short of arm64 Macs, and a job that waits for one takes up one of the organization's 5 Mac jobs.
-    concurrency: { group: "${{ needs.macos.result == 'success' && 'apple-silicon' || github.run_id }}", queue: max }
-    env: { ALL_TESTS: '1' }   # what the parts passed may have been on an Intel Mac
-    steps:
-      - if: needs.macos.result != 'success'
-        run: echo "::error::the job on the Intel Mac did not pass"; exit 1
-      - uses: actions/checkout@v5
-        if: success() || failure()   # report-sha looks at it
-        with: { submodules: recursive, ref: '${{ inputs.ref }}' }
-      - name: tests/mac.sh
-        run: |
-          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-          command -v flac >/dev/null || brew install flac
-          sh tests/mac.sh
       - id: report-sha   # a pull request's own commit, not GitHub's merge of it: packaging/mac-updates.sh looks there
         if: success() || failure()
         uses: etaaudio/eta-protocol/.github/actions/report-sha@841d5eb60d0fc4cb78f3d627754d752510b7bdb1
@@ -155,7 +133,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/statuses/${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state="$STATE" -f description="tests/mac.sh on GitHub's Macs, Intel and Apple Silicon (CI)" -q .id)
+          id=$(gh api "repos/$GITHUB_REPOSITORY/statuses/${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state="$STATE" -f description="tests/mac.sh on GitHub's Mac (CI)" -q .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: The Mac status is on the pull request's own commit
         if: steps.record.outputs.id && github.event_name == 'pull_request' && (success() || failure())
