@@ -383,11 +383,11 @@ static void look_through(int what)
     shelf *row = shelf_make(&K, is_gone, NULL);   /* as the window has it: albums put together may begin with another song */
     for (int i = 0; i < row->n && !stop && failed < 3; i++) {   /* their samples */
         uint8_t px[24 * 24 * 4];
-        const song *g = row->a[i].songs[0];
-        uint64_t by = beside(&all, g->path);
-        if (g->changed < 0 || sample_there(g->path, g->changed, by) || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-        cover_look(g->path, g->changed, by, px);
-        failed = sample_there(g->path, g->changed, by) ? 0 : failed + 1;
+        const album *g = &row->a[i];
+        uint64_t by = beside(&all, g->face);
+        if (g->dated < 0 || sample_there(g->face, g->dated, by) || GetFileAttributesW(wide(g->face, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
+        cover_look(g->face, g->dated, by, px);
+        failed = sample_there(g->face, g->dated, by) ? 0 : failed + 1;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, row->n); doing(t); shown = GetTickCount64(); }
     }
     shelf_free(row);
