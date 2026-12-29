@@ -16,6 +16,8 @@ import UniformTypeIdentifiers
         var doubt = ""              // why its cover may be wrong: only a hint
         var turn = 0                // one more with every new cover
         var known: Album?           // the same one in the library
+        var pictures: Int?          // without a cover: how many it has to choose from; nil: not counted yet
+        var first: String?          // the file of the likeliest one, which the grid shows faded
         var key: String { folder + "\n" + title.lowercased() }   // as Album.ID
         var name: String { title.isEmpty ? (folder as NSString).lastPathComponent : title }
     }
@@ -41,6 +43,7 @@ import UniformTypeIdentifiers
     @Published private var orders: [Order] = []         // those without an end yet; the first one is at work
     @Published private var saved: [Saved] = []          // the last one is undone first
     @Published private(set) var cut = false            // a change of before was cut off: Undo is offered
+    @Published private(set) var tour: CoverTour?        // Pick Covers
     var changed: ([String]) -> Void = { _ in }         // songs in these folders were written to
     var library: () -> [Album] = { [] }
 
@@ -48,6 +51,7 @@ import UniformTypeIdentifiers
     private var eng: MetaEngine?
     private var folder = "", coming: [Entry] = [], visit = 0, own = 0, had = 0, why = "", undone = 0, checked = false
     private var beside: String?                         // the folder that got the cover, as it couldn't go into the songs
+    private var counting: Task<Void, Never>?
 
     init(_ exe: URL) { self.exe = exe }
 
@@ -57,6 +61,9 @@ import UniformTypeIdentifiers
     var checking: Bool { orders.contains { $0.what == "check-art" } }
     var saving: Bool { orders.contains { $0.what.hasPrefix("use") || $0.what == "undo" } }
     var shown: Choice? { choices.first { $0.id == picked } }
+    /// Albums without a cover whose pictures aren't counted yet, and those that have some.
+    var uncounted: Int { albums.reduce(0) { $0 + (!$1.has && $1.pictures == nil ? 1 : 0) } }
+    var choosable: Int { albums.reduce(0) { $0 + (!$1.has && $1.pictures ?? 0 > 0 ? 1 : 0) } }
     var canUse: Bool { !saving && picked != nil && picked != present }
     /// The album whose cover Undo puts back: here only the open one.
     var undoes: Entry? { saved.last.flatMap { s in albums.first { $0.id == s.album } }.flatMap { a in open == nil || album?.id == a.id ? a : nil } }
@@ -73,6 +80,7 @@ import UniformTypeIdentifiers
     }
     func close() {
         eng?.end(); eng = nil
+        counting?.cancel(); tour = nil
         visit += 1
         orders = []; saved = []; cut = false; checked = false; albums = []; coming = []; choices = []; open = nil; inside = nil; note = ""; state = .off
     }
@@ -83,13 +91,13 @@ import UniformTypeIdentifiers
         open = at
         order("options", String(id))
         let b = albums[at], known = !b.artist.isEmpty && !b.title.isEmpty
-        if online, known { search(b.artist, b.title) }
+        if online, known { search(Self.query(b.artist), Self.query(b.title)) }
         Task { [visit] in
             var i = await onThread { AlbumInside.read(b.folder, artist: b.artist, title: b.title, shared: b.shared, kinds: LibrarySong.kinds) }
             guard visit == self.visit else { return }
             if b.title.isEmpty { i.others = others(i) }
             inside = i
-            if online, !known { search(i.artist, i.title) }
+            if online, !known { search(Self.query(i.artist), Self.query(i.title)) }
         }
     }
     /// Other titles for an album without one: its folder's name, and the albums by the same artist.
@@ -97,8 +105,19 @@ import UniformTypeIdentifiers
         let who = Self.plain(i.artist)
         let theirs = who.isEmpty ? [] : albums.filter { Self.plain($0.artist) == who }.map(\.title) + library().filter { Self.plain($0.artist) == who }.map(\.title)
         var seen: Set = ["", Self.plain(i.title)]
-        return Array((i.others + theirs).filter { seen.insert(Self.plain($0)).inserted }.prefix(6))
+        return Array((i.others + theirs).map(Self.query).filter { seen.insert(Self.plain($0)).inserted }.prefix(6))
     }
+    /// Pick Covers: one album without a cover after the other, those with the most pictures first. Those without any are left out.
+    func pickCovers() {
+        guard state == .ready, !saving, uncounted == 0 else { return }
+        tour = CoverTour(albums.filter { !$0.has }.map { (id: $0.id, pictures: $0.pictures ?? 0) })
+        step()
+    }
+    func skip() { guard !saving else { return }; tour?.skip(); step() }
+    func back() { guard !saving else { return }; tour?.back(); step() }
+    func endTour() { guard !saving else { return }; tour = nil; leave() }
+    private func step() { if let id = tour?.album { show(id) } else { leave() } }   // at the end: what was done
+
     func leave() {
         guard !saving else { return }
         away()
@@ -221,15 +240,20 @@ import UniformTypeIdentifiers
             coming = []
             let known = Dictionary(library().map { ($0.id, $0) }) { a, _ in a }
             for i in albums.indices { albums[i].known = known[albums[i].key] }
-            state = .ready
+            state = .ready; tour = nil
             order("check-art")   // from the disk alone
+            countPictures()
         case "check-art":   // an older ETA Meta doesn't know it: no marks then
             if failed == "stopped" { break }
             checked = true
             if open == nil { albums = albums.filter { !$0.doubt.isEmpty } + albums.filter { $0.doubt.isEmpty } }
         case "options", "options-online":
             guard here, !saving else { break }
-            if o.what == "options" { had = choices.count }   // a search may be waiting already
+            if o.what == "options" {
+                had = choices.count   // a search may be waiting already
+                if let open, !albums[open].has { albums[open].pictures = choices.filter { $0.kind == "disk" || $0.kind == "songs" }.count }   // as the engine counts
+                if tour != nil, picked == nil, choices.count == 1 { picked = choices[0].id }   // one click uses it
+            }
             if o.what == "options-online", failed.isEmpty, choices.count == had {
                 say(choices.reduce(0) { $0 + ($1.id < 0 ? 0 : 1) } < 24 ? "Nothing new was found online. Try another artist or title." : "You have 24 pictures, which is the limit. To start again, go back and click the album.")
             }
@@ -243,6 +267,7 @@ import UniformTypeIdentifiers
             new(at, true)
             let file = beside.map { FileManager.default.fileExists(atPath: $0 + "/cover.jpg") ? "cover.jpg" : "cover.png" }
             say(file.map { "Saved as \($0) in the album's folder. Other apps may still show the picture inside the songs." } ?? "Saved. This is the album's cover now.")
+            if tour != nil, o.album == album?.id { tour?.chose(o.album); step() }
         case "undo":
             cut = false
             // The engine wants to open the folder again now, and numbers the pictures anew. Those from the internet are gone: nobody is asked again by itself.
@@ -251,7 +276,7 @@ import UniformTypeIdentifiers
             guard failed.isEmpty else { say(Self.reason(why.isEmpty ? failed : why), bad: true); break }
             if saved.isEmpty, undone > 0 { Cover.forget(); changed([folder]); say("Undone. Your songs are as they were before."); break }
             guard let s = saved.popLast(), undone > 0, let at = albums.firstIndex(where: { $0.id == s.album }) else { say("There was nothing to undo."); break }
-            new(at, s.had); albums[at].doubt = s.doubt
+            new(at, s.had); albums[at].doubt = s.doubt; tour?.undone(s.album)
             say(s.had ? "The old cover is back." : "The album has no cover again, as before.")
         default: break
         }
@@ -275,6 +300,30 @@ import UniformTypeIdentifiers
          "not-moved": "The old cover couldn't be put back.",
          "not-shown": "That picture isn't there any more. Go back and click the album again."][r] ?? (r.contains(" ") ? "Nothing was changed. \(r)" : "It didn't work (\(r)).")   // some are sentences already
     }
+    /// How many pictures each album without a cover has, three at a time: from a NAS each takes a while. Only the names of files are read, and those of the same size.
+    private func countPictures() {
+        counting?.cancel()
+        let all = albums.map(\.folder), job: @Sendable (Int, String) async -> (Int, [String]) = { id, f in (id, await onThread { AlbumInside.pictures(f, among: all, kinds: LibrarySong.kinds) }) }
+        let bare = albums.filter { !$0.has }.map { ($0.id, $0.folder) }
+        counting = Task { [weak self] in
+            var left = bare[...]
+            await withTaskGroup(of: (Int, [String]).self) { g in
+                for _ in 0..<3 { if let a = left.popFirst() { g.addTask { await job(a.0, a.1) } } }
+                for await (id, files) in g {
+                    guard let self, !Task.isCancelled else { g.cancelAll(); return }
+                    if let at = self.albums.firstIndex(where: { $0.id == id }) {
+                        var b = self.albums[at]   // one change, not two: each draws the grid
+                        b.first = files.first
+                        if b.pictures == nil { b.pictures = files.count }
+                        self.albums[at] = b
+                    }
+                    if let a = left.popFirst() { g.addTask { await job(a.0, a.1) } }
+                }
+            }
+        }
+    }
+    /// What MusicBrainz is asked for (art_query.c): without disc numbers, formats, remaster and edition notes.
+    nonisolated static func query(_ s: String) -> String { var b = Array(s.utf8CString); art_query(&b); return String(cString: b) }
     nonisolated private static func size(_ w: Int?, _ h: Int?) -> String { w ?? 0 > 0 && h ?? 0 > 0 ? "\(w!) × \(h!)" : "" }
     private static func plain(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 }
@@ -297,11 +346,11 @@ struct ArtView<Folders: View>: View {
             all.opacity(a.open == nil ? 1 : 0).disabled(a.open != nil).accessibilityHidden(a.open != nil)
             if let album = a.album { page(album) }
         }
-        .onChange(of: a.open) { artist = a.album?.artist ?? ""; title = a.album?.title ?? "" }
+        .onChange(of: a.open) { artist = ArtPicker.query(a.album?.artist ?? ""); title = ArtPicker.query(a.album?.title ?? "") }
         .onChange(of: a.inside) {   // not over what the user has typed
             guard let i = a.inside else { return }
-            if artist.isEmpty { artist = i.artist }
-            if title.isEmpty { title = i.title }
+            if artist.isEmpty { artist = ArtPicker.query(i.artist) }
+            if title.isEmpty { title = ArtPicker.query(i.title) }
         }
     }
 
@@ -314,7 +363,7 @@ struct ArtView<Folders: View>: View {
     private var all: some View {
         Group {
             switch a.state {
-            case .ready: grid
+            case .ready: if let t = a.tour, t.album == nil { summary(t) } else { grid }
             case .reading: TidyMiddle { ProgressView().controlSize(.small); Text(a.count).foregroundStyle(.secondary).monospacedDigit() }
             case .ended: TidyMiddle { says; Button("Try Again") { a.start(folder) } }
             case .off: TidyMiddle { Text("Choose the folder with your music").foregroundStyle(.secondary) }
@@ -325,6 +374,7 @@ struct ArtView<Folders: View>: View {
             if a.state == .ready {
                 HStack(spacing: 12) {
                     Picker("Show", selection: $bare) { Text("All (\(a.albums.count))").tag(false); Text("No Cover (\(a.albums.reduce(0) { $0 + ($1.has ? 0 : 1) }))").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 6).modifier(Pilled())
+                    if a.tour == nil { pick }
                     Spacer(minLength: 0)
                     HStack(spacing: 8) { Image(systemName: "magnifyingglass").fontWeight(.semibold).accessibilityHidden(true); TextField("Search", text: $words, prompt: Text("Artist or album")).textFieldStyle(.plain) }.padding(.horizontal, 14).modifier(Pilled()).frame(maxWidth: 240)
                 }
@@ -343,6 +393,27 @@ struct ArtView<Folders: View>: View {
                 }
                 .sides()
             }
+        }
+    }
+    private var pick: some View {
+        let n = a.uncounted
+        return Button { a.pickCovers() } label: {
+            HStack(spacing: 6) {
+                if n > 0 { ProgressView().controlSize(.mini) } else { Image(systemName: "rectangle.stack").fontWeight(.semibold) }
+                Text(n > 0 ? "Counting Pictures…" : "Pick Covers (\(a.choosable))").monospacedDigit()
+            }
+            .foregroundStyle(scheme == .dark ? .white : .black)   // as Filled: glass makes .primary paler
+            .padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(n > 0 || a.choosable == 0 || a.saving)
+        .help(n > 0 ? "Counting the pictures of \(n) albums without a cover" : "One album without a cover after the other, those with the most pictures first")
+    }
+    private func summary(_ t: CoverTour) -> some View {
+        TidyMiddle {
+            Text("Pick Covers is done").font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("\(t.used.count) \(t.used.count == 1 ? "cover" : "covers") chosen, \(t.skipped) skipped.")
+            if t.none > 0 { Text("\(t.none) \(t.none == 1 ? "album" : "albums") without a cover \(t.none == 1 ? "has" : "have") no picture on this Mac, so \(t.none == 1 ? "it wasn't" : "they weren't") in Pick Covers.\(a.online ? " The magnifying glass on an album searches online." : "")").foregroundStyle(.secondary) }
+            HStack(spacing: 12) { Button("Previous") { a.back() }.buttonStyle(Filled()).disabled(t.ids.isEmpty || a.saving); Button("Done") { a.endTour() }.buttonStyle(Filled(main: true)).disabled(a.saving) }.padding(.top, 6)
         }
     }
     /// Where Tidy Up has its tick.
@@ -376,11 +447,15 @@ struct ArtView<Folders: View>: View {
             pictures.safeAreaInset(edge: .bottom, spacing: 0) { if a.online { online.padding(.trailing, 28).padding(.top, 8) } }
         }
         .bars {
-            Button { a.leave() } label: { Label("All Albums", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(a.saving)
+            if let t = a.tour { steps(t) } else {
+                Button { a.leave() } label: { Label("All Albums", systemImage: "chevron.left").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(a.saving)
+            }
         } foot: {
             Foot {
                 Button("Choose File…") { choose() }.buttonStyle(Filled()).disabled(a.saving).padding(.leading, -10)
-                if a.saving { ProgressView().controlSize(.small); Text("Saving…").font(.callout) } else { says }
+                if a.saving { ProgressView().controlSize(.small); Text("Saving…").font(.callout) }
+                else if a.note.isEmpty, a.tour != nil, a.choices.count == 1, a.picked != nil, a.present == nil { Text("The only picture on this Mac. Use This Cover takes it.").font(.callout) }
+                else { says }
                 Spacer(minLength: 0)
                 if a.undoes != nil { Button("Undo") { a.undo() }.buttonStyle(Filled()).disabled(a.saving) }
                 Button("Use This Cover") { a.use() }.buttonStyle(Filled(main: true)).disabled(!a.canUse)
@@ -390,12 +465,31 @@ struct ArtView<Folders: View>: View {
         .overlay { if over { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 3).padding(-8).allowsHitTesting(false) } }
         .onDrop(of: [.fileURL, .jpeg, .png], isTargeted: $over, perform: dropped)
     }
+    /// Pick Covers, at the top of an album.
+    private func steps(_ t: CoverTour) -> some View {
+        HStack(spacing: 12) {
+            Button { a.endTour() } label: { Label("End", systemImage: "xmark").padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule()) }.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(a.saving)
+                .help("Back to all albums. The covers chosen stay.")
+            VStack(alignment: .leading, spacing: 5) {
+                let n = t.album.flatMap { t.pictures[$0] } ?? 0
+                Text("Pick Covers: album \(t.at + 1) of \(t.ids.count), \(n) \(n == 1 ? "picture" : "pictures")").font(.callout.weight(.semibold)).monospacedDigit()
+                Done(part: Double(t.at) / Double(max(t.ids.count, 1))).frame(width: 220)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button("Previous") { a.back() }.buttonStyle(Filled()).disabled(t.at == 0 || a.saving)
+            Button("Skip") { a.skip() }.buttonStyle(Filled()).disabled(a.saving).help("Leaves this album without a cover for now")
+        }
+    }
     private func large(_ album: ArtPicker.Entry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ArtPicture(picture: a.shown?.picture, sign: 48).aspectRatio(1, contentMode: .fit).shadow(color: .black.opacity(0.35), radius: 14, y: 8).accessibilityHidden(true)
             Text(album.name).font(.title2.weight(.bold)).lineLimit(2).padding(.top, 8).layoutPriority(1)
             let by = album.artist.isEmpty ? a.inside?.artist ?? "" : album.artist
             if !by.isEmpty { Text(by).font(.title3).lineLimit(1).layoutPriority(1) }
+            // as it is on the disk, for the user to read the names themselves
+            Text(album.folder).font(.caption).foregroundStyle(.secondary).lineLimit(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .help("The album's folder. Select it to copy it.").accessibilityLabel("Folder: \(album.folder)")
             Text(a.picked == nil ? a.looking ? "Looking on this Mac…" : "No cover" : a.picked == a.present ? "The cover now" : "Not used yet").font(.headline).padding(.top, 4)
             if let c = a.shown { Text(from(c)).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle).help(c.from) }
             if !album.doubt.isEmpty, a.picked == a.present {
@@ -605,27 +699,38 @@ private struct Pip: View {
     }
 }
 
-/// An album among all: its cover is read when it comes into view.
+/// An album among all: its cover is read when it comes into view. Without one, the first picture it has to choose from shows faded, as nobody has chosen it yet.
 struct ArtCell: View {
     let album: ArtPicker.Entry, press: () -> Void
     @State private var picture: NSImage?
+    @State private var preview: NSImage?
+    private static let queue = CoverQueue()   // for previews, which can be large scans on a NAS
     static let kept: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 250; return c }()
 
     var body: some View {
         Button(action: press) {
             VStack(alignment: .leading, spacing: 2) {
                 Color.clear.aspectRatio(1, contentMode: .fit)
-                    .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Rectangle().fill(.quaternary); Image(systemName: "music.note").font(.system(size: 36)).foregroundStyle(.secondary) } }
+                    .overlay {
+                        if let picture { Image(nsImage: picture).resizable().scaledToFill() } else {
+                            Rectangle().fill(.quaternary)
+                            if !album.has, album.pictures ?? 0 > 0, let preview { Image(nsImage: preview).resizable().scaledToFill().opacity(0.45) }
+                            else { Image(systemName: "music.note").font(.system(size: 36)).foregroundStyle(.secondary) }
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(alignment: .topLeading) { if !album.doubt.isEmpty { Pip(text: "May be wrong", sign: "questionmark.circle") } }
+                    .overlay(alignment: .topLeading) {
+                        if !album.doubt.isEmpty { Pip(text: "May be wrong", sign: "questionmark.circle") }
+                        else if !album.has, let n = album.pictures, n > 0 { Pip(text: "\(n) \(n == 1 ? "picture" : "pictures")", sign: "photo.on.rectangle") }
+                    }
                 Text(album.name).font(.callout.weight(.medium)).lineLimit(1).padding(.top, 3)
                 Text(album.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel("\(album.name), \(album.artist)\(album.has ? "" : ", no cover")\(album.doubt.isEmpty ? "" : ", may be wrong")")
-        .task(id: album.turn) {
-            if !album.has { picture = nil; return }
+        .buttonStyle(.plain).accessibilityLabel("\(album.name), \(album.artist)\(album.has ? "" : ", no cover")\(!album.has && album.pictures ?? 0 > 0 ? ", \(album.pictures!) to choose from" : "")\(album.doubt.isEmpty ? "" : ", may be wrong")")
+        .task(id: Shows(turn: album.turn, has: album.has, first: album.first)) {
+            if !album.has { picture = nil; await look(); return }
             let a = album, k = a.key as NSString
             if let i = Self.kept.object(forKey: k) { picture = i; return }
             // The library's small one at once, unless it is of the cover before; then a sharper one.
@@ -637,6 +742,18 @@ struct ArtCell: View {
             if Task.isCancelled { return }
             Self.kept.setObject(i, forKey: k); picture = i
         }
+    }
+
+    private struct Shows: Equatable { let turn: Int, has: Bool, first: String? }
+    private func look() async {
+        guard let f = album.first else { preview = nil; return }
+        if let i = Self.kept.object(forKey: f as NSString) { preview = i; return }
+        let u = URL(fileURLWithPath: f)
+        guard (try? await Task.sleep(for: .seconds(0.1))) != nil, let place = await Self.queue.wait(u) else { return }   // not for those that rush by
+        let i = await onThread { Cover.small(CGImageSourceCreateWithURL(u as CFURL, nil), 320) }
+        Self.queue.done(place)
+        if let i { Self.kept.setObject(i, forKey: f as NSString) }
+        if !Task.isCancelled { preview = i }
     }
 
     /// A song of an album that isn't in the library, which Cover can ask for its picture.
