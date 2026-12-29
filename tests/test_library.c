@@ -462,6 +462,23 @@ static void test_release(void)
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
     r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
+#define SAYS(...) (w = rel_switch_says(__VA_ARGS__))
+    SAYS("", "", "", "", 0, 100); assert(!w.button && !w.note[0]);   /* no ODE on the card, or an eta-send that doesn't know */
+    SAYS("beta-os", "", "", "", 0, 100); assert(!w.button);   /* ODE itself runs */
+    SAYS("ode-os", "", "", "", 0, 100); assert(!strcmp(w.button, "Switch to ODE") && !w.note[0]);
+    SAYS("ode-os", "sending", "", "", 0, 100); assert(!w.button);   /* an update first */
+    SAYS("ode-os", "", "restarting", "", 0, 100); assert(!w.button && w.busy && !strncmp(w.note, "Switching to ODE", 16));
+    SAYS("ode-os", "", "failed", "x", 99, 100); assert(!w.button && w.busy);   /* just asked: that is still the one before */
+    SAYS("", "", "done", "", 50, 100); assert(!strcmp(w.note, "ODE is running.") && !w.red && !w.button);
+    SAYS("ode-os", "", "done", "", 0, 100); assert(!w.note[0] && w.button);   /* an older one, and back since */
+    SAYS("ode-os", "", "failed", "ODE didn't start. \316\262ETA OS is running again.", 50, 100); assert(!strcmp(w.note, "ODE didn't start. \316\262ETA OS is running again.") && w.red && w.button);
+    SAYS("", "", "failed", "ODE doesn't answer. Switch the receiver's power off and on: the old system comes back.", 50, 100);
+    assert(!strcmp(w.note, "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: \316\262ETA OS comes back, or ODE starts again.") && w.red);
+    SAYS("ode-os", "", "failed", "The receiver doesn't answer. Check its power and the network, then try again.", 50, 100); assert(strstr(w.note, "Check its power"));   /* it was never asked */
+#undef SAYS
+    static const char FIRST[] = "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System \342\206\222 \316\262ETA OS.";
+    assert(!strcmp(rel_switch_ask(false), FIRST) && !strncmp(rel_switch_ask(true), FIRST, sizeof FIRST - 1));
+    assert(!strcmp(rel_switch_ask(true) + sizeof FIRST - 1, "\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and \316\262ETA OS is back."));
     unsigned char front[196] = { 0 };
     assert(!rel_brings_other(front, sizeof front, sizeof front) && rel_brings_other(front, sizeof front, 180 + (16u << 20) + 1) && !rel_brings_other(front, sizeof front, 180 + (16u << 20)));
     memcpy(front + 180, "ETA-WITH-OTHER-1", 16);

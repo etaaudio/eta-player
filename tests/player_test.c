@@ -18,7 +18,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "";   /* heard: the commands; player and asks: what plays, and who wants to pair, for the status */
+static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "", ode[400] = "";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -39,7 +39,7 @@ static DWORD WINAPI eta_send(void *l)
         q[n ? n - 1 : 0] = 0;
         AcquireSRWLockExclusive(&lock);
         if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
-            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", dither, feed ? "6.0 700 280" : "off", asks, player);
+            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],%s\"player\":%s}\n", dither, feed ? "6.0 700 280" : "off", asks, ode, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
         else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; }
             if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
@@ -200,6 +200,31 @@ static void receiver(void)
     Sleep(300);   /* a second one would be there by now */
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0);
     check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
+    close_settings();
+}
+static void press_in_box(int id) { HWND h = box(); PostMessageW(h, WM_USER + 102, (WPARAM)id, 0); UNTIL(box() != h); }   /* TDM_CLICK_BUTTON */
+#define BETA "\"rx_system\":\"beta-os\",\"rx_version\":\"2.5.0\",\"rx_no_way_back\":true,\"update\":null,"
+static void switch_to_ode(void)
+{
+    #define ODE L"Switch to ODE"
+    says(ode, BETA "\"rx_other\":\"\",\"switch\":null,");
+    press(MAIN, L"Receiver"); UNTIL(there(MAIN, L"Close the settings")); Sleep(1500);   /* the status was read since */
+    check(!there(MAIN, ODE), "no Switch to ODE without ODE on the card");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":null,");
+    int from = nheard;
+    press(MAIN, ODE);
+    check(UNTIL(box()), "Switch to ODE asks first");
+    press_in_box(IDCANCEL); Sleep(300);
+    check(!asked(from, "rx switch"), "Not Now: nothing is asked of the receiver");
+    press(MAIN, ODE); UNTIL(box()); press_in_box(100);
+    check(UNTIL(asked(from, "rx switch ode-os")), "Switch to ODE: eta-send is told");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":{\"state\":\"restarting\",\"system\":\"ode-os\",\"error\":null},");
+    Sleep(2500);   /* longer than the button is away after a click by itself */
+    check(!there(MAIN, ODE), "it isn't offered again while the Pi restarts");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":{\"state\":\"failed\",\"system\":\"ode-os\",\"error\":\"ODE didn't start. \316\262ETA OS is running again.\"},");
+    check(UNTIL(there(MAIN, ODE)), "but again when \316\262ETA OS is back");
+    says(ode, "");
+    UNTIL(!there(MAIN, ODE));
     close_settings();
 }
 static void quick_clicks(void)
@@ -438,7 +463,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

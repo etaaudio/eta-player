@@ -74,3 +74,4 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
+| Switch to ODE, for a βETA OS receiver that has ODE on its card | yes | yes |
