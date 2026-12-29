@@ -94,13 +94,13 @@ bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
 LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
-void run_turn(char *cmd, LONG n);                   /* on this thread, when it is its turn, or not at all; cmd is freed */
+void run_turn(char *cmd, LONG n, double from);      /* on this thread, when it is its turn, or not at all; cmd is freed. from: where the song starts, in seconds */
 void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
 void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
-void run_now(char *cmd);                             /* on this thread; cmd is freed */
+bool run_now(char *cmd);                             /* on this thread; cmd is freed. False: it failed */
 void poll_start(void);
 
 /* ---- output.c ---- */
@@ -135,7 +135,7 @@ bool playable(const song *s);
 void decode_start(void);
 bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
-void play_files(const char *const *paths, int n, int start);
+void play_files(const char *const *paths, int n, int start, double from);   /* from: so many seconds into that one */
 int  decode_check(const wchar_t *from, const wchar_t *to);
 bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
@@ -150,7 +150,8 @@ void added_free(added *a);
 enum { ON_PLAYLIST = 1, ON_LIBRARY };
 void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
-void library_start(void);
+void library_start(bool editions);
+void library_editions(bool one);   /* all editions of an album as one, or each by itself */
 void library_end(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
 void library_add(const char *folder);
@@ -170,7 +171,9 @@ extern bool finding;
 void covers_news(news *n);
 void covers_doing(wchar_t *text);
 void covers_draw(view *v, box b, float below);       /* below: how much of its end the player covers */
-void covers_order(view *v, float x, float y, float right);   /* the switch for the order, in the bar */
+enum { ORDERS_WIDE = 408 };   /* the orders, 6 of 60 and 6 around them, and the button for editions, 8 beside them and 34 wide */
+extern bool editions;      /* all editions of an album are one */
+void covers_order(view *v, float x, float y, float right);   /* the switch for the order and the button for editions, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */

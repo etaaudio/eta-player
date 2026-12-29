@@ -46,9 +46,9 @@ static int eta_meta(void)
             char at[MAX_PATH];
             GetCurrentDirectoryA(sizeof at, at);
             for (char *c = at; *c; c++) if (*c == '\\') *c = '/';
-            printf("art\t1\tnone\t\tMiles\tBlue\t/Music/Blue\nart\t2\tnone\t\t\t\t%s/Music/" UNTAGGED "\nart\t3\tnone\t\tGlass Harbor\tTide Tables\t/Music/Tide Tables\n", at);
+            printf("art\t1\tnone\t\tOdalys\tBlue\t/Music/Blue\nart\t2\tnone\t\t\t\t%s/Music/" UNTAGGED "\nart\t3\tnone\t\tGlass Harbor\tTide Tables\t/Music/Tide Tables\n", at);
         }
-        if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tMiles\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
+        if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tOdalys\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
         printf("done\t%s\n", strcmp(l, "options-online") ? l : "options-online");   /* the player looks for this word in the file */
@@ -268,6 +268,29 @@ static void lost(void)   /* the mouse is taken away in the middle of a drag, as 
     place(L"Sort by Tempo", WM_LBUTTONDOWN, 0.5); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.2); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.6); LOST();
     check(UNTIL(still() == was), "nor the switch for the order");
 }
+static bool albums(const wchar_t *of)   /* " of 10": how many the slab says there are */
+{
+    thing t;
+    if (!see(MAIN, SLAB, &t)) return false;
+    IAccessible_Release(t.a);
+    const wchar_t *at = wcsstr(t.name, of);
+    return at && (!at[wcslen(of)] || at[wcslen(of)] == L',');
+}
+static void editions(void)   /* an album and its mono edition, by their folders' names */
+{
+    static const char *const DIRS[] = { "Music\\Nobody - Echo", "Music\\Nobody - Echo [Mono]" }, *const SONGS[] = { "One", "Two", "Three" };
+    char n[MAX_PATH];
+    for (int d = 0; d < 2; d++) {
+        CreateDirectoryA(DIRS[d], NULL);
+        for (int i = 0; i < 3; i++) { snprintf(n, sizeof n, "%s\\%s.wav", DIRS[d], SONGS[i]); silence(n); }
+    }
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(albums(L" of 10")), "two editions of an album are one");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 11")), "the button beside the orders shows each by itself");
+    press(MAIN, L"Editions as one album");
+    check(UNTIL(albums(L" of 10")), "and as one again");
+}
 static bool chosen(const wchar_t *name)
 {
     thing t;
@@ -315,11 +338,11 @@ static void moves(void)
 static void release_dates(void)
 {
     press(TIDY, L"Open Release Dates"); press(TIDY, L"Search Online"); press(TIDY, L"Save 2 Dates");
-    check(UNTIL(there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved")), "the date of an album is saved");
+    check(UNTIL(there(TIDY, L"Album 1, Odalys. Year now: 2009. First release: 1971, Saved")), "the date of an album is saved");
     UNTIL(can(L"Done"));
     press(TIDY, L"Album 1");
-    if (UNTIL(there(TIDY, L"Search Again")) && can(L"Search Again")) { press(TIDY, L"Search Again"); UNTIL(!there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved")); }
-    check(there(TIDY, L"Album 1, Miles. Year now: 2009. First release: 1971, Saved"), "what is saved stays as it is in the files");
+    if (UNTIL(there(TIDY, L"Search Again")) && can(L"Search Again")) { press(TIDY, L"Search Again"); UNTIL(!there(TIDY, L"Album 1, Odalys. Year now: 2009. First release: 1971, Saved")); }
+    check(there(TIDY, L"Album 1, Odalys. Year now: 2009. First release: 1971, Saved"), "what is saved stays as it is in the files");
     press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
 }
 static BOOL CALLBACK type(HWND h, LPARAM text) { return !IsWindowVisible(h) || !SendMessageW(h, WM_SETTEXT, 0, text); }
@@ -356,7 +379,7 @@ static void album_art(void)
     char p[MAX_PATH + 20];
     CreateDirectoryA("Music\\" UNTAGGED, NULL);
     silence("Music\\" UNTAGGED "\\01 Quiet Room.wav"); silence("Music\\" UNTAGGED "\\02 Paper Moons.wav");
-    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Miles"); press(TIDY, L"Choose File");
+    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Odalys"); press(TIDY, L"Choose File");
     snprintf(p, sizeof p, "%s\\cover.png", dir);
     UNTIL(box()); Sleep(500);
     bool is = UNTIL(typed(p));
@@ -367,8 +390,8 @@ static void album_art(void)
     check(UNTIL(there(TIDY, L"Undo")), "the user's own picture is used while the player still looks for others");
     check(UNTIL(can(L"Search Online")), "and then a search is still possible");
     press(TIDY, L"Undo"); UNTIL(!can(L"Undo")); UNTIL(can(L"Undo"));   /* it doesn't work, and the folder can't be opened before it does */
-    press(TIDY, L"Back"); press(TIDY, L"Blue, Miles"); Sleep(500);
-    check(there(TIDY, L"Blue, Miles") && !there(TIDY, L"Back"), "no album opens before the last change is undone");
+    press(TIDY, L"Back"); press(TIDY, L"Blue, Odalys"); Sleep(500);
+    check(there(TIDY, L"Blue, Odalys") && !there(TIDY, L"Back"), "no album opens before the last change is undone");
     press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
 }
 
@@ -395,7 +418,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

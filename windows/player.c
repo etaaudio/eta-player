@@ -32,6 +32,8 @@ static int cap_tracks, anchor_row = -1, key_row, queue[200], nqueue;   /* key_ro
 static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
 static double stopped_at = -9, stop_until;
 static bool awaited;   /* a song was asked for, and no status since says what became of it */
+static bool ours, heard;   /* what plays is from `queue`; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
+static struct { char *path; double at, saved; } place;   /* the last song that played, how far it was, and how far on the disk: Play goes on there */
 static int loading;
 static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
@@ -219,11 +221,39 @@ static void load(void)
     while (fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (l[0] && is_music(l)) put(unread(l)); }
     fclose(f);
 }
+static int place_row(void) { for (int i = 0; place.path && i < ntracks; i++) if (!strcmp(tracks[i]->path, place.path)) return i; return -1; }
+static void save_place(void)   /* %LOCALAPPDATA%\ETA\last.txt: seconds, a tab and the path, UTF-8. player.ini would lose names in other alphabets */
+{
+    wchar_t p[LONG_PATH], q[LONG_PATH];
+    FILE *f = place.path ? _wfopen(app_file(L"last.new", q), L"wb") : NULL;
+    if (!f) return;
+    bool ok = fprintf(f, "%.1f\t%s\r\n", place.at, place.path) > 0;
+    if (!fclose(f) && ok) MoveFileExW(q, app_file(L"last.txt", p), MOVEFILE_REPLACE_EXISTING);
+    place.saved = place.at;
+}
+static void load_place(void)
+{
+    wchar_t p[LONG_PATH];
+    char l[3 * LONG_PATH + 40], *t;
+    FILE *f = _wfopen(app_file(L"last.txt", p), L"rb");
+    if (!f) return;
+    if (fgets(l, sizeof l, f) && (t = strchr(l, '\t'))) { t[strcspn(t, "\r\n")] = 0; place.path = _strdup(t + 1); place.at = place.saved = strtod(l, NULL); stopped_row = place_row(); }
+    fclose(f);
+}
+static void keep_place(const char *path, double at_)
+{
+    bool same = place.path && !strcmp(place.path, path);
+    if (!same) { free(place.path); place.path = _strdup(path); }
+    place.at = place_keep(same, place.at, at_);
+    if (place_due(same, place.at, place.saved)) save_place();
+}
+static void on_player(const char *j);
+static void list_changed(void) { if (!playing && !awaited) on_player(NULL); redraw(); }   /* the last song, which shows while nothing plays, may have come or gone, or have its name and length now */
 void add_songs(song *const *s, int n)
 {
     for (int i = 0; i < n; i++) put(song_ref(s[i]));
     save();
-    redraw();
+    list_changed();
 }
 bool on_playlist(const song *s) { for (int i = 0; i < ntracks; i++) if (!strcmp(tracks[i]->path, s->path)) return true; return false; }
 
@@ -244,7 +274,7 @@ static void remove_rows(bool (*gone)(int row, const void *arg), const void *arg)
     ntracks = n;
     anchor_row = -1;
     if (some) save();
-    redraw();
+    list_changed();
 }
 static bool gone_picked(int r, const void *arg) { (void)arg; return picked[r]; }
 static bool gone_folder(int r, const void *arg) { return path_inside(tracks[r]->path, arg); }
@@ -252,6 +282,7 @@ static bool gone_folder(int r, const void *arg) { return path_inside(tracks[r]->
 void play_row(int row)
 {
     if (row < 0 || row >= ntracks) return;
+    if (row == now_row && playing && !awaited && ours && heard) { if (paused) run("play resume"); return; }   /* it plays already. Previous starts it again */
     if (!playable(tracks[row])) {
         wchar_t f[80];
         char l[60];
@@ -265,7 +296,7 @@ void play_row(int row)
     nqueue = n;
     awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
-    play_files(p, n, start);
+    play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
 }
 static void near_queue(int at_)   /* what plays and what comes next: their keys are heard while music plays */
 {
@@ -300,7 +331,6 @@ static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i])
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
 bool can_stop(void) { return playing || awaited || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
-static void on_player(const char *j);
 void stop_music(void)
 {
     if (!can_stop()) return;   /* it ended while the button was held down */
@@ -308,6 +338,7 @@ void stop_music(void)
     awaited = false;
     stopped_at = now_s(); stop_until = 0;
     run("play stop");
+    save_place();
     on_player(NULL);   /* at once, not with the next status: a click on Pause would play */
     redraw();
 }
@@ -355,7 +386,7 @@ static void read_here(added *a, bool last)
     }
     if (last) loading--;
     added_free(a);
-    redraw();
+    list_changed();
 }
 
 int pick_paths(int what, char ***out)
@@ -422,7 +453,7 @@ static void on_player(const char *j)
     playing = pl[0] == '{' && !stopping();
     int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
     jraw(pl, "track", t, sizeof t);
-    bool ours = idx >= 0 && idx < nqueue && (queue[idx] < 0 || !t[0] || plays_as(tracks[queue[idx]]->path, t));
+    ours = idx >= 0 && idx < nqueue && (queue[idx] < 0 || !t[0] || plays_as(tracks[queue[idx]]->path, t));
     if (ours) row = queue[idx];
     else if (playing) {   /* it played on while ETA Player was closed, or another program such as eta-tui plays: by the file's name */
         int many = 0;   /* 01.flac may be in several albums: then it isn't known */
@@ -433,6 +464,7 @@ static void on_player(const char *j)
     bool pausing = !strcmp(k, "pausing");   /* the receiver doesn't answer, and plays the songs it has stored */
     paused = pausing || !strcmp(k, "paused");
     bool runs = playing && !paused && strcmp(k, "loading");
+    heard = paused || out_here || !strcmp(jraw(j, "state", t, sizeof t), "STREAMING");
     if (row != now_row && row >= 0 && ours) {   /* decoded songs: what is kept moves along */
         const char *p[5];
         int n = 0;
@@ -440,18 +472,25 @@ static void on_player(const char *j)
         decode_want(p, n);
         near_queue(idx);
     }
+    if (!playing && now_row >= 0) {
+        if (j && queue_over(was_playing, 0, was_at, was_long)) { place.at = 0; save_place(); }   /* it played to its end, in any queue: 0. Before the next row starts, which may be the same file */
+        if (stopped_row < 0) stopped_row = now_row;   /* the bar goes on showing this song: Play means it */
+    }
     now_row = row;
-    position = playing ? jnum_or(pl, "position_s", 0) : 0;
+    int shown = playing ? row : place_row();   /* while nothing plays the last song shows, and where it goes on */
+    const song *s = shown >= 0 ? tracks[shown] : NULL;
+    position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
+    if (row >= 0 && strcmp(k, "loading")) keep_place(tracks[row]->path, position);
     if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
-    duration = playing ? jnum_or(pl, "duration_s", 0) : 0;
+    duration = playing ? jnum_or(pl, "duration_s", 0) : s ? s->seconds : 0;
     if (held >= 0 && !holding && now_s() > held_until) held = -1;
-    const song *s = row >= 0 ? tracks[row] : NULL;
     if (s) wide(s->title, now_title, N(now_title)); else if (playing) jstr(pl, "track", now_title, N(now_title)); else wcscpy(now_title, L"Not Playing");
     now_more[0] = 0;
     if (s) swprintf(now_more, N(now_more), L"%ls%ls%ls", W(s->artist), s->artist[0] && s->album[0] ? L" \u2014 " : L"", W(s->album));
     double dsd = jnum_or(pl, "dsd_rate", 0), rate = jnum_or(pl, "rate", 0);
     now_quality[0] = 0;
     if (skip_shows(&skipped, utf8(jstr(pl, "error", w, N(w)), t, sizeof t), idx)) swprintf(now_quality, N(now_quality), L"%ls", w);
+    else if (!playing && s) wcscpy(now_quality, L"Stopped");
     else if (pausing) wcscpy(now_quality, L"Pausing\u2026");
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
@@ -689,7 +728,7 @@ static void bar(view *v)
     float places[3] = { 0 };
     for (int i = 0; i < 3; i++) if (ids[i] != P_ADD || !browsing) places[i] = x -= 38;
     search_right = x - 2;
-    float edge = fminf(198 + 366, x - 46), l = search_place(search_right, edge);
+    float edge = fminf(198 + ORDERS_WIDE, x - 46), l = search_place(search_right, edge);
     round_box(v, at(l, 8, ends - l, 36), 18, fg(0.09f));   /* one glass for all of them; the open field grows in it */
     for (int i = 0; i < 3; i++) {
         if (ids[i] == P_ADD && browsing) continue;
@@ -1214,6 +1253,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else leave();
         return 0;
     case WM_DESTROY:
+        save_place();
         if (!out_here) stop_now();   /* eta-send would play on; out_close ends this PC's own sound */
         tidy_end();
         out_close();
@@ -1253,10 +1293,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     colours();
     art = setting(L"art", 1);
     browsing = setting(L"library", 0);
+    editions = setting(L"editions", 1);
     sort_by = (order)setting(L"order", BY_TEMPO);
     if (sort_by < BY_COLOUR || sort_by > BY_DATE) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
+    load_place();
     out_start();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);
@@ -1270,7 +1312,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     if (!tray_start || !tray_wanted()) ShowWindow(h, shown);
     decode_start();
     keys_start();
-    library_start();
+    library_start(editions);
     poll_start();
     if (ntracks) { loading++; read_list(tracks, ntracks); }
     MSG m;
