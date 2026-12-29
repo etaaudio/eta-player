@@ -3,7 +3,7 @@ name: CI, Apple Silicon
 # ci.yml's Mac is an Intel one, which can't run Apple Silicon programs: here one does, if GitHub has a Mac for it within 10 minutes.
 # main doesn't require it. If no Mac comes, the run is cancelled, and that says nothing about the change.
 on:
-  push: { branches: [main, 'release/*'], paths: &paths ['**', '!**.md', '!windows/**', windows/convert.h, windows/device.h, windows/dsd.h, windows/lossy.h] }
+  push: { branches: [main, 'release/*'], paths: &paths ['**', '!**.md', '!windows/**', windows/convert.h, windows/device.h, windows/dsd.h, windows/lossy.h, '!eta-upnp/**'] }
   pull_request: { paths: *paths }
   workflow_dispatch:
 
