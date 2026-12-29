@@ -36,6 +36,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
 | The last song goes on where it was, after Stop, closing and a restart, another output or the radio (Mac); from its start only if it ended or can't be wound | yes | yes |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop and Up Next; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
