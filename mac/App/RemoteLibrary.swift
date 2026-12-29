@@ -39,7 +39,31 @@ import SwiftUI
         }
     }
 
-    func gone(_ w: ObjectIdentifier) { has[w] = nil; busy[w] = nil }
+    private var showing: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// All pictures of the album that this folder is part of, one after the other. A phone looks at one album at a time; without one it stops looking.
+    func pictures(_ id: String?, _ w: Wire<Press>) {
+        let me = ObjectIdentifier(w)
+        showing[me]?.cancel(); showing[me] = nil
+        guard let id else { return }
+        guard let library, let part = album(id) else { return w.send(News(art: AlbumPicture(album: id))) }
+        let path = part.songs[0].path, a = library.albums.first { $0.songs.contains { $0.path == path } } ?? part
+        let songs = a.songs.map(\.url), folders = Set(library.parts.flatMap { $0.songs.map(\.folder) })
+        showing[me] = Task {
+            func send(_ all: [Art]) async {
+                for x in all {
+                    let d = await onThread { x.image().flatMap(Remote.jpeg) }
+                    if Task.isCancelled { return }
+                    if let d { w.send(News(art: AlbumPicture(album: id, name: x.name, data: d))) }
+                }
+            }
+            let files = await onThread { Art.files(songs, taken: Art.taken(folders)) }
+            await send(files)
+            await send(Art.inside(songs, files: files))
+            if !Task.isCancelled { w.send(News(art: AlbumPicture(album: id))) }
+        }
+    }
+
+    func gone(_ w: ObjectIdentifier) { has[w] = nil; busy[w] = nil; showing[w]?.cancel(); showing[w] = nil }
 
     /// Every second, and when a phone asks.
     func tell(_ wires: [Wire<Press>]) {

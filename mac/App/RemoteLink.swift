@@ -53,6 +53,7 @@ struct Playing: Codable, Equatable {
     var cover = ""        // names the picture; it comes by itself, once
     var song: String?     // which of `songs`
     var toETA: Bool?      // Music's sound goes elsewhere, and could go to ETA
+    var live: Bool?       // a radio station: it has no length, and no place in it
 }
 /// A playlist of the Music app; `all`: the whole library.
 struct MusicList: Codable, Equatable, Identifiable { var id: String, name: String, all: Bool }
@@ -81,6 +82,20 @@ struct Now: Codable, Equatable {
     }
 }
 
+/// What the phone can choose besides the music. Sent whole when it changes; an older ETA Player never sends it.
+struct Room: Codable, Equatable {
+    var outputs: [Receiver] = []   // the ETA receiver, whose ID is empty, then the Mac's own
+    var dsp: [Effect] = [], all = false   // the rows of the DSP window that do something, and its switch All
+    var stations: [Station] = []   // the user's own
+
+    struct Effect: Codable, Equatable, Identifiable { var id: String, name: String, about: String, value: String, on: Bool, now: String?, choices: [Choice] }   // now: which of the choices
+    struct Choice: Codable, Equatable, Identifiable { var id: String, name: String }
+    struct Station: Codable, Equatable, Identifiable { var id: String, name: String, place: String, on: Bool }
+}
+
+/// One of the pictures of an album, which come one after the other. Without a name: that was the last one.
+struct AlbumPicture: Codable, Equatable { var album: String, name: String?, data: Data? }
+
 /// Mac to phone. Each line carries what changed.
 struct News: Codable {
     var now: Now?, songs: [Song]?
@@ -89,6 +104,7 @@ struct News: Codable {
     var library: Data?, version: String? // see Shelved
     var lists: [MusicList]?              // the Music app's; empty: it is closed, or doesn't let us
     var list: String?, tracks: [Song]?   // the songs of one of them
+    var room: Room?, art: AlbumPicture?
 }
 
 /// The library as it travels: its songs and what their covers look like, packed. The phone keeps it, and says at the next connection which one it has.
@@ -123,13 +139,14 @@ extension Shelf {
     }
 }
 
-/// Phone to Mac. This list is all a phone can do: no pairing, updates, settings or files.
+/// Phone to Mac. This list is all a phone can do: no pairing, updates, files, or settings but those of the sound.
 struct Press: Codable {
-    enum Key: String, Codable { case play, pause, stop, volume, remove, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
+    enum Key: String, Codable { case play, pause, stop, volume, remove, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta, output, effect, station, art }
     var key: Key, source = Source.files
     var at: Double?, id: String?
     var songs: [Int]?   // of the album `id`, to add to the playlist; none: all of them
     var song: String?   // with `pick`: this one of the Music app's list `id`, at place `at`
+    var value: String?  // with `effect`: which of its choices; for the ID "all": on or off
 }
 
 /// A connection that carries lines of JSON.
