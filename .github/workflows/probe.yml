@@ -37,7 +37,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: echo "m26=${{ needs.m26.result }} cancelled=${{ cancelled() }}"
+      - run: echo "m26=${{ needs.m26.result }}"
   after-not-cancelled:
     needs: m26
     if: ${{ !cancelled() }}
