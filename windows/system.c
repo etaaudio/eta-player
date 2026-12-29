@@ -138,7 +138,7 @@ static bool busy;
 rel_rx rx_new;   /* the receiver's row: the window's thread only */
 
 /* One request. Returns the status code, 0 with *why when there was no answer. Into *out, or the file f with its checksum; or only where it leads (to). */
-static int fetch(const wchar_t *host, const wchar_t *path, char **out, size_t most, HANDLE f, uint8_t sum[32], wchar_t *to, const wchar_t **why)
+int web_get(const wchar_t *host, const wchar_t *path, char **out, size_t most, HANDLE f, uint8_t sum[32], wchar_t *to, const wchar_t **why)
 {
     int code = 0;
     DWORD c = 0, n = sizeof c;
@@ -205,20 +205,20 @@ static DWORD WINAPI newest(void *arg)
     wchar_t to[600] = L"", path[300];
     char *feed = NULL, *sums = NULL, *api = NULL, latest[80] = "";
     swprintf(path, N(path), L"/%hs/releases/latest", a->repo);
-    int c = fetch(HOST, path, NULL, 0, NULL, NULL, to, &why);
+    int c = web_get(HOST, path, NULL, 0, NULL, NULL, to, &why);
     wchar_t *tag = wcsstr(to, L"/releases/tag/v");
     if (!c || (c != 404 && (c < 300 || c > 399))) { refused(a, c, why); goto done; }
     if (tag) utf8(tag + 15, latest, 40);
     swprintf(path, N(path), L"/%hs/releases.atom", a->repo);
-    if ((c = fetch(HOST, path, &feed, 4 << 20, NULL, NULL, NULL, &why)) != 200) { refused(a, c, why); goto done; }
+    if ((c = web_get(HOST, path, &feed, 4 << 20, NULL, NULL, NULL, &why)) != 200) { refused(a, c, why); goto done; }
     if (!rel_pick(latest, feed, a->running, a->version, &a->test)) goto done;
     swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, a->version);
-    c = fetch(HOST, path, &sums, 1 << 20, NULL, NULL, NULL, &why);
+    c = web_get(HOST, path, &sums, 1 << 20, NULL, NULL, NULL, &why);
     if (a->rx) a->nothing = c == 404 || (c == 200 && !rel_sum(sums, NULL, a->sum, a->name));
     else a->nothing = c == 404 || (c == 200 && !rel_setup(sums, a->version, has_driver(), a->sum, a->name));
     if (c == 404 && a->rx) {   /* a release without SHA256SUMS */
         swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, a->version);
-        c = fetch(L"api.github.com", path, &api, 4 << 20, NULL, NULL, NULL, &why);
+        c = web_get(L"api.github.com", path, &api, 4 << 20, NULL, NULL, NULL, &why);
         a->nothing = c == 404 || (c == 200 && !rel_described(api, a->sum, a->name));
     }
     if (c != 200 && c != 404) refused(a, c, why);
@@ -260,7 +260,7 @@ static DWORD WINAPI get(void *arg)
     HANDLE f = n && CreateDirectoryW(dir, NULL) ? CreateFileW(a->file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) : INVALID_HANDLE_VALUE;
     if (f == INVALID_HANDLE_VALUE) { wcscpy(a->error, L"Couldn't save the file on this PC."); goto done; }
     swprintf(path, N(path), L"/%hs/releases/download/v%hs/%hs", a->repo, a->version, a->name);
-    int c = fetch(HOST, path, NULL, MOST, f, sum, NULL, &why);
+    int c = web_get(HOST, path, NULL, MOST, f, sum, NULL, &why);
     CloseHandle(f);
     if (c != 200) { if (c) swprintf(a->error, N(a->error), L"Couldn't download the file (GitHub error %d). Try again later.", c); else wcscpy(a->error, why); }
     else {

@@ -3,9 +3,10 @@
 #include "convert.h"
 #include "modes.h"
 #include "release.h"
+#include "../bae/controls.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP, R_BAE, R_BAE_GET, R_BAE_ON, R_BAE_SET, R_BAE_FILE, R_BAE_NOFILE, R_BAE_PASTE, R_BAE_COPY };   /* R_BAE_SET: arg is the place in bae/controls.h */
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -461,14 +462,21 @@ static void cross_set(int f)   /* as out_feed */
 static int out_dsd(void) { return conv_is_dsd((uint32_t)out_rate()) ? out_rate() : 0; }
 static bool modes_on(void)
 {
-    if (out_here) return crossed() || (setting(L"convert", 1) && out_dsd());
+    if (out_here) return crossed() || tone_on() || (setting(L"convert", 1) && out_dsd());
     return crossed() || word_of(&dither) == 1 || word_of(&dsd) > 0;
 }
 static void modes_set(bool on)   /* off, what was chosen is kept for the next time */
 {
-    if (crossed() != on) cross_set(on ? abs(out_feed()) : -abs(out_feed()));
+    wchar_t key[220];
+    int bae = 0;   /* 1: this turned it off, 2: and there was no crossfeed with it, which then stays off too */
     if (out_here) {
-        wchar_t key[220];
+        swprintf(key, N(key), L"modes bae %ls", out_id);
+        bae = on ? setting(key, 0) : tone_on() ? crossed() ? 1 : 2 : 0;
+        set_setting(key, on ? 0 : bae);
+        if (bae) { if (on) converts(); tone_switch(on); }
+    }
+    if (crossed() != on && !(on && bae == 2)) cross_set(on ? abs(out_feed()) : -abs(out_feed()));
+    if (out_here) {
         swprintf(key, N(key), L"modes dsd %ls", out_id);
         int r = on ? setting(key, 0) : out_dsd();
         if (!on) set_setting(key, r);
@@ -488,13 +496,15 @@ bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); 
 bool sound_on(void) { return sound_can() && modes_on(); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
 /* What a slider changed goes out at most every 50 ms, and at the end. */
-static bool unsent;
+static bool unsent, tone_unsent;
+static bool tone_runs(void);
 static double sent_at;
 static void feed_send(bool all)
 {
-    if (!unsent || (!all && now_s() - sent_at < 0.05)) return;
-    unsent = false; sent_at = now_s();
-    if (crossed()) run("%s", out_feed_words());
+    if (!(unsent || tone_unsent) || (!all && now_s() - sent_at < 0.05)) return;
+    if (unsent && crossed()) run("%s", out_feed_words());
+    if (tone_unsent && out_here && tone_runs()) run("play bae");
+    unsent = tone_unsent = false; sent_at = now_s();
 }
 enum { KNOBS = 5 };
 static const struct { const wchar_t *name; int id, from, to, step; glyph kind; } KNOB[KNOBS] = {   /* as out_feed_value; amount: more to the right */
@@ -511,13 +521,14 @@ static void knob_set(int i, int to)
     unsent = true;
 }
 static float kinds_x, kinds_w;
+static void tone_slide(int i, float x);
 static const struct { const wchar_t *name; glyph kind; } FEEDS[] = { { L"Off", G_OFF }, { L"Low", G_LOW }, { L"Medium", G_MEDIUM }, { L"Strong", G_STRONG }, { L"Custom", G_CUSTOM }, { L"Resistor", G_RESISTOR } };
 static int kind_shown(void) { return crossed() ? abs(out_feed()) : 0; }
 /* Off keeps the mode for the next time; any other turns crossfeed on. */
 static void kind_set(int kind) { cross_set(kind ? kind : -abs(out_feed())); }
 static void sound_drag(pane *p, int id, float x)
 {
-    (void)p;
+    if (id == R_BAE_SET) tone_slide(p->v.down_arg, x);
     for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) knob_set(i, KNOB[i].from + (int)lroundf((x - knobs[i].x - 10) / (knobs[i].w - 20) * (float)(KNOB[i].to - KNOB[i].from)));
     if (id == R_CROSSKIND && kinds_w > 0) { int k = (int)floorf((x - kinds_x) / kinds_w); k = (int)FEEDS[k < 0 ? 0 : k > 5 ? 5 : k].kind; if (k != kind_shown()) kind_set(k); }
 }
@@ -546,6 +557,13 @@ static void lens(view *v, float x, float y, float r)   /* clear in the middle, t
     glow(v, x, y + 0.62f * r, 0.6f * r, 0.26f * r, (D2D1_GRADIENT_STOP[]){ { 0, grey(1, dark ? 0.3f : 0.9f) }, { 1, grey(1, 0) } }, 2);
     edge_light(v, at(x - r, y - r, 2 * r, 2 * r), r, dark ? 0.8f : 1);
 }
+static void slide(view *v, float x, float w, float kx, float m, ink c)   /* a slider's line up to its knob at kx, and that */
+{
+    round_box(v, at(x, m - 3, w, 6), 3, fg(0.16f));
+    round_box(v, at(x, m - 3, kx - x, 6), 3, c);
+    shadow(v, at(kx - 10, m - 8, 20, 16), 8, 3, 1, 0.2f);
+    round_box(v, at(kx - 10, m - 8, 20, 16), 8, grey(1, 1));
+}
 static float knob_row(view *v, float x, float y, float w, int i, ink tint)
 {
     static const wchar_t *const OHMS[] = { L"0.1 \u03a9", L"1 \u03a9", L"10 \u03a9", L"100 \u03a9", L"1 k\u03a9", L"10 k\u03a9", L"100 k\u03a9", L"1 M\u03a9" };
@@ -558,10 +576,7 @@ static float knob_row(view *v, float x, float y, float w, int i, ink tint)
     text(v, at(l.x, y, l.w, 20), says, 14, SEMIBOLD, RIGHT, fg(1));
     float kx = l.x + 10 + (l.w - 20) * fminf(fmaxf((float)(is - KNOB[i].from) / (float)(KNOB[i].to - KNOB[i].from), 0), 1), m = l.y + 10;
     spot_add(v, l, KNOB[i].id, 0, ROLE_SLIDER, F(L"%ls: %ls", KNOB[i].name, says));
-    round_box(v, at(l.x, m - 3, l.w, 6), 3, fg(0.16f));
-    round_box(v, at(l.x, m - 3, kx - l.x, 6), 3, i == 2 && is > 630 ? orange() : tint);   /* later than any head makes it */
-    shadow(v, at(kx - 10, m - 8, 20, 16), 8, 3, 1, 0.2f);
-    round_box(v, at(kx - 10, m - 8, 20, 16), 8, grey(1, 1));
+    slide(v, l.x, l.w, kx, m, i == 2 && is > 630 ? orange() : tint);   /* later than any head makes it */
     return y + 50;
 }
 /* Every effect, one row each, as on the Mac (DSPWindow): its name, what it does, and what it does now or its menu. A new effect is one more row. */
@@ -588,6 +603,120 @@ static void all_switch(view *v, float right, float y)   /* the same as a double-
     text(v, at(right - w, y, tw, 20), L"All", 14, REGULAR, LEFT, fg(can ? 1 : 0.4f));
     switch_box(v, right - 34, y, on);
 }
+/* BAE's own part of the window, for this PC's outputs. bae/controls.h says what there is, in which order, and what hides. */
+static bool bae_open_;
+static float bae_x, bae_w;   /* its sliders, all alike */
+static bool tone_stopped(void) { char pl[2048], s[12]; jsub(here_j, "player", pl, sizeof pl); return !strcmp(jraw(pl, "bae", s, sizeof s), "failed"); }   /* the player turned it off: it gave something that is no sound */
+static bool tone_runs(void) { return tone_on() && !tone_stopped(); }
+static void tone_change(int i, double to)
+{
+    bae_settings s = tone_get(), was = s;
+    bae_put(&s, bae_control_at(i), to);
+    if (!memcmp(&s, &was, sizeof s)) return;
+    tone_put(&s);
+    tone_unsent = true;
+}
+static void tone_step(int i, int by)   /* an arrow key */
+{
+    const bae_control *c = bae_control_at(i);
+    bae_settings s = tone_get();
+    double is = bae_get(&s, c), to = is + by * c->step;
+    if (c->kind == BAE_HZ) { double far_ = bae_from_place(c, bae_place(c, is) + 0.02 * by); if (fabs(far_ - is) > c->step) to = far_; }
+    tone_change(i, to);
+}
+static void tone_choose(int i)
+{
+    enum { MOST = 16 };
+    const bae_control *c = bae_control_at(i);
+    bae_settings s = tone_get();
+    wchar_t w[MOST][40];
+    const wchar_t *items[MOST];
+    char u[80];
+    int ids[MOST], n = 0, is = (int)bae_get(&s, c);
+    for (; n < MOST && bae_word(c, n, u, sizeof u); n++) { items[n] = wide(u, w[n], 40); ids[n] = n == is ? -n - 1 : n + 1; }
+    int r = menu(win, items, ids, n);
+    if (r) tone_change(i, r - 1);
+}
+static float tone_row(view *v, float x, float y, float w, const wchar_t *name, const wchar_t *says, int id, int arg)   /* a menu, or something to press */
+{
+    spot_add(v, at(x, y, w, 30), id, arg, ROLE_BUTTON, says[0] ? F(L"%ls: %ls", name, says) : name);
+    if (is_hot(v, id, arg)) round_box(v, at(x - 6, y, w + 12, 30), 8, fg(0.06f));
+    text(v, at(x, y, says[0] ? 150 : w, 30), name, 14, REGULAR, LEFT, fg(1));
+    if (says[0]) { text(v, at(x + 150, y, w - 168, 30), says, 14, REGULAR, RIGHT, fg(1)); icon(v, x + w - 6, y + 16, 0xE70D, 9, fg(0.6f)); }
+    return y + 32;
+}
+static float tone_check(view *v, float x, float y, float w, const wchar_t *name, bool on, int id, int arg)
+{
+    spot_add(v, at(x, y, w, 30), id, arg, ROLE_CHECK, name)->on = on;
+    text(v, at(x, y, w - 44, 30), name, 14, SEMIBOLD, LEFT, fg(1));
+    switch_box(v, x + w - 34, y + 5, on);
+    return y + 34;
+}
+static float tone_slider(view *v, float x, float y, float w, int i, const bae_settings *s, ink tint)
+{
+    const bae_control *c = bae_control_at(i);
+    char u[60];
+    const wchar_t *name = W(c->name), *says = W(bae_says(s, c, u, sizeof u));
+    float kx = x + 10 + (w - 20) * (float)bae_place(c, bae_get(s, c)), m = y + 30;
+    bae_x = x; bae_w = w;
+    text(v, at(x, y, w, 20), name, 14, REGULAR, LEFT, fg(1));
+    text(v, at(x, y, w, 20), says, 14, SEMIBOLD, RIGHT, fg(1));
+    spot_add(v, at(x, y + 20, w, 20), R_BAE_SET, i, ROLE_SLIDER, F(L"%ls, %ls: %ls", W(c->group), name, says));
+    slide(v, x, w, kx, m, tint);
+    return y + 48;
+}
+static float tone_section(view *v, float x, float y, float w, ink tint)
+{
+    const wchar_t *file = tone_response();
+    const bae_control *c;
+    const char *group = "";
+    bool on = tone_runs();
+    bae_settings s = tone_get();
+    y = tone_check(v, x, y, w, L"BAE", on, R_BAE_ON, 0);
+    y = warn(v, x, y, w, L"Start with the volume low: BAE can be loud.", orange(), true) + 4;
+    if (tone_there() == TONE_OLD) y = tone_row(v, x, y, w, L"Update BAE", L"", R_BAE_GET, 0);
+    if (!on) return y + 10;
+    for (int i = 0; (c = bae_control_at(i)); i++) {
+        if (strcmp(group, c->group)) {
+            group = c->group;
+            y += 8;
+            fill(v, at(x, y, w, 1), fg(0.14f));
+            y += 8;
+            if (c->kind == BAE_SWITCH) y = tone_check(v, x, y, w, W(c->name), bae_get(&s, c) != 0, R_BAE_SET, i);
+            else { text(v, at(x, y, w, 26), W(group), 14, SEMIBOLD, LEFT, fg(1)); y += 32; }
+            if (c->at == BAE_AT(conv_on) && s.conv_on) {
+                y = tone_row(v, x, y, w, L"Impulse Response", file[0] ? file : L"Choose\u2026", R_BAE_FILE, 0);
+                if (file[0]) y = tone_row(v, x, y, w, L"Remove Impulse Response", L"", R_BAE_NOFILE, 0);
+            }
+            if (c->kind == BAE_SWITCH) continue;
+        }
+        if (!bae_shown(&s, i)) continue;
+        char u[60];
+        if (c->kind >= BAE_SLIDER) { y = tone_slider(v, x, y, w, i, &s, tint); continue; }
+        if (c->kind == BAE_SWITCH) { y = tone_check(v, x, y, w, W(c->name), bae_get(&s, c) != 0, R_BAE_SET, i); continue; }
+        y = tone_row(v, x, y, w, W(c->name), W(bae_says(&s, c, u, sizeof u)), R_BAE_SET, i);
+    }
+    y += 8;
+    fill(v, at(x, y, w, 1), fg(0.14f));
+    text(v, at(x, y + 8, w, 26), L"Presets", 14, SEMIBOLD, LEFT, fg(1));
+    y = tone_row(v, x, y + 40, w, L"Paste Preset Link", L"", R_BAE_PASTE, 0);
+    y = tone_row(v, x, y, w, L"Copy Preset Link", L"", R_BAE_COPY, 0);
+    return y + 10;
+}
+static float tone_line(view *v, float x, float y, float w)   /* its row among the effects */
+{
+    static const wchar_t *const SAYS[] = { [TONE_UNKNOWN] = L"\u2026", [TONE_LOOKING] = L"\u2026", [TONE_NONE] = L"Get BAE\u2026", [TONE_GETTING] = L"Downloading\u2026" };
+    tone_is is = tone_there();
+    bool there = is >= TONE_OLD, wrong;
+    const wchar_t *t = tone_told(&wrong);
+    y = effect_row(v, x, y, w, 0xE9E9, L"BAE", there ? L"BAE's tone controls" : L"BAE's tone controls, a free download", !there ? SAYS[is] : !tone_on() ? L"Off" : tone_stopped() ? L"Stopped" : L"On", there ? R_BAE : is == TONE_NONE ? R_BAE_GET : 0, true);
+    return t[0] ? warn(v, x + 36, y, w - 36, t, wrong ? orange() : fg(0.6f), false) + 4 : y;
+}
+static void tone_slide(int i, float x)
+{
+    const bae_control *c = bae_control_at(i);
+    if (c && c->kind >= BAE_SLIDER && bae_w > 20) tone_change(i, bae_from_place(c, fminf(fmaxf((x - bae_x - 10) / (bae_w - 20), 0), 1)));
+}
 static float effects(view *v, float x, float y, float w)
 {
     int r = out_rate(), shown = kind_shown();
@@ -599,6 +728,7 @@ static float effects(view *v, float x, float y, float w)
     y += 28;
     y = effect_row(v, x, y, w, 0xE7F6, L"Crossfeed", L"Brings the two sides of headphones together", sound_can() ? feed : L"Off", 0, true);
     if (out_here) {
+        y = tone_line(v, x, y, w);
         y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Added by itself while ETA changes the sound", conv ? L"Automatic" : L"Off", 0, true);
         y = effect_row(v, x, y, w, 0xE767, L"Volume", L"Below 100 %, turned down here", conv ? F(L"%d %%", setting(L"volume", 100)) : L"Off", 0, true);
         y = effect_row(v, x, y, w, 0xE9D9, L"Sample Rate", L"One rate, or DSD, for every song", out_dsd() ? F(L"DSD%d", r) : r > 1000 ? F(L"%g kHz", r / 1000.0) : L"Automatic", 0, true);
@@ -615,16 +745,17 @@ static float sound_draw(pane *p)
     static glide_x lens_at;
     bool on = sound_can() && crossed();
     int kind = abs(out_feed()), shown = 0;
-    float x = 14, in = v->w - 28, y = 14;
+    float x = 14, in = v->w - 28, y = 14 - (p->scroll = fmaxf(fminf(p->scroll, p->tall - v->h_), 0));   /* as the menus */
     ink tint = calm(0);
     for (int i = 0; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == kind_shown()) shown = i;
     feed_send(false);
     lights(v);
     y = effects(v, x, y, in);
+    if (out_here && bae_open_ && tone_there() >= TONE_OLD) y = tone_section(v, x, y, in, tint);
     if (!sound_can()) {
         text(v, at(x, y, in, 20), L"Crossfeed", 15, SEMIBOLD, LEFT, fg(1));
         y += 26;
-        return y + para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.7f)) + 14;
+        return y + para(v, x, y, in, up ? L"ETA's background service is an older version without crossfeed. Update ETA to use it with a receiver." : L"ETA's background service isn't running, so a receiver's crossfeed can't be set.", 13, REGULAR, LEFT, 6, fg(0.7f)) + 14 + p->scroll;
     }
 
     float w = kinds_w = (in - 6) / N(FEEDS), wide_ = fminf(36, w - 12);
@@ -656,10 +787,21 @@ static float sound_draw(pane *p)
         for (int i = 0; i < n; i++) knob_row(v, x + 12, y + 12 + 50 * (float)i, in - 24, from + i, tint);
         y += 24 + 50 * (float)n - 10;
     }
-    return y + 14;
+    y += 14 + p->scroll;
+    if (y > v->h_ + 1) round_box(v, at(v->w - 6, 4 + (v->h_ - 8) * p->scroll / y, 3, (v->h_ - 8) * v->h_ / y), 1.5f, fg(0.3f));   /* there is more */
+    return y;
 }
 static void sound_press(pane *p, int id, int arg) { panel_click(&p->v, id, arg); }
-static void sound_key(pane *p, WPARAM k) { tab_key(&p->v, k); }
+static void sound_key(pane *p, WPARAM k)
+{
+    view *v = &p->v;
+    tab_key(v, k);
+    if (k == VK_NEXT || k == VK_PRIOR) p->scroll += (k == VK_NEXT ? 1 : -1) * (v->h_ - 60);
+    if (k == VK_TAB) for (int i = 0; i < v->nspots; i++) {   /* it may be out of sight */
+        const spot *s = &v->spots[i];
+        if (s->id == v->focus_id && s->arg == v->focus_arg) p->scroll += fminf(s->b.y - 14, 0) + fmaxf(s->b.y + s->b.h + 14 - v->h_, 0);
+    }
+}
 void sound_show(float right, float top, float room)
 {
     float k = (float)GetDpiForWindow(win) / 96, wide_ = fmaxf(300, fminf(480, 2 * (room - 580) + 52));   /* the drawing grows with it, and all of it stays above the player; 580: all but the drawing */
@@ -1141,6 +1283,19 @@ void panel_click(view *v, int id, int arg)
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSSKIND: kind_set(arg); break;
     case R_ALL: sound_switch(); break;
+    case R_BAE: bae_open_ = !bae_open_; break;
+    case R_BAE_GET: tone_download(); break;
+    case R_BAE_ON: { bool on = !tone_runs(); wchar_t key[220]; swprintf(key, N(key), L"modes bae %ls", out_id); set_setting(key, 0); if (on) converts(); tone_switch(on); break; }   /* chosen here: DSP's double-click has nothing of it to bring back */
+    case R_BAE_SET: {
+        const bae_control *c = bae_control_at(arg);
+        bae_settings s = tone_get();
+        if (c && c->kind == BAE_SWITCH) tone_change(arg, bae_get(&s, c) == 0); else if (c && c->kind == BAE_CHOICE) tone_choose(arg);
+        break;
+    }
+    case R_BAE_FILE: { char **f = NULL; if (pane_pick(PICK_RESPONSE, &f)) { tone_set_response(f[0]); free(f[0]); tone_unsent = true; } free(f); break; }
+    case R_BAE_NOFILE: tone_set_response(NULL); tone_unsent = true; break;
+    case R_BAE_PASTE: tone_paste(); break;
+    case R_BAE_COPY: tone_copy(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
@@ -1202,7 +1357,8 @@ bool panel_popup(void) { bool was = pop != 0; pop = 0; if (was) redraw(); return
 bool panel_wheel(float x, float y, float notches) { if (!panel_open || !in_box(whole, x, y)) return false; if (!pop) scroll -= notches * 60; redraw(); return true; }
 bool panel_key(view *v, int id, int arg, int by)
 {
-    (void)v; (void)arg;
+    (void)v;
+    if (id == R_BAE_SET) { tone_step(arg, by); return true; }
     for (int i = 0; i < KNOBS; i++) if (id == KNOB[i].id) { knob_set(i, out_feed_value(i) + by * KNOB[i].step); return true; }
     if (id == R_VOLUME) { set_volume(setting(L"volume", 100) + 5 * by); redraw(); return true; }
     if (id != R_SIZE || nsizes < 2) return false;

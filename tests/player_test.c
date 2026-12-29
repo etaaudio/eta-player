@@ -226,6 +226,7 @@ static void quick_clicks(void)
     from = nheard;
     press(MENU, L"All");
     check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off") && !ticked(MENU, L"All")), "and off again");
+    check(!there(MENU, L"BAE"), "BAE is only for this PC's own outputs, not for a receiver");
     static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];

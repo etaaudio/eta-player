@@ -400,9 +400,10 @@ int pick_paths(int what, char ***out)
     IFileOpenDialog_GetOptions(d, &o);
     IFileOpenDialog_SetOptions(d, o | (what >= PICK_PICTURE ? 0 : FOS_ALLOWMULTISELECT) | FOS_FORCEFILESYSTEM | (folders ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (what == PICK_PICTURE) IFileOpenDialog_SetFileTypes(d, 1, (&(COMDLG_FILTERSPEC){ L"Pictures", L"*.jpg;*.jpeg;*.png" }));
+    else if (what == PICK_RESPONSE) IFileOpenDialog_SetFileTypes(d, 1, (&(COMDLG_FILTERSPEC){ L"Impulse responses", L"*.wav;*.wave" }));
     else if (!folders) IFileOpenDialog_SetFileTypes(d, 2, ((COMDLG_FILTERSPEC[]){ { L"Music", L"*.flac;*.wav;*.wave;*.aif;*.aiff;*.aifc;*.dsf;*.dff;*.m4a;*.mp3;*.aac;*.wma" }, { L"All files", L"*.*" } }));
-    IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : what == PICK_PICTURE ? L"Choose a cover" : L"Add music");
-    if (SUCCEEDED(IFileOpenDialog_Show(d, what >= PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
+    IFileOpenDialog_SetTitle(d, folders ? L"Add a folder of music" : what == PICK_PICTURE ? L"Choose a cover" : what == PICK_RESPONSE ? L"Choose an impulse response" : L"Add music");
+    if (SUCCEEDED(IFileOpenDialog_Show(d, what == PICK_RESPONSE ? GetActiveWindow() : what >= PICK_PICTURE ? tidy_win : win)) && SUCCEEDED(IFileOpenDialog_GetResults(d, &all)) && SUCCEEDED(IShellItemArray_GetCount(all, &n)) && n && (*out = calloc(n, sizeof(char *))))
         for (DWORD i = 0; i < n; i++) {
             IShellItem *it;
             wchar_t *p;
@@ -495,10 +496,10 @@ static void on_player(const char *j)
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
-        bool cross = jbool(pl, "crossfeed");
-        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
+        bool cross = jbool(pl, "crossfeed"), tone = !strcmp(jraw(pl, "bae", k, sizeof k), "on");
+        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = F(L"%ls%ls", cross ? L"Crossfeed \u00b7 " : L"", tone ? L"BAE \u00b7 " : L"");
         if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, (int)jnum_or(pl, "to_dsd", 0));
-        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross || tone) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
@@ -1218,6 +1219,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_SHELF: covers_news((news *)lp); redraw(); return 0;
     case WM_APP_DOING: covers_doing((wchar_t *)lp); redraw(); return 0;
     case WM_APP_RELEASE: update_answer(lp); redraw(); return 0;
+    case WM_APP_BAE: tone_news(lp); redraw(); return 0;
     case WM_APP_OUTS: if (!pane_open()) panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
     case WM_APP_RATES: if (!pane_open()) panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:

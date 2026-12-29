@@ -28,6 +28,7 @@ static void place(pane *p, float need)
     int w = (int)ceilf(p->w * k), h = (int)ceilf(need * k), x = p->at.x, y = p->at.y;
     GetMonitorInfoW(MonitorFromPoint(p->at, MONITOR_DEFAULTTONEAREST), &m);
     RECT r = m.rcWork;
+    if (p->lives) { int below = r.bottom - y, least = (int)(700 * k); h = min(h, max(below, least)); }   /* a long one scrolls, and doesn't move up while it grows */
     if (h > r.bottom - r.top) h = r.bottom - r.top;
     if (p->middle && p->tall > 0 && GetWindowRect(p->v.h, &o)) { x = o.left; y = o.top; }   /* what is at its top stays under the pointer */
     else if (p->middle && GetWindowRect(p->owner, &o)) { x = (o.left + o.right - w) / 2; y = (o.top + o.bottom - h) / 2; }
@@ -36,6 +37,14 @@ static void place(pane *p, float need)
     y = y + h > r.bottom ? r.bottom - h : y; y = y < r.top ? r.top : y;
     SetWindowPos(p->v.h, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
     p->tall = need;
+}
+int pane_pick(int what, char ***out)   /* pick_paths over the one on top, which stays */
+{
+    pane *p = front;
+    if (p) { p->asks = true; ReleaseCapture(); }
+    int n = pick_paths(what, out);
+    if (p) { p->asks = false; if (GetForegroundWindow() != p->v.h) pane_close(p, 0); }
+    return n;
 }
 bool pane_open(void) { return front; }   /* a second click on a slow list, or something else meanwhile: no menu on top of it */
 static bool is_pane(HWND h) { for (pane *p = front; p; p = p->under) if (p->v.h == h) return true; return false; }
@@ -63,7 +72,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER: InvalidateRect(h, NULL, FALSE); return 0;   /* what eta-send says, and a knob on its way */
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE) SetCapture(h);   /* a click beside it closes it, and does nothing else */
-        else if (!is_pane((HWND)lp)) pane_close(p, 0);
+        else if (!is_pane((HWND)lp) && !p->asks) pane_close(p, 0);
         return 0;
     case WM_MOUSEMOVE: {
         s = in ? spot_at(v, x, y) : NULL;

@@ -7,12 +7,13 @@
 #include "draw.h"
 #include "library.h"
 #include "util.h"
+#include "../bae/bae_ffi.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <wchar.h>
 
-enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE, WM_APP_RATES };
+enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE, WM_APP_RATES, WM_APP_BAE };
 /* What can be clicked: each part has its own hundred. */
 enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300, ID_TIDY = 400 };
 enum { PRESS, MOVE, RELEASE };
@@ -63,7 +64,7 @@ void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
 void to_covers(void);                                /* from the playlist or an open album */
 void show_artist(const char *name);
-enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
+enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY, PICK_RESPONSE };   /* PICTURE and TIDY are for the Tidy Up window, RESPONSE for the DSP window */
 int  pick_paths(int what, char ***out);              /* asks the user */
 void message(const wchar_t *text);
 int  setting(const wchar_t *name, int otherwise);   /* kept in player.ini */
@@ -126,6 +127,23 @@ int  out_ask(int ms, const char *cmd, char *out, size_t cap);   /* as ask_within
 void out_close(void);
 int  out_process(const wchar_t *id);                 /* what eta-player --play-here does */
 bool out_is_asio(const wchar_t *id);
+
+/* ---- bae.c: the BAE add-on. All but tone_there, tone_download and tone_told: for this PC's output out_id ---- */
+typedef enum { TONE_UNKNOWN, TONE_LOOKING, TONE_NONE, TONE_GETTING, TONE_OLD, TONE_THERE } tone_is;   /* OLD: it works, and there is a newer one */
+tone_is tone_there(void);                            /* looks on a thread the first time; WM_APP_BAE when it knows */
+void tone_download(void);
+const wchar_t *tone_told(bool *wrong);               /* L"": nothing to say */
+bae_settings tone_get(void);
+void tone_put(const bae_settings *s);                /* `play bae` tells the player */
+bool tone_on(void);
+void tone_switch(bool on);
+const wchar_t *tone_response(void);                  /* the file's name; L"": none */
+void tone_set_response(const char *from);
+void tone_copy(void);                                /* a preset link, to the clipboard and from it */
+void tone_paste(void);
+char *tone_words(void);                              /* the command for all of it, on any thread; to free */
+void tone_heard(const char *j);                      /* the player's answer to that, on any thread */
+void tone_news(LPARAM lp);
 
 /* ---- decode.c ---- */
 bool is_mf(const char *path);                        /* decoded by Windows */
@@ -239,6 +257,7 @@ bool tidy_close(void);                               /* the same, but asks first
 void tidy_press(int id, int arg);
 
 /* ---- system.c ---- */
+int web_get(const wchar_t *host, const wchar_t *path, char **out, size_t most, HANDLE f, uint8_t sum[32], wchar_t *to, const wchar_t **why);   /* on a thread. HTTP's status, or 0 and why; into f, with its SHA-256, or *out. to: only where it leads */
 void keys_start(void);
 void keys_tell(void);
 void keys_again(void);                               /* the playing song has another cover */
@@ -264,6 +283,7 @@ struct pane {
     HWND owner;
     POINT at;                                        /* its corner, on the screen; or in the */
     bool floor;                                      /* on the window's colour: nothing shines through */
+    bool asks;                                       /* a dialog of its own is over it: it stays */
     bool middle, lives;                              /* middle of its owner; lives: drawn again and again */
     const wchar_t *name;
     float w, scroll, tall;
@@ -281,5 +301,6 @@ int  pane_run(pane *p);                              /* until pane_close, whose 
 void pane_close(pane *p, int result);
 int  menu_at(HWND h, POINT p, const wchar_t *const *items, const int *ids, int n);
 bool pane_open(void);
+int  pane_pick(int what, char ***out);
 
 #endif

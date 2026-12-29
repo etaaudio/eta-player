@@ -768,29 +768,40 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     static char all[8192];
     EnterCriticalSection(&one);
     bool status = !strcmp(cmd, "status"), had = child != NULL;
-    if (!child && !strncmp(cmd, "play files ", 11) && !launch()) {
+    bool bae = !strcmp(cmd, "play bae");   /* what is set is added here, as for the volume */
+    char *tone = NULL;
+    if (bae && !(cmd = tone = tone_words())) { snprintf(out, cap, "{\"ok\":false,\"error\":\"no memory\"}"); LeaveCriticalSection(&one); return 0; }
+    if (!child && (!strncmp(cmd, "play files ", 11) || (!strncmp(cmd, "play bae ", 9) && strcmp(cmd + 9, "off"))) && !launch()) {
         snprintf(out, cap, "{\"ok\":false,\"error\":\"ETA Player couldn't start playing. Quit ETA Player, then open it again.\"}");
+        free(tone);
         LeaveCriticalSection(&one);
         return 0;
     }
     char turn_to[40];
     if (!strcmp(cmd, "play volume")) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); cmd = turn_to; }   /* each command has its own thread: the one that comes last says what is set by then */
-    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play dsd ", 9) || !strncmp(cmd, "play feed ", 10) || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
+    if (!child && (!strncmp(cmd, "play convert ", 13) || !strncmp(cmd, "play volume ", 12) || !strncmp(cmd, "play only ", 10) || !strncmp(cmd, "play dsd ", 9) || !strncmp(cmd, "play feed ", 10) || bae || !strncmp(cmd, "play modulator ", 15) || !strncmp(cmd, "play album-queue ", 17) || !strcmp(cmd, "play stop"))) had = true;   /* it hears of it when it starts */
     if (child && !had && setting(L"volume", 100) < 100) { snprintf(turn_to, sizeof turn_to, "play volume %d", setting(L"volume", 100)); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"convert", 1)) talk(10000, "play convert on", all, sizeof all);   /* it is new. If it is gone, the next line notices */
     if (child && !had && out_rate()) { snprintf(turn_to, sizeof turn_to, "play only %d", out_rate()); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && out_dop()) talk(10000, "play dsd dop", all, sizeof all);
     if (child && !had && out_feed() > 0) talk(10000, out_feed_words(), all, sizeof all);
+    if (child && !had && !bae) {
+        char *w = tone_words();
+        if (w && strcmp(w, "play bae off") && talk(10000, w, all, sizeof all)) tone_heard(all);
+        free(w);
+    }
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
     if (child && !had && !setting(L"album queue", 1)) talk(10000, "play album-queue off", all, sizeof all);
     if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */
-    else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
+    else if (child && !talk(had && strncmp(cmd, "play bae ", 9) ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the device isn't responding. Unplug it and plug it in again. Then press play.");
     if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
     if (child) snprintf(out, cap, "%s", all);
     else if (status) snprintf(out, cap, "{\"ok\":true,\"trouble\":\"%s\",\"trouble_at\":%lu,\"player\":null}", lost, lost[0] ? lost_at : 0ul);
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
     if (child && !strcmp(cmd, "play stop")) { let_go(); snprintf(out, cap, "{\"ok\":true}"); }   /* also when the last song has just ended */
+    if (bae) { if (child) tone_heard(all); snprintf(out, cap, "{\"ok\":true}"); }   /* what is wrong shows in its row */
+    free(tone);
     LeaveCriticalSection(&one);
     return 0;
 }
