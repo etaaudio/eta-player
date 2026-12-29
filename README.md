@@ -14,6 +14,7 @@
 - **DSP in the top bar:** a sine wave that opens one window with every effect, and an **All** switch on the Mac and on Windows.
 - **Four play modes:** Quick, Everyday, Smooth and Stored, which sends whole songs ahead.
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
+- **A small player** on Windows.
 
 ## DSP
 
