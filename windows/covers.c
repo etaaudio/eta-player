@@ -319,14 +319,13 @@ static ink shine(const album *a)
     static uint64_t of;
     static glide g;
     uint64_t now = 0;
-    const song *s = a->songs[0];
-    if (strcmp(id, a->id) || changed != s->changed) { anew = !strcmp(id, a->id); snprintf(id, sizeof id, "%s", a->id); changed = s->changed; is = g.set = false; since = 0; }
-    if (is && cover_is(s->path, s->changed, &now) && now != of) { is = false; anew = true; }
+    if (strcmp(id, a->id) || changed != a->dated) { anew = !strcmp(id, a->id); snprintf(id, sizeof id, "%s", a->id); changed = a->dated; is = g.set = false; since = 0; }
+    if (is && cover_is(a->face, a->dated, &now) && now != of) { is = false; anew = true; }
     if (!is) {
         main = a->l.known && !anew ? a->l.hue : 2;
-        is = cover_second(s->path, s->changed, &main, second, &two);
+        is = cover_second(a->face, a->dated, &main, second, &two);
         if (!is) { since = now_s(); return grey(0, 0); }
-        cover_is(s->path, s->changed, &of);
+        cover_is(a->face, a->dated, &of);
     }
     ink f = floor_of(ground);
     float c[3], back[3] = { f.r, f.g, f.b }, there = still ? 1 : (float)fmin((now_s() - since) / 0.25, 1);
@@ -357,7 +356,7 @@ static void ask_ahead(void)
 {
     int m = (int)floor(where + ahead + 0.5);
     bool none;
-    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->songs[0]->path, row[shown[i]]->songs[0]->changed, false, &none);
+    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->face, row[shown[i]]->dated, false, &none);
     go_on();   /* the sharp ones once it rests */
 }
 
@@ -366,10 +365,9 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
 {
     float c = (float)fmin(fmax(d, -1), 1), size = side * (1 - 0.16f * fabsf(c)), x = mx + side * (c * 0.68f + ((float)d - c) * 0.24f);
     float tilt = still ? 0 : c * 62 * 3.14159265f / 180, refl = size * 0.22f;
-    const song *s = a->songs[0];
     bool none;
-    picture *p = cover(s->path, s->changed, fabs(d) < 2.5 && !rushing, &none);
-    if (!p && fabs(d) < 2.5 && !rushing) p = cover(s->path, s->changed, false, &none);
+    picture *p = cover(a->face, a->dated, fabs(d) < 2.5 && !rushing, &none);
+    if (!p && fabs(d) < 2.5 && !rushing) p = cover(a->face, a->dated, false, &none);
     bool plays = a == playing_album();
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
@@ -612,7 +610,7 @@ static void page(view *v, const album *a, box b, float below)
     float y = b.y - page_at, x = 28 + 262, w = b.w - x - 28;
     if (y + 262 > b.y) {
         shadow(v, at(28, y + 16, 230, 230), 0, 14, 8, 0.35f);
-        cover_box(v, a->songs[0]->path, a->songs[0]->changed, at(28, y + 16, 230, 230));
+        cover_box(v, a->face, a->dated, at(28, y + 16, 230, 230));
         spot_add(v, at(28, y + 16, 230, 230), C_KEEP, 0, ROLE_AREA, L"");
         const wchar_t *t = W(a->title);
         float th = para(NULL, 0, 0, w, t, 28, BOLD, LEFT, 2, fg(1)), q = y + (262 - th - 4 - 34 - 42 - 36) / 2;
@@ -930,7 +928,7 @@ static void find_row(view *v, int i, box b)
     const wchar_t *more = one ? F(L"%ls \u00b7 %ls", W(a->songs[h->one]->artist), W(a->title)) : h->n < a->n ? F(L"%ls \u00b7 %d of %d songs", W(a->artist), h->n, a->n) : F(L"%ls \u00b7 %d song%ls", W(a->artist), a->n, a->n == 1 ? L"" : L"s");
     wcscpy(spot_add(v, at(b.x, b.y, b.w - 44, b.h), B_HIT, i, ROLE_BUTTON, F(L"%ls, %ls", name, more))->tip, L"Show in the Library");
     if (is_hot(v, B_HIT, i)) round_box(v, at(b.x, b.y, b.w - 44, b.h), 8, fg(0.07f));
-    cover_box(v, a->songs[0]->path, a->songs[0]->changed, at(b.x + 4, b.y + 5, 40, 40));
+    cover_box(v, a->face, a->dated, at(b.x + 4, b.y + 5, 40, 40));
     text(v, at(b.x + 56, b.y + 5, b.w - 104, 20), name, 14, REGULAR, LEFT, fg(1));
     text(v, at(b.x + 56, b.y + 25, b.w - 104, 18), more, 13, REGULAR, LEFT, fg(0.6f));
     box p = at(b.x + b.w - 38, b.y + 10, 30, 30);
