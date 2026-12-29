@@ -9,7 +9,7 @@ test=mac/build/addon_test d=$(mktemp -d)
 search=$(security list-keychains -d user | xargs)   # codesign finds an identity only in a keychain on this list
 # shellcheck disable=SC2086
 trap 'security list-keychains -d user -s $search; for k in old new other; do security delete-keychain "$d/$k.keychain-db" 2>/dev/null || true; done; rm -rf "$d"' EXIT
-for k in old new other; do   # as packaging/mac-sign.sh finds ETA's: all of them are called "ETA Audio"
+for k in old new other; do   # all of them are called "ETA Audio"
     /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ETA Audio" \
         -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning -keyout "$d/key" -out "$d/$k.pem" 2>/dev/null
     /usr/bin/openssl pkcs12 -export -inkey "$d/key" -in "$d/$k.pem" -passout pass:throwaway -out "$d/id.p12"
@@ -29,6 +29,11 @@ says() {   # says <what is wanted> <signed with> <certificates that count...>
     echo "ok   signed with the $by one, of $# known: $got"
 }
 old=$(sha1 old) new=$(sha1 new)
+# packaging/mac-sign.sh: with the keychain in ETA's place, it signs with the one certificate it is told, and with no other of the same name
+H=$d/home; e="$H/Library/Application Support/eta-signing"; mkdir -p "$e"
+cp "$d/old.keychain-db" "$e/eta.keychain-db"; echo throwaway >"$e/password"
+cp "$test" "$d/made"; HOME=$H ETA_CERT=$(sha1 new) sh packaging/mac-sign.sh "$d/made" 2>/dev/null
+says "not taken" made "$old" "$new"
 says "taken" old "$old"
 says "not taken" new "$old"      # a player from before the change
 says "taken" old "$old" "$new"   # the version in between

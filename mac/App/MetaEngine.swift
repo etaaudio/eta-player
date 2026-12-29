@@ -38,10 +38,10 @@ import Security
         old = true
         return "The live search add-on needs an update. Please reopen this window."
     }
-    /// ETA's certificates, by their SHA-1, as codesign's requirements name them. Any of them will do: when ETA changes to a new one, a version that
-    /// knows both comes first, still signed with the old one. The old one goes once no add-on signed with it is in use.
+    /// ETA's certificates, by their SHA-1, as codesign's requirements name them: an add-on signed with any of them is taken.
+    /// Everything is signed with the new one. The old one only keeps add-ons working that people have already, and goes on 31 March 2027.
     nonisolated static let certificates = [
-        "2aad830c710154a9e1be31294442915d6d60380d",   // ETA Audio: every version up to 2.7
+        "2aad830c710154a9e1be31294442915d6d60380d",   // ETA Audio, until 31 March 2027
         "48a4735c8131177a6f307f8d9c975eee827bbfd6",   // ETA Audio 2026: the one in GitHub's secrets, packaging/check-certificate.sh
     ]
     nonisolated static func signed(by certificates: [String]) -> String { certificates.map { "certificate leaf = H\"\($0)\"" }.joined(separator: " or ") }
