@@ -38,14 +38,24 @@ import Security
         old = true
         return "The live search add-on needs an update. Please reopen this window."
     }
+    /// ETA's certificates, by their SHA-1, as codesign's requirements name them: an add-on signed with any of them is taken.
+    /// Everything is signed with the new one. The old one only keeps add-ons working that people have already, and goes on 31 March 2027.
+    nonisolated static let certificates = [
+        "2aad830c710154a9e1be31294442915d6d60380d",   // ETA Audio, until 31 March 2027
+        "48a4735c8131177a6f307f8d9c975eee827bbfd6",   // ETA Audio 2026: the one in GitHub's secrets, packaging/check-certificate.sh
+    ]
+    nonisolated static func signed(by certificates: [String]) -> String { certificates.map { "certificate leaf = H\"\($0)\"" }.joined(separator: " or ") }
     /// Only one that has live search, and only from ETA: it runs with the player's permission to read the music.
-    nonisolated static func usable(_ exe: URL, by who: String = "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"") -> URL? {
-        var code: SecStaticCode?, rule: SecRequirement?
-        guard knows("options-online", exe), FileManager.default.isExecutableFile(atPath: exe.path),
-              SecStaticCodeCreateWithPath(exe as CFURL, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(who as CFString, [], &rule) == errSecSuccess, let rule,
-              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), rule) == errSecSuccess else { return nil }
+    nonisolated static func usable(_ exe: URL, by who: String = signed(by: certificates)) -> URL? {
+        guard knows("options-online", exe), FileManager.default.isExecutableFile(atPath: exe.path), trusted(exe, by: who) else { return nil }
         return exe
+    }
+    /// Whether a program has that signature, ETA's unless told another: for every add-on, as each runs with the player's permission to read the music.
+    nonisolated static func trusted(_ exe: URL, by who: String = signed(by: certificates)) -> Bool {
+        var code: SecStaticCode?, rule: SecRequirement?
+        guard SecStaticCodeCreateWithPath(exe as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(who as CFString, [], &rule) == errSecSuccess, let rule else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate), rule) == errSecSuccess
     }
     /// Whether an ETA Meta knows both lists of To Be Sorted.
     nonisolated static func sorts(_ exe: URL) -> Bool { knows("renumber", exe) && knows("strays", exe) }

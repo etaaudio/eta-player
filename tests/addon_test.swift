@@ -23,6 +23,9 @@ import Foundation
         try! FileManager.default.removeItem(at: exe); try! FileManager.default.copyItem(at: me, to: exe); chmod(exe.path, 0o644)
         ck("can't be started", MetaEngine.usable(exe, by: anyone) == nil)
         ck("without live search", MetaEngine.usable(URL(filePath: "/bin/ls"), by: "anchor apple") == nil)
+        ck("any add-on's signature", MetaEngine.trusted(URL(filePath: "/bin/ls"), by: "anchor apple") && !MetaEngine.trusted(URL(filePath: "/bin/ls")) && !MetaEngine.trusted(me))
+        let both = MetaEngine.signed(by: MetaEngine.certificates)
+        ck("both of ETA's certificates", ["2aad830c710154a9e1be31294442915d6d60380d", "48a4735c8131177a6f307f8d9c975eee827bbfd6"].allSatisfy { both.contains($0) })
         print(bad == 0 ? "ok   the add-on" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
     static let marker = "\0options-online\0"

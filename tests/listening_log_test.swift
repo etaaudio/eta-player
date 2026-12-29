@@ -80,6 +80,21 @@
         l.pause(true); check(l.top(9).isEmpty && opened().top(9).isEmpty, "paused, there are none")
         l.pause(false); check(l.top(9) == top, "and then they are back")
 
+        // The radio from a song writes its skips and listens into the same file (RadioLog in RadioMix.swift).
+        func radio(_ k: RadioEvent.Kind = .skip(played: 3)) { RadioLog.write(RadioEvent(path: "/Demo Music/Paper Harbor.flac", kind: k), title: "Paper Harbor", artist: "Bright Cartography", album: "Atlas of Small Rooms", mood: .shuffle, at: noon, file: file, settings: settings) }
+        func radios() -> Int { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").components(separatedBy: "\"radio\":").count - 1 }
+        check(l.clear(), "cleared for the radio"); clock = noon
+        radio(); radio(.listen); l = opened()
+        check(radios() == 2 && l.plays.isEmpty && l.stats(for: nil, on: noon) == nil && l.top(9).isEmpty, "the radio's lines alone are no plays")
+        play(l, "Paper Harbor", 0, 35); radio(); play(l, "Paper Harbor", 36, 45); l.hear(nil); radio(.listen)
+        play(l, "Stairs at Nine", 0, 40); l.hear(nil)
+        check(radios() == 4 && opened().plays.map(\.seconds) == [45, 40] && stats(opened(), "Paper Harbor") == [1, 85], "between a play's lines they change neither its plays nor its time")
+        l.pause(true); radio(); radio(.listen); check(radios() == 4, "Pause holds for the radio's lines too")
+        l.pause(false); radio(); check(radios() == 5, "and they come again after it")
+        check(l.clear() && radios() == 0 && opened().plays.isEmpty, "Clear deletes them with the rest")
+        radio(); play(l, "Paper Harbor", 0, 40); l.hear(nil)
+        check(radios() == 1 && opened().plays.map(\.seconds) == [40], "after Clear both go on in a new file")
+
         // What the player says goes into the log.
         let p = Player()
         p.send = { _, _ in nil }

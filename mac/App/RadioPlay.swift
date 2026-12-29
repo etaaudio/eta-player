@@ -16,7 +16,7 @@ extension Player {
 
     func play(_ s: Station) {
         if here == nil, status["ok"] as? Bool == true, status["live"] as? Bool != true { message = "ETA's background service is too old to play radio on a receiver. Update ETA, or choose one of this Mac's outputs under Play To."; return }
-        hush()
+        hush(); rings.stop()
         asked += 1; starting = Track(s); stopped = nil; picked = false
         let mine = asked, stream = RadioStream(s.url, agent: Directory.agent) { n in Task { @MainActor in self.radio(s, mine, n) } }
         radio = (stream, mine, false, nil)
@@ -53,7 +53,7 @@ extension Player {
         starting = Track(s, format: format, song: t.title == s.name ? "" : t.title)
         Directory.played(s)
         let send = send, moving = moving
-        let started = { @MainActor in self.queue = [self.named(s, format)] }
+        let started = { @MainActor in self.queue = [self.named(s, format)]; self.owed = nil }
         Task.detached {
             await moving?.value
             let job: @Sendable () -> String?

@@ -145,8 +145,14 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
     private var troubleAt = 0
     var moving: Task<Void, Never>?   // to another output, a stop, or a song being handed over: the next one waits for it
+    let rings = SongRadio()   // the radio from a song (RadioRings.swift)
+    var owed: Track.ID?       // after this song the player's queue isn't what the playlist says; nil: it is, or no radio was on
+    private var handing: Task<Void, Never>?   // the songs after this one are made ready, to be handed over at its end
+    private var given = 0     // the last `asked` that the player has answered: `queue` is what it has
+    private var awake: NSObjectProtocol?
 
     init() {
+        rings.p = self
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
         last = Self.kept()   // no didSet in here
         place = UserDefaults.standard.data(forKey: "lastPlace").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }; saved = place
@@ -263,7 +269,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 // redraw only on a change: an idle status is the same poll after poll
                 let was = self.player, song = self.playing
                 if !(s as NSDictionary).isEqual(to: self.status) { self.status = s }
+                if self.starting == nil || self.given == mine { self.rings.heard(self.playing, self.player) }   // while a song is handed over, the place may be one in either queue
                 if !s.isEmpty { self.goOn(after: was, song) }
+                self.steer()
                 if let p, !(p as NSDictionary).isEqual(to: self.peers) { self.peers = p }
                 if let i, !(i as NSDictionary).isEqual(to: self.interfaces) { self.interfaces = i }
             }
@@ -280,7 +288,22 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     /// A socket command; shows the error if it fails.
-    func run(_ cmd: String) { if !radio(cmd) { _ = sent(cmd) } }
+    func run(_ cmd: String) {
+        if radio(cmd) { return }
+        guard cmd.hasPrefix("play ") else { _ = sent(cmd); return }
+        drop()
+        if cmd == "play prev" { rings.jumped() }
+        if cmd == "play next", let t = rings.current {
+            let i = queue.firstIndex { $0.id == t.id }.map { $0 + 1 }, to = i.flatMap { $0 < queue.count ? queue[$0] : nil }
+            if led, starting != nil || right(t) == t.id || to == nil {   // the player's own next song isn't the right one. This one is left anyway, so a new start costs nothing
+                let row = below(t).flatMap { rings.on == nil || rings.finding == nil || rings.has(tracks[$0]) ? $0 : nil }, to = row.map { tracks[$0] }   // nil: its songs are still looked for, and start when they come
+                if let row { go(row) } else { stop() }
+                return rings.next(to: to)
+            }
+            rings.next(to: to)
+        }
+        if led { moving = sent(cmd, after: moving) } else { _ = sent(cmd) }   // in this order: a Next that is late would skip a song of the queue handed over after it
+    }
     private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
@@ -288,6 +311,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             await MainActor.run {
                 let e = r["error"] as? String ?? "failed"
                 if r["ok"] as? Bool != true, cmd != "play stop" || !e.hasPrefix("nothing is playing") { self.message = "\(cmd): \(e)" }
+                if r["ok"] as? Bool != true, cmd == "play next" { self.rings.jumped() }   // the same song plays on
                 self.ticks = 0
                 self.poll()
             }
@@ -342,7 +366,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func remove(_ ids: Set<Track.ID>) {
         if ids.isEmpty { return }
         tracks.removeAll { ids.contains($0.id) }
+        if led, let t = rings.current { owe(t) }
         save()
+        rings.refill()
     }
 
     /// Takes a folder's songs off the playlist, also those still to be read: these would be waited for, on a NAS that is off for ever.
@@ -359,30 +385,51 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// With the files still to be read: a change made meanwhile must not lose them.
     func save() { UserDefaults.standard.set(tracks.map(\.url.path) + unread, forKey: "playlist") }
 
-    /// Play from this row, the last song from its place. etad takes up to 200 tracks: a window around it.
+    /// Play from this row, the last song from its place.
     func play(row: Int) {
         guard tracks.indices.contains(row) else { return }
         if starting?.id == tracks[row].id { return }   // a third click: it is on its way
         if starting == nil, radio == nil, let i = player?["index"] as? Int, queue.indices.contains(i - 1), queue[i - 1].id == tracks[row].id, paused || here != nil || status["state"] as? String == "STREAMING" {   // it plays already. Not if another computer took the receiver: etad's player says "playing" all the same, and only a new start takes it back
-            asked += 1; stopped = nil; picked = false   // the last click counts: an album that is still being read doesn't come after it
+            asked += 1; stopped = nil; picked = false; drop()   // the last click counts: an album that is still being read doesn't come after it
             if paused { run("play resume") }
             return
         }
-        let lo = max(0, row - 50)
-        let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
-        let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        let songs = rows.map { tracks[$0] }, at = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
-        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
-        asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
+        rings.jumped()
+        go(row, at: startsAt(tracks[row]))   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
+    }
+    /// A song that isn't the radio's ends the radio.
+    private func go(_ row: Int, at: Double = 0) {
+        let t = tracks[row]
+        if rings.on != nil, !rings.has(t) { rings.stop() }   // its songs leave the playlist: `row` may be another one now
+        let (songs, start) = window(tracks.firstIndex { $0.id == t.id } ?? row)
+        hand(songs, start, at: at)
+    }
+    /// etad takes up to 200 tracks: a window around this row. The playlist below a radio waits until that is stopped.
+    private func window(_ row: Int) -> (songs: [Track], start: Int) {
+        let lo = max(0, row - 50), end = max(rings.end ?? tracks.count, row + 1)
+        let rows = Array(lo..<min(end, lo + 200)).filter { tracks[$0].playable || $0 == row }
+        return (rows.map { tracks[$0] }, rows.firstIndex(of: row) ?? 0)
+    }
+    /// Gives the player a new queue. `files`: opened already; they are closed here if they aren't sent.
+    private func hand(_ songs: [Track], _ start: Int, at: Double = 0, files: [(name: String, fd: Int32)]? = nil) {
+        let urls = songs.map(\.url)
+        drop()
+        asked += 1; starting = songs[start]; stopped = nil; picked = false; hush()
         let mine = asked, send = send, ask = ask, here = here, moving = moving
+        func started() {   // until then the old song plays, from the old queue
+            queue = songs
+            if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl }
+            if owed != nil { owed = right(songs[start]) }   // the radio may have found other songs since these were chosen
+            if asked == mine { rings.heard(songs[start], nil, from: at) }
+        }
         Task.detached {
             await moving?.value
             if here != nil {   // it opens them itself: it is this user's
                 guard let t = await self.sending(mine, { let e = Here.shared.play(urls, start: start); if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }; return e }) else { return }   // in one go: a stop comes after both
                 return await self.done(mine, t.value, started)
             }
-            let files = Etad.opened(urls)
+            let files = files ?? Etad.opened(urls)
             guard let t = await self.sending(mine, { let e = send(files, start); if e == nil, at > 0 { _ = ask("play seek \(at)") }; return e }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
             await self.done(mine, t.value, started)
         }
@@ -396,9 +443,96 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
     /// `starting` ends when the status shows the song, so that Stop doesn't flicker.
     func done(_ mine: Int, _ e: String?, _ started: @MainActor () -> Void) async {
-        if let e { message = e; if asked == mine, player == nil { stopped = starting } } else { started() }
+        given = mine
+        if let e {
+            message = e
+            if asked == mine { if player == nil { stopped = starting }; rings.jumped(); if owed != nil { owed = playing?.id } }   // the old song plays on
+        } else { started() }
         await poll()?.value
         if asked == mine { starting = nil }
+    }
+
+    // MARK: The playlist changes below the song that plays
+    // The player can't add to its queue, and a new start plays a song from its beginning: so it gets a new queue when this song ends.
+
+    /// This song's row. Taken off the playlist: that of the song before it in the queue, or -1, the top. Nil: it was never there.
+    func spot(_ t: Track?) -> Int? {
+        guard let t else { return nil }
+        if let i = tracks.firstIndex(where: { $0.id == t.id }) { return i }
+        if let i = queue.firstIndex(where: { $0.id == t.id }) { return queue[..<i].reversed().lazy.compactMap { s in self.tracks.firstIndex { $0.id == s.id } }.first ?? -1 }
+        return tracks.firstIndex { $0.url == t.url }   // the last song, after a restart
+    }
+    /// The row that plays after this song.
+    private func below(_ t: Track) -> Int? { spot(t).flatMap { at in tracks.indices.first { $0 > at && tracks[$0].playable } } }
+
+    var led: Bool { rings.on != nil || owed != nil }
+    /// The last song, from this one on, up to which the player's queue is as the playlist says. Nil: all of it is.
+    private func right(_ t: Track) -> Track.ID? {
+        guard let i = queue.firstIndex(where: { $0.id == t.id }), let at = spot(t) else { return t.id }
+        let from = at + 1, rest = queue[(i + 1)...], rows = tracks[from..<max(rings.end ?? tracks.count, from)].lazy.filter(\.playable)
+        let same = zip(rest, rows).prefix { $0.id == $1.id }.count
+        return same == rest.count ? nil : queue[i + same].id
+    }
+    /// The songs below this one are other ones now.
+    func owe(_ t: Track) { drop(); owed = starting == nil ? right(t) : t.id }
+    private func drop() { handing?.cancel(); handing = nil }
+
+    /// On each status: near the end of the last song that the player's queue is right for, makes the next ones ready.
+    private func steer() {
+        wake(led && player != nil && !paused)
+        guard led, starting == nil, opening != asked, let t = playing, t.id == rings.hearing.id else { return }
+        if let was = queue.firstIndex(where: { $0.id == owed }), let i = queue.firstIndex(where: { $0.id == t.id }), i > was {   // too late: the player has gone on to a song of the old queue
+            rings.jumped()
+            if let row = below(queue[was]) { owed = t.id; go(row) } else { stop(); stopped = queue[was] }
+            return
+        }
+        owed = right(t)   // it may be another one after Previous
+        guard led, handing == nil, t.id == owed || t.id == queue.last?.id, let i = player?["index"] as? Int, let left = Self.left(player, i), left < 20 else { return }
+        let row = below(t)
+        if rings.on != nil { guard let row, rings.has(tracks[row]) else { return } }   // it hasn't found more yet
+        let (songs, start) = row.map(window) ?? ([], 0), mine = asked, local = here != nil, ask = ask, by = Date(timeIntervalSinceNow: left - 1)
+        handing = Task.detached {
+            let files = local ? [] : Etad.opened(songs.map(\.url))
+            let first: Int = files.indices.first { $0 >= start && files[$0].fd >= 0 } ?? start   // one whose file has gone is passed over
+            if !songs.isEmpty { Self.load(songs[first].url, by: by) }
+            let ready = await Self.ending(i) { local ? Here.shared.state().player : ask("status")["player"] as? [String: Any] }
+            let sent = await MainActor.run { () -> Bool in
+                if Task.isCancelled { return false }
+                self.handing = nil
+                guard ready, self.asked == mine else { return false }
+                if songs.isEmpty { self.stop(); if self.place?.path == t.url.path { self.place?.at = 0; self.keepPlace() }; return false }   // the playlist's end: this song ended, and starts anew the next time
+                self.hand(songs, first, files: local ? nil : files)
+                self.rings.next(to: songs[first])
+                return true
+            }
+            if !sent { files.forEach { if $0.fd >= 0 { close($0.fd) } } }
+        }
+    }
+    /// How long the song at this place in the player's queue still plays. Nil: it doesn't.
+    private nonisolated static func left(_ player: [String: Any]?, _ i: Int) -> Double? {
+        guard let player, player["state"] as? String == "playing", player["index"] as? Int == i, let at = player["position_s"] as? Double, let long = player["duration_s"] as? Double, long > 0 else { return nil }
+        return long - at
+    }
+    /// Waits for that song's end. False: it was paused, wound back or left.
+    private nonisolated static func ending(_ i: Int, _ player: @Sendable () -> [String: Any]?) async -> Bool {
+        while !Task.isCancelled, let left = left(player(), i), left < 21 {
+            if left <= 0.3 { return true }
+            try? await Task.sleep(for: .seconds(min(1, left - 0.25)))
+        }
+        return false
+    }
+    /// Reads up to 256 MB of a file, so that it is in memory when the player reads it.
+    private nonisolated static func load(_ file: URL, by end: Date) {
+        let fd = open(file.path, O_RDONLY), size = 1 << 20
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var bytes = [UInt8](repeating: 0, count: size), at = 0
+        while at < 256 << 20, end.timeIntervalSinceNow > 0, !Task.isCancelled, case let n = pread(fd, &bytes, size, off_t(at)), n > 0 { at += n }
+    }
+    /// etad makes the sound, not this app: with no window in sight macOS would let it rest, and the next song came late.
+    private func wake(_ on: Bool) {
+        if on, awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "The next song of the radio") }
+        if !on, let a = awake { awake = nil; ProcessInfo.processInfo.endActivity(a) }
     }
 
     /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
@@ -437,7 +571,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         end(); rests = rest
         moving = sent("play stop", after: moving)   // the next song waits for it
     }
-    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush(); reach() }
+    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush(); reach(); drop(); owed = nil; wake(false) }
     /// Stop, for when ETA Player quits: comes back once the output is given back, or after `limit` seconds.
     func stop(within limit: Double) async {
         stop()
@@ -1182,6 +1316,7 @@ struct NowPlaying: View {
                     }
                 }.disabled(pl == nil || dur <= 0)
             }
+            RingsButton(r: p.rings)
         }
         .padding(.leading, 26).padding(.trailing, 30).frame(height: 66).frame(maxWidth: p.busy ? 894 : 860).modifier(Floating())
         .frame(maxWidth: 894, alignment: .leading).animation(still ? nil : .snappy(duration: 0.25), value: p.busy)   // it grows to the right by the Stop button

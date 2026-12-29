@@ -10,7 +10,8 @@ VERSION ?= $(shell cat ../VERSION)
 APP := $(OUT)/ETA Player.app
 LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift Art.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
 # Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
-RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
+RINGS := App/RadioMix.swift App/SuggestAddon.swift App/RadioRings.swift
+RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift $(RINGS)
 RADIOVIEW := ../eta-radio/RadioView.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
@@ -94,16 +95,18 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
 	codesign -f -s - -i addon_test $(OUT)/addon_test   # the linker signs only arm64 programs
 	$(OUT)/addon_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RadioMix.swift App/SuggestAddon.swift ../tests/radio_suggest_test.swift -o $(OUT)/radio_suggest_test
+	$(OUT)/radio_suggest_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(addprefix ../eta-library/,Albums.swift SameCover.swift WordList.swift) $(TAGS) App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
 	{ sed -n '/^struct Told/,/^}/p' App/MediaKeys.swift; cat ../tests/media_keys_test.swift; } > $(OUT)/media_keys_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 $(OUT)/media_keys_test.swift -o $(OUT)/media_keys_test
 	$(OUT)/media_keys_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; sed '/^\/\/ MARK: - How it looks/,$$d' App/MenuBar.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/MetaEngine.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
 	$(OUT)/playlist_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/listening_log_test.swift; } > $(OUT)/listening_log_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/ListeningLog.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/listening_log_test.swift -o $(OUT)/listening_log_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/ListeningLog.swift App/MetaEngine.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/listening_log_test.swift -o $(OUT)/listening_log_test
 	$(OUT)/listening_log_test
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/Tidy.swift; cat ../tests/tidy_test.swift; } > $(OUT)/tidy_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/MetaEngine.swift App/CoverCopy.swift $(TAGS) $(OUT)/tidy_test.swift -o $(OUT)/tidy_test
@@ -117,4 +120,9 @@ addon:
 	[ -n "$(META)" ]
 	mkdir -p "$(ADDONS)"
 	cp "$(META)" "$(ADDONS)/eta-meta.new" && sh ../packaging/mac-sign.sh -i eta-meta "$(ADDONS)/eta-meta.new" && mv -f "$(ADDONS)/eta-meta.new" "$(ADDONS)/eta-meta"
-.PHONY: app check test-app addon
+# "make addon-suggest SUGGEST=<whole path to eta-suggest>": the same for the engine of the radio's moods.
+addon-suggest:
+	[ -n "$(SUGGEST)" ]
+	mkdir -p "$(ADDONS)"
+	cp "$(SUGGEST)" "$(ADDONS)/eta-suggest.new" && sh ../packaging/mac-sign.sh -i eta-suggest "$(ADDONS)/eta-suggest.new" && mv -f "$(ADDONS)/eta-suggest.new" "$(ADDONS)/eta-suggest"
+.PHONY: app check test-app addon addon-suggest

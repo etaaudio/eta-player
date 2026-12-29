@@ -6,6 +6,7 @@ extension Player {
     /// The songs that follow the one that plays, in the order they will: the rest of the queue etad has, then the playlist below it, as goOn(after:) has it.
     func upNext(_ most: Int) -> [Track] {
         guard let now = starting ?? playing else { return [] }
+        if led, let at = spot(now) { return Array(tracks[(at + 1)...].filter(\.playable).prefix(most)) }   // the radio's songs, which etad doesn't have yet
         let queued = starting == nil ? Array(queue.drop { $0.id != now.id }.dropFirst()) : []   // until a song has started, the queue is the old one
         let end = (queued.last ?? now).id
         let below = tracks.firstIndex { $0.id == end }.map { tracks[($0 + 1)...] } ?? []
