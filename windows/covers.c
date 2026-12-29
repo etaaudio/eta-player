@@ -3,7 +3,7 @@
 #include "app.h"
 #include <commctrl.h>
 
-enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY,
+enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_EDITIONS,
        B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME };
 
 news *lib;
@@ -266,10 +266,21 @@ enum { TEMPO_ = 1, GENRE_, FORMAT_, LAST_ = 5 };   /* places on the switch */
 static int field_of(order o) { for (int i = 0; i <= LAST_; i++) if (FIELDS_[i] == o) return i; return o == BY_KEY ? TEMPO_ : GENRE_; }
 static float orders_x, W_ = 60, order_held = -1;   /* W_: how wide each is */
 order half = BY_TEMPO;
+bool editions = true;
+static void editions_button(view *v, float x, float y)   /* one round button beside the orders, as high: lit when all editions of an album are one */
+{
+    spot *s = spot_add(v, at(x, y, 34, 34), C_EDITIONS, 0, ROLE_CHECK, L"Editions as one album");
+    s->on = editions;
+    wcscpy(s->tip, editions ? L"All editions of an album are one. Click to show each by itself" : L"Each edition is an album by itself. Click to show them as one");
+    round_box(v, s->b, 17, fg(0.09f));
+    if (editions) round_box(v, at(x + 3, y + 3, 28, 28), 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, C_EDITIONS, 0)) round_box(v, at(x + 3, y + 3, 28, 28), 14, fg(0.06f));
+    icon(v, x + 17, y + 17, 0xE81E, 15, fg(editions ? 1 : 0.6f));   /* layers */
+}
 static bool away(void) { return !browsing || opened(); }   /* the covers don't show: a click on an order leads to them, and Tempo doesn't change to key */
 void covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
+    right -= ORDERS_WIDE - (N(ORDERS) * 60 + 6);   /* the button's */
     W_ = fminf(60, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
     if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
@@ -289,6 +300,7 @@ void covers_order(view *v, float x, float y, float right)
         else if (i == TEMPO_ && on && !away()) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
         text(v, s->b, name, size, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
+    editions_button(v, x + N(ORDERS) * W_ + 6 + 8, y);
 }
 static void set_order(int o)
 {
@@ -319,14 +331,13 @@ static ink shine(const album *a)
     static uint64_t of;
     static glide g;
     uint64_t now = 0;
-    const song *s = a->songs[0];
-    if (strcmp(id, a->id) || changed != s->changed) { anew = !strcmp(id, a->id); snprintf(id, sizeof id, "%s", a->id); changed = s->changed; is = g.set = false; since = 0; }
-    if (is && cover_is(s->path, s->changed, &now) && now != of) { is = false; anew = true; }
+    if (strcmp(id, a->id) || changed != a->dated) { anew = !strcmp(id, a->id); snprintf(id, sizeof id, "%s", a->id); changed = a->dated; is = g.set = false; since = 0; }
+    if (is && cover_is(a->face, a->dated, &now) && now != of) { is = false; anew = true; }
     if (!is) {
         main = a->l.known && !anew ? a->l.hue : 2;
-        is = cover_second(s->path, s->changed, &main, second, &two);
+        is = cover_second(a->face, a->dated, &main, second, &two);
         if (!is) { since = now_s(); return grey(0, 0); }
-        cover_is(s->path, s->changed, &of);
+        cover_is(a->face, a->dated, &of);
     }
     ink f = floor_of(ground);
     float c[3], back[3] = { f.r, f.g, f.b }, there = still ? 1 : (float)fmin((now_s() - since) / 0.25, 1);
@@ -357,7 +368,7 @@ static void ask_ahead(void)
 {
     int m = (int)floor(where + ahead + 0.5);
     bool none;
-    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->songs[0]->path, row[shown[i]]->songs[0]->changed, false, &none);
+    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->face, row[shown[i]]->dated, false, &none);
     go_on();   /* the sharp ones once it rests */
 }
 
@@ -366,10 +377,9 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
 {
     float c = (float)fmin(fmax(d, -1), 1), size = side * (1 - 0.16f * fabsf(c)), x = mx + side * (c * 0.68f + ((float)d - c) * 0.24f);
     float tilt = still ? 0 : c * 62 * 3.14159265f / 180, refl = size * 0.22f;
-    const song *s = a->songs[0];
     bool none;
-    picture *p = cover(s->path, s->changed, fabs(d) < 2.5 && !rushing, &none);
-    if (!p && fabs(d) < 2.5 && !rushing) p = cover(s->path, s->changed, false, &none);
+    picture *p = cover(a->face, a->dated, fabs(d) < 2.5 && !rushing, &none);
+    if (!p && fabs(d) < 2.5 && !rushing) p = cover(a->face, a->dated, false, &none);
     bool plays = a == playing_album();
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
@@ -559,17 +569,15 @@ static void strip_draw(view *v, box b, float below)   /* below: how much room th
 
 /* ---- songs ---- */
 
-enum { HEAD = 34, HEAD_SMALL = 28 };   /* above each version, where the same songs are there in several formats */
+enum { HEAD = 34, HEAD_SMALL = 28 };   /* above each version, where the same songs are there in several formats, or several editions */
 static float heads(const album *a, int i, float tall) { int n = 0; if (a->nversions > 1) while (n < a->nversions && a->versions[n] <= i) n++; return tall * (float)n; }
 static void head(view *v, const album *a, int i, float x, float y, float w, float tall)   /* over song i, if a version begins there */
 {
-    char l[60];
+    char l[1200];
     bool starts = false;
     for (int k = 0; k < a->nversions; k++) starts |= a->versions[k] == i;
     if (a->nversions < 2 || !starts) return;
-    sound f = a->songs[i]->f;
-    eta_sound_label(f, l, sizeof l);
-    text(v, at(x, y - tall, w, tall), F(L"%ls%ls%ls", W(l), f.bits == 1 || !f.kind[0] ? L"" : L" \u00b7 ", f.bits == 1 ? L"" : W(f.kind)), 13, SEMIBOLD, LEFT, fg(0.6f));
+    text(v, at(x, y - tall, w, tall), W(album_heading(a, i, l, sizeof l)), 13, SEMIBOLD, LEFT, fg(0.6f));
 }
 
 static void song_row(view *v, const album *a, int i, box b, const search *s, bool any)
@@ -612,7 +620,7 @@ static void page(view *v, const album *a, box b, float below)
     float y = b.y - page_at, x = 28 + 262, w = b.w - x - 28;
     if (y + 262 > b.y) {
         shadow(v, at(28, y + 16, 230, 230), 0, 14, 8, 0.35f);
-        cover_box(v, a->songs[0]->path, a->songs[0]->changed, at(28, y + 16, 230, 230));
+        cover_box(v, a->face, a->dated, at(28, y + 16, 230, 230));
         spot_add(v, at(28, y + 16, 230, 230), C_KEEP, 0, ROLE_AREA, L"");
         const wchar_t *t = W(a->title);
         float th = para(NULL, 0, 0, w, t, 28, BOLD, LEFT, 2, fg(1)), q = y + (262 - th - 4 - 34 - 42 - 36) / 2;
@@ -930,7 +938,7 @@ static void find_row(view *v, int i, box b)
     const wchar_t *more = one ? F(L"%ls \u00b7 %ls", W(a->songs[h->one]->artist), W(a->title)) : h->n < a->n ? F(L"%ls \u00b7 %d of %d songs", W(a->artist), h->n, a->n) : F(L"%ls \u00b7 %d song%ls", W(a->artist), a->n, a->n == 1 ? L"" : L"s");
     wcscpy(spot_add(v, at(b.x, b.y, b.w - 44, b.h), B_HIT, i, ROLE_BUTTON, F(L"%ls, %ls", name, more))->tip, L"Show in the Library");
     if (is_hot(v, B_HIT, i)) round_box(v, at(b.x, b.y, b.w - 44, b.h), 8, fg(0.07f));
-    cover_box(v, a->songs[0]->path, a->songs[0]->changed, at(b.x + 4, b.y + 5, 40, 40));
+    cover_box(v, a->face, a->dated, at(b.x + 4, b.y + 5, 40, 40));
     text(v, at(b.x + 56, b.y + 5, b.w - 104, 20), name, 14, REGULAR, LEFT, fg(1));
     text(v, at(b.x + 56, b.y + 25, b.w - 104, 18), more, 13, REGULAR, LEFT, fg(0.6f));
     box p = at(b.x + b.w - 38, b.y + 10, 30, 30);
@@ -1215,6 +1223,7 @@ void covers_click(view *v, int id, int arg, bool twice)
         if (arg == TEMPO_ && !away() && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
         set_order(twice ? BY_BOTH : FIELDS_[arg]);
         break;
+    case C_EDITIONS: editions = !editions; set_setting(L"editions", editions); library_editions(editions); break;   /* where you are stays: covers_news */
     case C_NAME: {   /* to its first album; if only a stretch shows that it isn't in, all of them again */
         if (twice || arg >= slab.nshelves) break;
         int k = slab.from[arg];

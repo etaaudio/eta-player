@@ -101,6 +101,8 @@ bool cover_hue(const char *song, double changed, double *hue);   /* false: not r
 bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it is: the sum of its file, or 0 for none; false: not read yet */
 bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (eta_glow_second), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
 uint8_t *cover_file(const char *song, size_t *n);                /* the picture's file: free() it */
+void covers_shared(map folders);                                 /* those with several albums (shelf_shared): cover.jpg or cover.png there goes before the pictures in the songs only if it was chosen in Album Art. Takes them over */
+bool cover_alone(const char *song);                              /* its folder isn't one of them */
 extern const wchar_t *const COVER_FILES[5];                      /* cover.jpg and so on, beside the songs */
 #define NO_COVER_FILES 125911584000000000u                       /* `beside`: this and the dates of the COVER_FILES in the song's folder, all added up; 0: not known */
 bool cover_look(const char *song, double changed, uint64_t beside, uint8_t px[24 * 24 * 4]);   /* shrunk, for look_of, and its sample is kept; for a thread */
