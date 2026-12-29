@@ -104,7 +104,8 @@ static void eta_filter_test(void)
     addon_signer by = { { 0 }, NULL };
     for (int i = 0; hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
     const char *bad = eta_filter_load(dir, hex ? &by : NULL);
-    if (bad) printf("     %s\n", bad);
+    if (bad) printf("     %s: %s\n", dir, bad);
+    fflush(stdout);   /* an assertion that fails would lose it on Windows */
     assert(want ? bad && strstr(bad, want) && !eta_filter_installed() && !filter_runs(FILTER_ON, true, true) : !bad && eta_filter_installed());
     if (!bad) eta_filter_loaded_test();
 #else

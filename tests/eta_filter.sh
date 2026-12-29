@@ -17,9 +17,10 @@ heard() {   # heard <folder> [fingerprint]
 }
 if [ $# != 0 ]; then heard "$(cd "$1" && pwd)" "${2:-}"; echo "ok   ETA Filter: this add-on is loaded"; exit; fi
 
+# .dll on a Mac too: without an ending, Windows would make them .exe
 $C -DSIGN tests/eta_filter_standin.c -o "$T/sign"
-$C -shared tests/eta_filter_standin.c -o "$T/lib"
-$C -shared -DAPI=99 tests/eta_filter_standin.c -o "$T/newer"
+$C -shared tests/eta_filter_standin.c -o "$T/lib.dll"
+$C -shared -DAPI=99 tests/eta_filter_standin.c -o "$T/newer.dll"
 sum() { openssl dgst -sha256 "$@" | sed 's/.* //'; }
 for who in us them; do MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$who" -keyout "$T/$who.key" -out "$T/$who.crt" 2>/dev/null; done
 fp=$(openssl x509 -in "$T/us.crt" -outform DER | sum)
@@ -33,15 +34,15 @@ make() {   # make <who signs it> <library>
 no() {   # no <what the loader says>
     if ! ETA_FILTER_TEST_ADDON="$T/a" ETA_FILTER_TEST_BAD="$1" ETA_FILTER_TEST_SIGNER="$fp" "$T/convert" > "$T/said" 2>&1; then cat "$T/said"; echo "FAIL: not refused, or not as: $1"; exit 1; fi
 }
-make us "$T/lib"; heard "$T/a" "$fp"
+make us "$T/lib.dll"; heard "$T/a" "$fp"
 echo "ok   ETA Filter: an add-on that the right certificate signed is loaded and heard"
 rm "$T/a/$LIB"; no complete
-make us "$T/lib"; rm "$T/a/SHA256SUMS.sig"; no complete
-make them "$T/lib"; no "signed by ETA"
-make us "$T/lib"; echo more >> "$T/a/$LIB"; no damaged
-make us "$T/lib"; cp "$T/newer" "$T/a/$LIB"; echo "$(sum < "$T/a/$LIB")  $LIB" > "$T/a/SHA256SUMS"; no "signed by ETA"   # a new sum for another library
-make us "$T/lib"; cp "$T/cd" "$T/signed"; make them "$T/newer"   # the right certificate's signature, with what it signed inside, for another library
+make us "$T/lib.dll"; rm "$T/a/SHA256SUMS.sig"; no complete
+make them "$T/lib.dll"; no "signed by ETA"
+make us "$T/lib.dll"; echo more >> "$T/a/$LIB"; no damaged
+make us "$T/lib.dll"; cp "$T/newer.dll" "$T/a/$LIB"; echo "$(sum < "$T/a/$LIB")  $LIB" > "$T/a/SHA256SUMS"; no "signed by ETA"   # a new sum for another library
+make us "$T/lib.dll"; cp "$T/cd" "$T/signed"; make them "$T/newer.dll"   # the right certificate's signature, with what it signed inside, for another library
 cms us -nodetach -in "$T/signed"; "$T/sign" wrap "$T/cd" "$T/cms" "$T/a/SHA256SUMS.sig"; no "signed by ETA"
-make us "$T/newer"; no "another version"
-make us "$T/lib"; if ETA_FILTER_TEST_ADDON="$T/a" ETA_FILTER_TEST_BAD="signed by ETA" "$T/convert" > "$T/said" 2>&1; then :; else cat "$T/said"; echo "FAIL: a certificate that isn't ETA's was taken"; exit 1; fi
+make us "$T/newer.dll"; no "another version"
+make us "$T/lib.dll"; if ETA_FILTER_TEST_ADDON="$T/a" ETA_FILTER_TEST_BAD="signed by ETA" "$T/convert" > "$T/said" 2>&1; then :; else cat "$T/said"; echo "FAIL: a certificate that isn't ETA's was taken"; exit 1; fi
 echo "ok   ETA Filter: none is loaded that isn't whole, isn't signed by the right certificate, or is for another version"
