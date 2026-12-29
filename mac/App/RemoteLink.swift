@@ -95,7 +95,7 @@ struct Offer: Codable, Equatable {
 }
 
 /// One of the pictures of an album, which come one after the other. Without a name: that was the last one.
-struct AlbumPicture: Codable, Equatable { var album: String, name: String?, data: Data?, ask: Double? }   // ask: `at` of the press that asked
+struct AlbumPicture: Codable, Equatable { var album: String, name: String? = nil, data: Data? = nil, ask: Double? = nil }   // ask: `at` of the press that asked
 
 /// Mac to phone. Each line carries what changed.
 struct News: Codable {

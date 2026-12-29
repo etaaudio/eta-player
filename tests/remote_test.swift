@@ -130,8 +130,8 @@ import Network
         pressed.removeLast()
         let row = Offer.Effect(id: "dither", name: "Dither", about: "", value: "On", on: true, now: "on", choices: [.init(id: "on", name: "On")])
         let offer = Offer(outputs: [Receiver(id: "", name: "ETA receiver", on: true)], dsp: [row], all: true, stations: [.init(id: "r1", name: "Harbor Radio", place: "", on: false)])
-        macs[0].send(News(offer: offer)); macs[0].send(News(art: AlbumPicture(album: "x", name: "back.jpg", data: Data([1, 2])))); macs[0].send(News(art: AlbumPicture(album: "x")))
-        check(until(5) { news().count == 6 } && news()[3].offer == offer && news()[4].art?.name == "back.jpg" && news()[4].offer == nil && news()[5].art?.name == nil, "and what there is to choose, and an album's pictures, arrive")
+        macs[0].send(News(offer: offer)); macs[0].send(News(art: AlbumPicture(album: "x", name: "back.jpg", data: Data([1, 2])))); macs[0].send(News(art: AlbumPicture(album: "x", ask: 7)))
+        check(until(5) { news().count == 6 } && news()[3].offer == offer && news()[4].art?.name == "back.jpg" && news()[4].offer == nil && news()[5].art?.name == nil && news()[5].art?.ask == 7, "and what there is to choose, and an album's pictures, arrive")
         for bad in ["{\"key\":\"unpair\",\"source\":\"files\"}\n", "{\"key\":\"play\",\"source\":\"/etc/passwd\"}\n", "not json\n"] { a.c.send(content: Data(bad.utf8), completion: .idempotent) }
         a.send(Press(key: .next))
         check(until(5) { pressed.count >= 2 } && pressed.count == 2 && pressed[1].key == .next, "anything not on the list does nothing")
