@@ -655,7 +655,7 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
-/* DSP's icon around x and y: one period of a sine wave, smooth while the sound modes are on or what plays gets dither, else in steps, as a DAC holds each sample.
+/* DSP's icon around x and y: one period of a sine wave, smooth while anything is on, else in steps, as a DAC holds each sample.
    The Mac's SmoothSine and SteppedSine (mac/App/Crossfeed.swift). */
 static void dsp_sine(view *v, float x, float y, bool smooth, float thick, ink c)
 {
@@ -695,9 +695,9 @@ static void bar(view *v)
         if (ids[i] == P_ADD && browsing) continue;
         box b = at(places[i], 8, 36, 36);
         if (ids[i] == P_SOUND) {
-            bool modes = sound_on(), on = modes || sound_dithered();   /* a double-click switches only the modes */
-            click_button(v, b, P_SOUND, 0, modes ? L"DSP. The sound modes are on" : sound_filtered() ? L"DSP. The ETA Filter is on" : on ? L"DSP. What plays gets dither" : L"DSP");
-            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode %ls", modes ? L"off" : L"on"));
+            bool on = sound_on();
+            click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
+            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn %ls", on ? L"every effect off" : L"crossfeed and what you chose before on"));
             dsp_sine(v, b.x + 18, 26, on, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
         } else {
             click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");

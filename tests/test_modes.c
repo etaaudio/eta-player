@@ -46,13 +46,13 @@ static void switches(void)
 
     /* The sound modes on, and off again before eta-send says so: dither goes off, and stays chosen. */
     asked d = { 0 };
-    int kept = 1, status = 0, to = asked_switch(true, asked_now(&d, status, 0), &kept, 3, 1);
+    int kept = 1, status = 0, to = asked_switch(true, asked_now(&d, status, 0), &kept, 3, 1, 2);
     assert(to == 1); d = (asked){ to, 2 };
-    int is = asked_now(&d, status, 0.5); to = asked_switch(false, is, &kept, 3, 1);
-    assert(is == 1 && to == 0 && kept == 1); d = (asked){ to, 2.5 };
-    assert(asked_now(&d, 1, 1) == 0 && asked_now(&d, 0, 1.5) == 0 && asked_now(&d, 1, 1.6) == 1);
+    int is = asked_now(&d, status, 0.5); to = asked_switch(false, is, &kept, 3, 1, 2);
+    assert(is == 1 && to == 2 && kept == 1); d = (asked){ to, 2.5 };
+    assert(asked_now(&d, 1, 1) == 2 && asked_now(&d, 2, 1.5) == 2 && asked_now(&d, 1, 1.6) == 1);
     d = (asked){ 1, 2 }; assert(asked_now(&d, 0, 1.9) == 1 && asked_now(&d, 0, 2) == 0);   /* 2 s at most */
-    kept = 7; assert(asked_switch(true, 0, &kept, 3, 1) == 1 && asked_switch(false, 2, &kept, 3, 1) == 0 && kept == 2 && asked_switch(true, 0, &kept, 3, 1) == 2);
+    kept = 7; assert(asked_switch(true, 0, &kept, 3, 1, 2) == 1 && asked_switch(false, 2, &kept, 3, 1, 2) == 2 && kept == 2 && asked_switch(true, 0, &kept, 3, 1, 2) == 2);   /* dither that was off stays off */
 }
 
 int main(void)

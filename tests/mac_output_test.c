@@ -72,7 +72,7 @@ static void heard(const char *path, bool dithers, int want, int32_t *to, bool lo
     char r[200];
     start(path);
     convert = dithers; filter = want;
-    assert((S.p == ETA_PHYS_S24_4) == lossy && altered(S.p) == (dithers && (lossy || (want == FILTER_ON && eta_filter_installed()))));   /* a switch left on without the add-on changes nothing */
+    assert((S.p == ETA_PHYS_S24_4) == lossy && altered(S.p) == (dithers && ((lossy && !undithered) || (want == FILTER_ON && eta_filter_installed()))));   /* a switch left on without the add-on changes nothing */
     if (dithers) { free(R.b); assert(begin_as(S.p, S.rate, ETA_PHYS_S24_3, S.rate, false) && ring_open()); }
     shows();
     assert((strstr(with_form("{}"), "\"filter\":true") != NULL) == runs);
@@ -84,6 +84,7 @@ static void heard(const char *path, bool dithers, int want, int32_t *to, bool lo
         for (uint32_t i = 0, n = take(A_32, (uint8_t *)x, 8, 4, 512); i < n; i++, at++) if (at >= lead && at < lead + HEARD) to[at - lead] = x[2 * i] >> 8;
     }
     assert(!over());
+    if (dithers && lossy) { undithered = !undithered; assert(over()); undithered = !undithered; assert(!over()); }   /* nor does this */
     if (!dithers && lossy) { convert = true; assert(over()); }   /* turned on in the middle, it doesn't wait for the next song */
     conv_close(&C); free(R.b);
     convert = false; filter = FILTER_AUTO; to_rate = 0;
@@ -96,6 +97,10 @@ static void automatic(const char *what, const char *path, bool lossy)
     assert(realpath(path, full));
     heard(full, false, FILTER_AUTO, plain, lossy, false);   /* Dither: Off */
     heard(full, false, FILTER_ON, own, lossy, false);       /* and the filter needs the converter */
+    assert(!memcmp(plain, own, sizeof plain));
+    undithered = true;   /* the DSP switch is off: the converter runs, and gives every sample as it is */
+    heard(full, true, FILTER_AUTO, own, lossy, false);
+    undithered = false;
     assert(!memcmp(plain, own, sizeof plain));
     heard(full, true, FILTER_OFF, off, lossy, false);
     heard(full, true, FILTER_AUTO, own, lossy, lossy && eta_filter_installed());
