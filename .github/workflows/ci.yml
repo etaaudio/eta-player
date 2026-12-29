@@ -118,7 +118,7 @@ jobs:
         run: |
           command -v flac >/dev/null || brew install flac
           sh tests/mac.sh
-      - run: make -C mac app ARCH=arm64 && ditto -c -k --keepParent "mac/build/ETA Player.app" eta-player-mac.zip
+      - run: make -C mac app ARCH=arm64 OUT=build/arm64 && ditto -c -k --keepParent "mac/build/arm64/ETA Player.app" eta-player-mac.zip
       - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
         with: { name: eta-player-mac, path: eta-player-mac.zip }
 
