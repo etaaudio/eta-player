@@ -64,15 +64,20 @@ struct Now: Codable, Equatable {
     var receiver = "", receivers: [Receiver] = []   // empty: nothing else to choose
     var mode: String?                               // nil: the user's own values
     var trouble: String?
+    var stop: Bool?                                 // there is something to stop; nil: an older ETA Player, which doesn't know Stop
+    var volume: Volume?                             // of the Mac's own output; nil: a receiver, which has none, or an older ETA Player
+    var removes: Bool?                              // songs can be taken off the playlist; nil: an older ETA Player
 
-    /// Whether a sleeping phone must hear of it: another song, play or pause, or a jump. The clock running on is no news.
+    struct Volume: Codable, Equatable { var at: Double, fixed: Bool }   // 0 to 100; fixed: DSD plays, which can't be turned down
+
+    /// Whether a sleeping phone must hear of it: another song, play or pause, a jump, or Stop. The clock running on is no news.
     func news(since o: Now, after s: Double) -> Bool {
         func other(_ n: Playing, _ o: Playing) -> Bool {
             if n.playing != o.playing || n.title != o.title || n.cover != o.cover || n.of != o.of { return true }
             let expected: Double = o.playing ? o.at + s : o.at
             return abs(n.at - expected) > 3
         }
-        return other(files, o.files) || other(music, o.music)
+        return other(files, o.files) || other(music, o.music) || o.stop == true && stop == false   // a paused song that is stopped still shows
     }
 }
 
@@ -97,9 +102,30 @@ enum Shelved {
     static func open<T: Decodable>(_ d: Data) -> T? { (try? (d as NSData).decompressed(using: .lzfse) as Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 }
 
+/// What travels: the songs of every album, and the looks of their covers by folder.
+struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
+
+extension Shelf {
+    /// Of the library's folders. The small covers, which tell what is one album, stay here: the folders of an album all get its look instead, and so are one on the phone too.
+    /// Each edition by itself here: the phone can show them either way, and finds the editions of an album by their tags, not by the look.
+    /// A loose song that is in Singles or stands behind an album keeps its own: with the other look the phone would put it into an album.
+    init(parts: [Album]) {
+        let a = parts.sorted { $0.id < $1.id }, (one, home) = Album.together(a, editions: false), albums = one.filter { !$0.isSingles }
+        let shared = Dictionary(albums.map { ($0.id, $0.look) }) { a, _ in a }, inside = Set(albums.flatMap { $0.songs.map(\.path) })
+        songs = a.flatMap(\.songs)
+        looks = [:]
+        for p in a {
+            guard var look = p.look else { continue }   // without a picture: its cover would be asked for
+            if !eta_loose(p.songs[0].path) || p.songs.contains(where: { inside.contains($0.path) }), let id = home[p.id], let its = shared[id] ?? nil { look = its }
+            look.small = nil
+            looks[p.id] = look
+        }
+    }
+}
+
 /// Phone to Mac. This list is all a phone can do: no pairing, updates, settings or files.
 struct Press: Codable {
-    enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
+    enum Key: String, Codable { case play, pause, stop, volume, remove, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
     var key: Key, source = Source.files
     var at: Double?, id: String?
     var songs: [Int]?   // of the album `id`, to add to the playlist; none: all of them

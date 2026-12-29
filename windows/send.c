@@ -132,13 +132,14 @@ bool on_its_way(void) { return done != asked; }
 bool outdated(void) { return mine && mine != asked; }
 bool still_so(LONG n) { return n == asked; }
 
-void run_now(char *cmd)
+bool run_now(char *cmd)
 {
     char r[1024];   /* `play files` is long, but its reply is short */
     wchar_t e[300], w[600], name[64];
+    bool ok = false;
     e[0] = 0;
     if (ask(cmd, r, sizeof r)) wcscpy(e, L"eta-send isn't running. It starts when you sign in to Windows. To start it now, run \"ETA sender\" in Task Scheduler.");
-    else if (!jbool(r, "ok") && !jstr(r, "error", e, N(e))[0]) wcscpy(e, L"failed");
+    else if (!(ok = jbool(r, "ok")) && !jstr(r, "error", e, N(e))[0]) wcscpy(e, L"failed");
     if (!wcscmp(e, L"nothing is playing")) e[0] = 0;   /* it was stopped or ended just now: the window shows it with the next status */
     if (e[0] && !outdated()) {
         cmd[strcspn(cmd, "\t")] = 0;   /* `play files 3` without its paths */
@@ -148,17 +149,23 @@ void run_now(char *cmd)
         if (m && !PostMessageW(win, WM_APP_ERROR, 0, (LPARAM)m)) free(m);
     }
     free(cmd);
+    return ok;
 }
-void run_turn(char *cmd, LONG n)
+void run_turn(char *cmd, LONG n, double from)
 {
+    char seek[40], r[1024];
     AcquireSRWLockExclusive(&one_by_one);
     mine = n;
-    if (n > done && (n == asked || !strcmp(cmd, "play stop"))) run_now(cmd); else free(cmd);
+    if (n > done && (n == asked || !strcmp(cmd, "play stop"))) {
+        if (run_now(cmd) && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+    } else free(cmd);
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
 }
 static DWORD WINAPI run_thread(void *arg) { run_now(arg); return 0; }
-static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n); return 0; }
+static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n, 0); return 0; }
+
+void stop_now(void) { stop_thread((void *)(LONG_PTR)turn_take()); }
 
 static void run_owned(char *cmd)
 {
