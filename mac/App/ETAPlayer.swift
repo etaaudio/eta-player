@@ -540,7 +540,7 @@ struct ETAPlayerApp: App {
 /// Quitting stops the music, also on a receiver, and waits until the output is given back.
 @MainActor final class Quit: NSObject, NSApplicationDelegate {
     private var going = false
-    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.show() }
+    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.stats = ListeningLogStats.shared; MenuBarItem.shared.show() }
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         if going { return .terminateLater }
         guard Player.shared.busy else { return .terminateNow }
@@ -608,7 +608,7 @@ struct ContentView: View {
         .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
         .onChange(of: sel) { p.picked = true }
         .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
-        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; begin() }
+        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; ListeningLog.shared.follow(p); begin() }
         .task(id: p.last?.url) { await Cover.keep(p.last?.station == nil ? p.last?.url : nil) }
         .background { Closed { if p.busy { p.stop() } } }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
@@ -741,6 +741,7 @@ struct ContentView: View {
         Toggle("Show Album Art", isOn: $art)
         MenuBarToggle()
         Button("DSP…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
+        ListeningLogMenu()
     }
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.
