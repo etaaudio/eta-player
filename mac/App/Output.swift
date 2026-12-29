@@ -84,23 +84,51 @@ final class Here: @unchecked Sendable {
     /// Plays these files, from this one. Nil, or the error.
     func play(_ urls: [URL], start: Int) -> String? {
         one.withLock {
-            let fresh = child == nil
-            if fresh, !launch() { return "ETA Player couldn't start playing. Quit ETA Player, then open it again." }
+            if !begin() { return "ETA Player couldn't start playing. Quit ETA Player, then open it again." }
             let clean = { (u: URL) in String(u.path.map { $0.isNewline || $0 == "\t" ? "?" : $0 }) }   // ponytail: a name with a tab or a new line in it isn't found, and is skipped
-            if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
-            if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
-            if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
-            if fresh, let out, Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
-            if fresh, !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
-            if fresh, Self.precise { _ = talk("play modulator 7", 10_000) }
-            if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true, fresh { _ = talk("play convert on", 10_000) }
             let r = talk("play files \(start)\t" + urls.map(clean).joined(separator: "\t"), 10_000)
             return r == nil ? lost : r?["ok"] as? Bool == true ? nil : r?["error"] as? String ?? "failed"
         }
     }
 
+    /// The second process, with what is set for its output. False: it doesn't start.
+    private func begin() -> Bool {
+        if child != nil { return true }
+        guard launch(), let out else { return false }
+        if loud < 100 { _ = talk("play volume \(loud)", 10_000) }
+        if case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
+        if case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
+        if BaeTone.of(out.id).runs { tone(out.id) }
+        if Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
+        if !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
+        if Self.precise { _ = talk("play modulator 7", 10_000) }
+        if UserDefaults.standard.object(forKey: "convert") as? Bool ?? true { _ = talk("play convert on", 10_000) }
+        return true
+    }
+
+    /// The BAE add-on, as it is set by the time it is this call's turn. Turned on, the process starts now and not with the next song, so that the window hears at once if something is wrong with the add-on. It takes no device for that.
+    func bae() {
+        one.withLock {
+            guard let out else { return }
+            if child == nil { if BaeTone.of(out.id).runs, !begin() { lost = "ETA Player couldn't start playing. Quit ETA Player, then open it again."; lostAt = Int(ProcessInfo.processInfo.systemUptime * 1000) + 1 } } else { tone(out.id) }
+        }
+    }
+    private func tone(_ id: String) {
+        let cmd = BaeTone.of(id).command
+        guard let r = talk("play bae \(cmd)", 10_000) ?? (cmd == "off" ? nil : ["error": "BAE stopped the playback, and is off now."]) else { return }
+        let said = r.compactMapValues { $0 as? String }, ok = r["ok"] as? Bool ?? false
+        Task { @MainActor in Bae.shared.heard((said as [String: Any]).merging(["ok": ok]) { $1 }, id) }
+    }
+    /// A question to its library: a preset's link, or what is in one.
+    func bae(_ cmd: String) -> [String: Any] { one.withLock { begin() ? talk("play bae \(cmd)", 10_000) ?? [:] : [:] } }
+
     /// Songs the output can't take as they are: converted, or skipped. A second process that starts later reads the setting.
-    func convert(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")") } }
+    func convert(_ on: Bool) {
+        one.withLock {
+            UserDefaults.standard.set(on, forKey: "convert"); _ = talk("play convert \(on ? "on" : "off")")
+            if child != nil, let out, BaeTone.of(out.id).on { tone(out.id) }   // BAE needs it: without it its library isn't loaded
+        }
+    }
 
     /// Long DSD songs that don't fit in memory load while they play.
     func queue(_ on: Bool) { one.withLock { UserDefaults.standard.set(on, forKey: "album queue"); _ = talk("play album-queue \(on ? "on" : "off")") } }

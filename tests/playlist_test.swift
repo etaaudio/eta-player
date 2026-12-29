@@ -5,7 +5,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
-        for k in ["lastPlayed", "lastPlace", "output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
+        for k in ["lastPlayed", "lastPlace", "output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x", "bae x", "modes bae x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
@@ -362,6 +362,34 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(Here.dsd([44100, 96000]) == [] && Here.dsd([176400]) == [64] && Here.dsd([192000, 384000]) == [64, 128], "DSD where DoP fits")
         h.choose(nil)
 
+        // The BAE add-on (bae/): its settings for each output, on their way before the first song. What isn't ETA's never becomes the add-on.
+        let real = (Bae.folder, Bae.release), addons = dir.appendingPathComponent("Add-ons"), page = dir.appendingPathComponent("release")
+        Bae.folder = addons.appendingPathComponent("bae"); Bae.release = page
+        var tone = BaeTone()
+        check(!BaeTone.of("x").on && tone.command == "off" && tone.settings.feed == 0 && tone.settings.guard == 1 && tone.settings.bmode == 0, "BAE is off until it is turned on, and then begins flat, with its peak guard")
+        let convert = UserDefaults.standard.object(forKey: "convert"); UserDefaults.standard.set(true, forKey: "convert")   // it needs it
+        tone.on = true; var set = tone.settings; set.bmode = 1; set.gain_db = -3; tone.settings = set; tone.keep("x")
+        check(BaeTone.of("x") == tone && !BaeTone.of("y").on && BaeTone.of("x").settings.gain_db == -3, "its settings are remembered for their own output")
+        h.choose(.init(id: "x", name: "My DAC"))
+        try "".write(toFile: told, atomically: true, encoding: .utf8)
+        _ = h.play([URL(fileURLWithPath: a)], start: 0)
+        let toned = try String(contentsOfFile: told, encoding: .utf8)
+        check(toned.hasPrefix("play bae on\t\(addons.path)/bae\t\(tone.hex)\t\n") && tone.hex.utf8.count == 672, "and said before the first song: \(toned.prefix(120))")
+        h.choose(nil)
+        await Bae.shared.heard(["ok": false, "error": "The BAE add-on is damaged."], "x")
+        let refused = await Bae.shared.error
+        check(!BaeTone.of("x").on && refused == "The BAE add-on is damaged.", "one that doesn't start is off, and says why")
+        UserDefaults.standard.removeObject(forKey: "bae x")
+        UserDefaults.standard.set(convert, forKey: "convert")
+        var why = await Bae.download()
+        check(why != nil && !FileManager.default.fileExists(atPath: addons.path + "/bae.new"), "no release: \(why ?? "-")")
+        try FileManager.default.createDirectory(at: page, withIntermediateDirectories: true)
+        for f in ["SHA256SUMS", "SHA256SUMS.sig", "libbae_ffi.dylib"] { try "from somebody".write(to: page.appendingPathComponent(f), atomically: true, encoding: .utf8) }
+        why = await Bae.download()
+        let left = try FileManager.default.contentsOfDirectory(atPath: addons.path)
+        check(why == "The BAE add-on isn't signed by ETA." && left.isEmpty, "somebody else's is refused, and nothing of it stays: \(why ?? "-")")
+        (Bae.folder, Bae.release) = real
+
         // The output goes away: its message says "press play", which has to start the same song.
         let says = dir.appendingPathComponent("says"), ends = dir.appendingPathComponent("ends")
         func say(_ trouble: Int, _ player: String) throws { try #"{"ok":true,"stuck":false,"trouble":"\#(trouble > 0 ? "My DAC isn't connected." : "")","trouble_at":\#(trouble),"volume":0.5,"exact":true,"player":\#(player)}"#.appending("\n").write(to: says, atomically: true, encoding: .utf8) }
@@ -530,7 +558,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(p.starting?.station == other, "and plays again: \(press)"); p.stop() }
         UserDefaults.standard.removeObject(forKey: "stations")
 
-        UserDefaults.standard.set(false, forKey: "convert"); Here.shared.choose(.init(id: "x", name: "My DAC"))
+        UserDefaults.standard.set(false, forKey: "convert"); Here.shared.program = h.program; Here.shared.choose(.init(id: "x", name: "My DAC"))
         let ours = Player(); ours.ask = { _ in ["ok": true] }
         let own = Crossfeed.shared.of(ours)
         check(ours.here?.id == "x" && !own.wrappedValue.on, "an output's own is off")
@@ -544,9 +572,21 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(Here.rate("x") == 0 && UserDefaults.standard.bool(forKey: "convert"), "off: its own sample rate, and Convert When Needed stays")
         cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
         check((UserDefaults.standard.dictionary(forKey: "rates") as? [String: Int])?["x"] == 128 && cross.of(ours).wrappedValue.on, "on: DSD and crossfeed are back")
+        let bae = Bae.shared.of("x")
+        bae.wrappedValue.on = true; cross.setModes(ours, false); let silent = !bae.wrappedValue.on; try await Task.sleep(for: .milliseconds(300)); cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
+        check(silent && bae.wrappedValue.on, "All turns BAE off, and back on")
+        bae.wrappedValue.on = false; cross.setModes(ours, false); try await Task.sleep(for: .milliseconds(300)); cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
+        check(!bae.wrappedValue.on, "but not when it was off before")
+        bae.wrappedValue.on = true; cross.of(ours).wrappedValue.on = false
+        for on in [false, true] { cross.setModes(ours, on); try await Task.sleep(for: .milliseconds(300)) }
+        check(bae.wrappedValue.on && !cross.of(ours).wrappedValue.on, "BAE alone comes back alone")
+        check(BaeTone.of("x").command.hasPrefix("on\t"), "BAE on is told to the player")
+        UserDefaults.standard.set(false, forKey: "convert")
+        check(BaeTone.of("x").command == "off" && !bae.wrappedValue.on, "without Convert When Needed its library isn't loaded")
+        UserDefaults.standard.set(true, forKey: "convert"); bae.wrappedValue.on = false; cross.of(ours).wrappedValue.on = true
         let here = cross.effects(ours)
-        check(here.map(\.id) == ["crossfeed", "dither", "volume", "rate", "eta filter"] && here[3].value == "DSD128" && here[1].on, "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
+        check(here.map(\.id) == ["crossfeed", "bae", "dither", "volume", "rate", "eta filter"] && here[4].value == "DSD128" && here[2].on && here[1].value == "Off", "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
         Here.shared.choose(nil)
-        for k in ["convert", "crossfeed x", "crossfeed receiver"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["convert", "crossfeed x", "crossfeed receiver", "bae x", "modes bae x"] + chosen { UserDefaults.standard.removeObject(forKey: k) }
     }
 }

@@ -180,7 +180,7 @@ int main(int argc, char **argv)
             at++;
         }
     }
-    assert(at >= 50000);
+    assert(at >= 50000 && C.tone == &T && !T.on && !T.made && !T.lib.file && !T.lib.dsp_new);   /* the BAE add-on is off: not even loaded */
     loud = 40;
     assert(changed());
     conv_close(&C);
@@ -281,14 +281,14 @@ int main(int argc, char **argv)
     puts("ok   output: Stop frees the device sooner than a pause");
 
     /* the whole second process, on a device that isn't there */
-    snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
+    snprintf(cmd, sizeof cmd, "{ printf 'play bae on\\t/nowhere\\t00\\t\\n'; sleep 0.5; printf 'play bae off\\n'; sleep 0.5; printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
     assert(!system(cmd));
     snprintf(cmd, sizeof cmd, "%s/said", dir);
     FILE *f = fopen(cmd, "r");
     text[fread(text, 1, sizeof text - 1, f)] = 0;
     fclose(f);
     printf("%s", text);
-    assert(strstr(text, "{\"ok\":true,\"count\":1}\n") && strstr(text, "The output isn't connected.") && strstr(text, "\"stuck\":false") && strstr(text, "\"player\":null}\n"));
+    assert(!strncmp(text, "{\"ok\":false,\"error\":\"The BAE add-on isn't complete.\"}\n{\"ok\":true,\"bae\":\"off\"}\n", 74) && strstr(text, "{\"ok\":true,\"count\":1}\n") && strstr(text, "The output isn't connected.") && strstr(text, "\"stuck\":false") && strstr(text, "\"player\":null}\n"));
     puts("ok   output: the second process answers, says what is wrong, and ends with its input");
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     return system(cmd);

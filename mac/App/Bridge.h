@@ -4,5 +4,8 @@
 #include "../../eta-sender/mac/Daemon/wma/Wma.h"
 #include "Output.h"
 #include "art_query.h"
+#include "../../bae/addon.h"
+#include "../../bae/tone.h"
+#include "../../bae/controls.h"
 #include "cd.h"
 #include "steps.h"

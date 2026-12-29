@@ -15,6 +15,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     @Published private var asked: Bool?   // of a receiver, until ETA's service says the same
     @Published private var askedModes: Bool?   // the button in the bar, as long
     @Published var open = false
+    @Published var shows: String? = "crossfeed"   // the effect whose own shows in the window. Not the window's @State: DSPOver has two of it, and only one that scrolls
     private var id = ""
     private var last: Task<Void, Never>?
 
@@ -50,7 +51,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     func modes(_ p: Player) -> Bool {
         if let askedModes { return askedModes }
         if of(p).wrappedValue.on { return true }
-        if let id = p.here?.id { return converts && Self.dsd(id) > 0 }
+        if let id = p.here?.id { return Bae.shared.of(id).wrappedValue.on || converts && Self.dsd(id) > 0 }
         return p.status["dither"] as? String == "on" || !["auto", ""].contains(p.status["dsd"] as? String ?? "")
     }
     private static func dsd(_ id: String) -> Int { let r = (UserDefaults.standard.dictionary(forKey: "rates") ?? [:])[id] as? Int ?? 0; return r < 1000 ? r : 0 }   // 64, 128, 256: DSD; else a sample rate
@@ -58,11 +59,15 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     /// Off, what was chosen is kept for the next time.
     func setModes(_ p: Player, _ on: Bool) {
         let d = UserDefaults.standard, feed = of(p)
-        if feed.wrappedValue.on != on { feed.wrappedValue.on = on }
+        var tone = 0   // 1: this turned BAE off, 2: and there was no crossfeed with it, which then stays off too
+        if let id = p.here?.id { tone = on ? d.integer(forKey: "modes bae \(id)") : !Bae.shared.of(id).wrappedValue.on ? 0 : feed.wrappedValue.on ? 1 : 2 }
+        if feed.wrappedValue.on != on, !on || tone < 2 { feed.wrappedValue.on = on }
         if let id = p.here?.id {
             let r = on ? d.integer(forKey: "modes dsd \(id)") : Self.dsd(id)
             if !on { d.set(r, forKey: "modes dsd \(id)") }
             if r > 0 { Task.detached { Here.shared.rate(on ? r : 0) } }
+            if tone > 0 { Bae.shared.of(id).wrappedValue.on = on }
+            d.set(on ? 0 : tone, forKey: "modes bae \(id)")
         } else {
             for (what, first) in [("dither", "on"), ("dsd", "auto")] {
                 guard let now = p.status[what] as? String else { continue }
@@ -155,7 +160,7 @@ struct DSPOver: View {
 
 /// One row of the DSP window. A new effect is one more entry in Crossfeed.effects.
 struct Effect: Identifiable {
-    enum Control { case none, crossfeed, choice(Binding<String>, [(String, String)]) }
+    enum Control { case none, crossfeed, bae, choice(Binding<String>, [(String, String)]) }
     let id: String, name: String, about: String
     var value: String   // what it does now: Off, a mode, a number
     var on = false   // whether it changes the sound now
@@ -170,8 +175,10 @@ extension Crossfeed {
         var all = [Effect(id: "crossfeed", name: "Crossfeed", about: "Brings the two sides of headphones together, as speakers do.", value: feed.on ? feed.shown.capitalized : "Off", on: feed.on, control: .crossfeed)]
         if let id = p.here?.id {
             let d = UserDefaults.standard, volume = d.object(forKey: "volume") == nil ? 100 : Int(d.double(forKey: "volume").rounded()), rate = Here.rate(id)
+            let bae = Bae.shared, on = bae.there && bae.of(id).wrappedValue.on, stopped = p.player?["bae"] as? String == "failed"
             all += [
-                Effect(id: "dither", name: "Dither", about: "Added by itself while ETA changes the sound: volume, crossfeed or a conversion.", value: converts ? "Automatic" : "Off", on: converts && (volume < 100 || feed.on)),
+                Effect(id: "bae", name: "BAE", about: bae.error ?? "B-Mode, Harmonics, Saturator and Convolution. A free add-on of ETA's.", value: !on ? "Off" : stopped ? "Stopped" : "On", on: on && !stopped, control: .bae),
+                Effect(id: "dither", name: "Dither", about: "Added by itself while ETA changes the sound: volume, crossfeed, BAE or a conversion.", value: converts ? "Automatic" : "Off", on: converts && (volume < 100 || feed.on || on)),
                 Effect(id: "volume", name: "Volume", about: "Below 100 %, the music is turned down here. Set it under Play To.", value: converts ? "\(volume) %" : "Off", on: converts && volume < 100),
                 Effect(id: "rate", name: "Sample Rate", about: "One rate, or DSD, for every song. Set it under Play To.", value: rate == 0 ? "Automatic" : rate < 1000 ? "DSD\(rate)" : "\(String(format: "%g", Double(rate) / 1000)) kHz", on: converts && rate > 0),
             ]
@@ -252,7 +259,7 @@ private struct Lens: ViewModifier {
 }
 
 /// A frosted pane that holds what is drawn or set.
-private struct Well: ViewModifier {
+struct Well: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
         let dark = scheme == .dark, shape = RoundedRectangle(cornerRadius: 14, style: .continuous)   // the window's 28 less the 14 between them
@@ -365,7 +372,7 @@ struct DSPWindow: View {
     @ObservedObject private var c = Crossfeed.shared
     @AppStorage("convert") private var convert = true   // drawn again when these change
     @AppStorage("volume") private var volume = 100.0
-    @State private var feeds = true   // crossfeed's own shows
+    @ObservedObject private var bae = Bae.shared
 
     var body: some View {
         let feed = c.of(p), on = c.modes(p)
@@ -383,9 +390,10 @@ struct DSPWindow: View {
                     if e.id != all.last?.id { Divider() }
                 }
             }.modifier(Well())
-            if feeds { crossfeed(feed) }
+            if c.shows == "crossfeed" { crossfeed(feed) }
+            if c.shows == "bae", bae.there, let id = p.here?.id { BaeControls(id: id, calm: calm, stopped: p.player?["bae"] as? String == "failed") }
         }.padding(14).frame(width: wide).background { Lights(calm: calm) }
-        .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }.tint(calm).accessibilityAction(.escape, close)
+        .background { Button("Close", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }.tint(calm).accessibilityAction(.escape, close).onAppear { if p.here == nil { c.shows = "crossfeed" }; bae.look() }
     }
 
     /// Its name and what it does, and on the right what it does now, or a menu.
@@ -398,15 +406,26 @@ struct DSPWindow: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             switch e.control {
             case .none: Text(e.value).foregroundStyle(e.ready ? Color.ink : Color.soft).fontWeight(e.on ? .semibold : .regular)
-            case .crossfeed:
-                Button { feeds.toggle() } label: {
-                    HStack(spacing: 4) { Text(e.value).fontWeight(e.on ? .semibold : .regular); Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(feeds ? 0 : -90)) }.contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(Color.ink).accessibilityLabel(feeds ? "Hide Crossfeed's Settings" : "Show Crossfeed's Settings")
+            case .crossfeed: folds(e)
+            case .bae:
+                if bae.getting || !bae.looked { ProgressView().controlSize(.small).accessibilityLabel(bae.getting ? "Downloading BAE" : "Looking for BAE") }
+                else if !bae.there { Button("Get BAE…") { bae.get() }.fixedSize().help("Downloads BAE from GitHub, about 1 MB, and checks that it is from ETA") }
+                else {
+                    if bae.old { Button("Update") { bae.get() }.controlSize(.small).fixedSize() }
+                    folds(e)
+                }
             case .choice(let now, let words):
                 Picker(e.name, selection: now) { ForEach(words, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().fixedSize()
             }
         }
         .opacity(e.ready ? 1 : 0.55).accessibilityElement(children: .contain).accessibilityLabel(e.name)
+    }
+
+    private func folds(_ e: Effect) -> some View {
+        let shows = c.shows == e.id
+        return Button { c.shows = shows ? nil : e.id } label: {
+            HStack(spacing: 4) { Text(e.value).fontWeight(e.on ? .semibold : .regular); Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(shows ? 0 : -90)) }.contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(Color.ink).accessibilityLabel("\(shows ? "Hide" : "Show") \(e.name)'s Settings")
     }
 
     @ViewBuilder private func crossfeed(_ b: Binding<Feed>) -> some View {
