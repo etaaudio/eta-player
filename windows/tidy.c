@@ -350,7 +350,7 @@ static void discogs_open(const char *page_) { ShellExecuteW(tidy_win, L"open", W
 /* The user picks an album, then one of the pictures ETA Meta has for it, or a file. The engine runs from Open to Done. Its orders end one after the other, so of those that
  * wait the first `stale` are ones nobody wants any more, and the first `other` were for another album: their pictures don't count. */
 enum { FIND, ARTIST, TITLE, EDITS, MOST_ALBUMS = 100000, MOST_CHOICES = 40, MOST_SHOWN = 24, MOST_BYTES = 20 << 20 };
-typedef struct { int number, pictures; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why. pictures: without a cover, how many it has to choose from; -1: not counted yet, -2: being counted */
+typedef struct { int number, pictures; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain, *first; double changed, first_changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why. pictures: without a cover, how many it has to choose from; -1: not counted yet, -2: being counted. first: the file of the likeliest one, which the grid shows faded */
 typedef struct { int n, w, h; bool online; char *file; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; file: the user's own instead */
 static enum { NO_ART, GRID, ALBUM, DATES } page;
 static art_album *arts, *coming;
@@ -369,7 +369,7 @@ static WNDPROC edit_was;
 
 static void arts_free(art_album **a, int *n)
 {
-    for (int i = 0; i < *n; i++) { free((*a)[i].folder); free((*a)[i].song); free((*a)[i].plain); }
+    for (int i = 0; i < *n; i++) { free((*a)[i].folder); free((*a)[i].song); free((*a)[i].plain); free((*a)[i].first); }
     free(*a);
     *a = NULL; *n = 0;
 }
@@ -658,32 +658,42 @@ static bool has_music(const wchar_t *dir)
     FindClose(h);
     return is_;
 }
-static int pictures_in(const wchar_t *dir, int down, int *copies)
+typedef struct { int n, copies, rank; wchar_t first[LONG_PATH + 4]; } found_pictures;   /* first: the likeliest cover, as the Mac's Art.files ranks them */
+static void pictures_in(const wchar_t *dir, int down, bool beside, found_pictures *to)
 {
     wchar_t p[LONG_PATH + 4];
+    char u[MAX_PATH * 3];
     WIN32_FIND_DATAW d;
-    int n = 0;
     swprintf(p, N(p), L"%ls\\*", dir);
     HANDLE h = FindFirstFileW(p, &d);
-    if (h == INVALID_HANDLE_VALUE) return 0;
+    if (h == INVALID_HANDLE_VALUE) return;
     do {
         if (d.cFileName[0] == '.' || d.cFileName[0] == '@' || d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) continue;   /* "@eaDir" is Synology's own */
-        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { if (is_picture(d.cFileName)) { if (!_wcsnicmp(d.cFileName, L"AlbumArt", 8)) ++*copies; else n++; } continue; }
-        if (down >= 2 || swprintf(p, N(p), L"%ls\\%ls", dir, d.cFileName) < 0) continue;
-        if ((down == 0 && disc_name(d.cFileName)) || !has_music(p)) n += pictures_in(p, down + 1, copies);   /* a folder with other music is another album */
+        if (swprintf(p, N(p), L"%ls\\%ls", dir, d.cFileName) < 0) continue;
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (!is_picture(d.cFileName)) continue;
+            bool copy = !_wcsnicmp(d.cFileName, L"AlbumArt", 8);
+            int rank = art_rank(utf8(d.cFileName, u, sizeof u), beside) + (copy ? 100 : 0);
+            if (copy) to->copies++; else to->n++;
+            if (!to->first[0] || rank < to->rank || (rank == to->rank && StrCmpLogicalW(p, to->first) < 0)) { to->rank = rank; wcscpy(to->first, p); }
+            continue;
+        }
+        bool disc = down == 0 && disc_name(d.cFileName);
+        if (down < 2 && (disc || !has_music(p))) pictures_in(p, down + 1, disc, to);   /* a folder with other music is another album */
     } while (FindNextFileW(h, &d));
     FindClose(h);
-    return n;
 }
 static void CALLBACK count_pictures(PTP_CALLBACK_INSTANCE i, void *p)
 {
     seek_pictures *s = p;
-    char turn[16], n[16], k[16];
-    int copies = 0, found = pictures_in(s->in, 0, &copies);
+    char turn[16], n[16], k[16], first[LONG_PATH * 3] = "";
+    found_pictures all = { 0 };
     (void)i;
-    snprintf(turn, sizeof turn, "%d", s->turn); snprintf(n, sizeof n, "%d", s->number); snprintf(k, sizeof k, "%d", found ? found : copies);
-    answer *a = answer_new((char *[]){ (char *)"pictures", turn, n, k }, 4);
-    if (a) { a->own = true; answer_post(s->to, a); }
+    pictures_in(s->in, 0, true, &all);
+    utf8(all.first, first, sizeof first);
+    snprintf(turn, sizeof turn, "%d", s->turn); snprintf(n, sizeof n, "%d", s->number); snprintf(k, sizeof k, "%d", all.n ? all.n : all.copies);
+    answer *a = answer_new((char *[]){ (char *)"pictures", turn, n, k, first }, 5);
+    if (a) { a->own = true; a->changed = first[0] ? changed_at(first) : 0; answer_post(s->to, a); }
     free(s);
 }
 static void want_pictures(void)
@@ -848,15 +858,16 @@ static void art_hear(answer *a)
     } else if (!strcmp(f[0], "doubt") && n > 1) {
         art_album *b = art_of(atoi(f[1]));
         if (b && b->has && !b->doubt) { b->doubt = n > 2 && f[2][0] ? f[2][0] : '?'; unsorted = true; }
-    } else if (a->own && !strcmp(f[0], "pictures") && n > 3 && atoi(f[1]) == grid_turn) {
+    } else if (a->own && !strcmp(f[0], "pictures") && n > 4 && atoi(f[1]) == grid_turn) {
         art_album *b = art_of(atoi(f[2]));
         counting--;
         if (b && b->pictures == -2) b->pictures = atoi(f[3]);
+        if (b) { free(b->first); b->first = f[4][0] ? _strdup(f[4]) : NULL; b->first_changed = a->changed; }
         want_pictures();
     } else if (a->own && !strcmp(f[0], "song") && atoi(f[1]) == grid_turn) {
         art_album *b = art_of(atoi(f[2]));
         seeking--;
-        if (b) { free(b->song); b->song = f[3][0] ? _strdup(f[3]) : NULL; b->changed = a->changed; if (b->seen == ASKED) b->seen = SEEN; if (b->shared && !b->song) b->has = false; }
+        if (b) { free(b->song); b->song = f[3][0] ? _strdup(f[3]) : NULL; b->changed = a->changed; if (b->seen == ASKED) b->seen = SEEN; if (b->shared && !b->song) { b->has = false; b->pictures = 0; } }
     } else if (!strcmp(f[0], "option") && n > 6 && page == ALBUM && !other && strcmp(f[2], "discogs")) {   /* an older ETA Meta still finds covers there: their terms don't let us show them */
         bool now_ = !strcmp(f[2], "now"), disk = !strcmp(f[2], "disk"), songs = !strcmp(f[2], "songs"), mb = !strcmp(f[2], "musicbrainz");
         const char *cut = strrchr(f[3], '/');
@@ -1910,8 +1921,9 @@ static void grid_draw(view *v, box b)
         if (is_hot(v, T_ALBUM, row[i])) round_box(v, r, 8, fg(0.07f));
         if (a->has && a->seen == UNSEEN) want_song(a);
         picture *m = a->has && a->song ? cover(a->song, a->changed, large, &none) : NULL;
-        if (m) draw_picture(v, m, p, 1); else waits(v, p);
-        if (a->shared && a->has && a->song && !m && none) a->has = false;
+        if (!a->has && a->pictures > 0 && a->first && (m = cover(a->first, a->first_changed, false, NULL))) { fill(v, p, fg(0.1f)); draw_picture(v, m, p, 0.45f); }   /* faded: nobody has chosen it yet */
+        else if (m) draw_picture(v, m, p, 1); else waits(v, p);
+        if (a->shared && a->has && a->song && !m && none) { a->has = false; a->pictures = 0; }   /* 0, as on the Mac: nobody knows whose the pictures in a shared folder are */
         if (a->doubt) { round_box(v, at(p.x + 6, p.y + p.h - 26, 92, 20), 10, rgba(0.1f, 0.08f, 0.05f, 0.85f)); text(v, at(p.x + 6, p.y + p.h - 26, 92, 20), L"May be wrong", 11, SEMIBOLD, CENTRE, rgba(1, 0.8f, 0.35f, 1)); }
         else if (!a->has && a->pictures > 0) {   /* it has pictures to choose from */
             const wchar_t *k = F(L"%d picture%ls", a->pictures, a->pictures == 1 ? L"" : L"s");

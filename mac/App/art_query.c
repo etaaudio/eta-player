@@ -231,3 +231,17 @@ int art_tour(const int *pictures, int n, int *order)
     free(l);
     return k;
 }
+
+static int same_name(const char *a, const char *b) { while (*a && low(*a) == *b) { a++; b++; } return !*a && !*b; }
+static int has_word(const char *s, const char *word)
+{
+    size_t i = 0;
+    for (; *s; s++) { for (i = 0; word[i] && low(s[i]) == word[i]; i++) {} if (!word[i]) return 1; }
+    return 0;
+}
+int art_rank(const char *name, int beside)
+{
+    static const char *const COVER[] = { "cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg" };
+    for (int i = 0; beside && i < 5; i++) if (same_name(name, COVER[i])) return i;
+    return has_word(name, "cover") || has_word(name, "front") ? 10 : 11;
+}

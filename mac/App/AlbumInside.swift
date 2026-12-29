@@ -46,11 +46,11 @@ struct AlbumInside: Equatable, Sendable {
 }
 
 extension AlbumInside {
-    /// How many pictures Album Art has to choose from for an album without a cover: the picture files the library finds for it (Art.files) that a cover can be made of.
+    /// The pictures Album Art has to choose from for an album without a cover: the files the library finds for it (Art.files) that a cover can be made of, the likeliest first.
     /// albums: the folders of all albums, whose pictures are their own. Reads the disk: not for the main thread.
-    static func pictures(_ folder: String, among albums: [String], kinds: Set<String>) -> Int {
+    static func pictures(_ folder: String, among albums: [String], kinds: Set<String>) -> [String] {
         let songs = files(folder, kinds), taken = Art.taken(Set(albums + songs.map { $0.deletingLastPathComponent().path }))
-        return Art.files(songs, taken: taken).filter { ["jpg", "jpeg", "png"].contains(($0.id as NSString).pathExtension.lowercased()) }.count
+        return Art.files(songs, taken: taken).map(\.id).filter { ["jpg", "jpeg", "png"].contains(($0 as NSString).pathExtension.lowercased()) }
     }
 }
 

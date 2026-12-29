@@ -41,9 +41,14 @@ import Foundation
              "Pix/Bare/01 a.wav": "", "Pix/Bare/Inner Album/01 b.wav": "", "Pix/Bare/Inner Album/cover.jpg": "8"])
         let pix = String(cString: realpath(dir.appendingPathComponent("Pix").path, nil))   // as the engine names folders: "/private/var", not "/var"
         let albums = ["Nora Vale - Glass Harbor", "Box", "Bare", "Bare/Inner Album"].map { pix + "/" + $0 }
-        func pictures(_ a: String) -> Int { AlbumInside.pictures(pix + "/" + a, among: albums, kinds: ["wav"]) }
+        func files(_ a: String) -> [String] { AlbumInside.pictures(pix + "/" + a, among: albums, kinds: ["wav"]).map { String($0.dropFirst(pix.count + 1)) } }
+        func pictures(_ a: String) -> Int { files(a).count }
         ck("pictures beside the songs and in Scans, the same bytes once, only those a cover can be made of", pictures("Nora Vale - Glass Harbor") == 3)
         ck("above CD 1 and CD 2, and in them", pictures("Box") == 2)
+        ck("the grid shows the one named as a front, not the first by name", files("Box").first == "Box/box-front.png")
+        ck("else the first by name", files("Nora Vale - Glass Harbor").first == "Nora Vale - Glass Harbor/IMG_2041.jpg")
+        put(["Pix/Named/01 a.wav": "", "Pix/Named/a front.jpg": "a", "Pix/Named/folder.jpg": "b", "Pix/Named/Scans/cover.jpg": "c"])
+        ck("folder.jpg beside the songs goes before all others", files("Named").first == "Named/folder.jpg")
         ck("another album's pictures aren't its own", pictures("Bare") == 0)
         ck("a folder that isn't there has none", pictures("Gone") == 0)
 

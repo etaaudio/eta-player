@@ -11,4 +11,6 @@ void art_query_guess(const char *folder, char *artist, size_t artist_size, char 
 /* Pick Covers on Windows (the Mac's is CoverTour, in AlbumInside.swift): of the albums without a cover, those with pictures, the one with the most first, else in their order.
  * order: n places; what it returns of them are used. */
 int art_tour(const int *pictures, int n, int *order);
+/* Which picture the grid shows for an album without a cover, on Windows (the Mac has it from the library's Art.files): the lowest first, by the file's name. beside: it is in the songs' folder. */
+int art_rank(const char *name, int beside);
 #endif

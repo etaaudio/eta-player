@@ -70,6 +70,10 @@ int main(void)
     int n = art_tour(pictures, 6, order);
     if (n != 4 || memcmp(order, want, sizeof want)) { bad++; printf("FAIL art_tour: %d albums\n", n); }
     if (art_tour(pictures, 0, order) != 0) { bad++; printf("FAIL art_tour of none\n"); }
+    /* the picture the grid shows: cover.jpg and the like beside the songs, then a name with cover or front, then the rest */
+    const char *names[] = { "cover.jpg", "Cover.PNG", "Folder.jpg", "folder.png", "FRONT.jpg", "Box-Front.jpg", "IMG_2041.jpg" };
+    for (int i = 1; i < 7; i++) if (art_rank(names[i - 1], 1) >= art_rank(names[i], 1)) { bad++; printf("FAIL %s doesn't go before %s\n", names[i - 1], names[i]); }
+    if (art_rank("folder.jpg", 0) != art_rank("back.jpg", 0) || art_rank("cover.jpg", 0) != art_rank("my cover.jpg", 1)) { bad++; printf("FAIL a name in Scans counts as beside the songs\n"); }
     printf(bad ? "%d failed\n" : "ok   art query\n", bad);
     return bad != 0;
 }

@@ -72,7 +72,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
-| Album Art marks albums without a cover that have pictures to choose from, with how many | yes | yes |
+| Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
 | Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
 | Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |

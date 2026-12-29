@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
         var turn = 0                // one more with every new cover
         var known: Album?           // the same one in the library
         var pictures: Int?          // without a cover: how many it has to choose from; nil: not counted yet
+        var first: String?          // the file of the likeliest one, which the grid shows faded
         var key: String { folder + "\n" + title.lowercased() }   // as Album.ID
         var name: String { title.isEmpty ? (folder as NSString).lastPathComponent : title }
     }
@@ -302,15 +303,20 @@ import UniformTypeIdentifiers
     /// How many pictures each album without a cover has, three at a time: from a NAS each takes a while. Only the names of files are read, and those of the same size.
     private func countPictures() {
         counting?.cancel()
-        let all = albums.map(\.folder), job: @Sendable (Int, String) async -> (Int, Int) = { id, f in (id, await onThread { AlbumInside.pictures(f, among: all, kinds: LibrarySong.kinds) }) }
+        let all = albums.map(\.folder), job: @Sendable (Int, String) async -> (Int, [String]) = { id, f in (id, await onThread { AlbumInside.pictures(f, among: all, kinds: LibrarySong.kinds) }) }
         let bare = albums.filter { !$0.has }.map { ($0.id, $0.folder) }
         counting = Task { [weak self] in
             var left = bare[...]
-            await withTaskGroup(of: (Int, Int).self) { g in
+            await withTaskGroup(of: (Int, [String]).self) { g in
                 for _ in 0..<3 { if let a = left.popFirst() { g.addTask { await job(a.0, a.1) } } }
-                for await (id, n) in g {
+                for await (id, files) in g {
                     guard let self, !Task.isCancelled else { g.cancelAll(); return }
-                    if let at = self.albums.firstIndex(where: { $0.id == id }), self.albums[at].pictures == nil { self.albums[at].pictures = n }
+                    if let at = self.albums.firstIndex(where: { $0.id == id }) {
+                        var b = self.albums[at]   // one change, not two: each draws the grid
+                        b.first = files.first
+                        if b.pictures == nil { b.pictures = files.count }
+                        self.albums[at] = b
+                    }
                     if let a = left.popFirst() { g.addTask { await job(a.0, a.1) } }
                 }
             }
@@ -396,6 +402,7 @@ struct ArtView<Folders: View>: View {
                 if n > 0 { ProgressView().controlSize(.mini) } else { Image(systemName: "rectangle.stack").fontWeight(.semibold) }
                 Text(n > 0 ? "Counting Pictures…" : "Pick Covers (\(a.choosable))").monospacedDigit()
             }
+            .foregroundStyle(scheme == .dark ? .white : .black)   // as Filled: glass makes .primary paler
             .padding(.horizontal, 14).modifier(Pilled()).contentShape(Capsule())
         }
         .buttonStyle(.plain).disabled(n > 0 || a.choosable == 0 || a.saving)
@@ -692,17 +699,25 @@ private struct Pip: View {
     }
 }
 
-/// An album among all: its cover is read when it comes into view.
+/// An album among all: its cover is read when it comes into view. Without one, the first picture it has to choose from shows faded, as nobody has chosen it yet.
 struct ArtCell: View {
     let album: ArtPicker.Entry, press: () -> Void
     @State private var picture: NSImage?
+    @State private var preview: NSImage?
+    private static let queue = CoverQueue()   // for previews, which can be large scans on a NAS
     static let kept: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 250; return c }()
 
     var body: some View {
         Button(action: press) {
             VStack(alignment: .leading, spacing: 2) {
                 Color.clear.aspectRatio(1, contentMode: .fit)
-                    .overlay { if let picture { Image(nsImage: picture).resizable().scaledToFill() } else { Rectangle().fill(.quaternary); Image(systemName: "music.note").font(.system(size: 36)).foregroundStyle(.secondary) } }
+                    .overlay {
+                        if let picture { Image(nsImage: picture).resizable().scaledToFill() } else {
+                            Rectangle().fill(.quaternary)
+                            if !album.has, album.pictures ?? 0 > 0, let preview { Image(nsImage: preview).resizable().scaledToFill().opacity(0.45) }
+                            else { Image(systemName: "music.note").font(.system(size: 36)).foregroundStyle(.secondary) }
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         if !album.doubt.isEmpty { Pip(text: "May be wrong", sign: "questionmark.circle") }
@@ -714,8 +729,8 @@ struct ArtCell: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel("\(album.name), \(album.artist)\(album.has ? "" : ", no cover")\(!album.has && album.pictures ?? 0 > 0 ? ", \(album.pictures!) to choose from" : "")\(album.doubt.isEmpty ? "" : ", may be wrong")")
-        .task(id: album.turn) {
-            if !album.has { picture = nil; return }
+        .task(id: Shows(turn: album.turn, has: album.has, first: album.first)) {
+            if !album.has { picture = nil; await look(); return }
             let a = album, k = a.key as NSString
             if let i = Self.kept.object(forKey: k) { picture = i; return }
             // The library's small one at once, unless it is of the cover before; then a sharper one.
@@ -727,6 +742,18 @@ struct ArtCell: View {
             if Task.isCancelled { return }
             Self.kept.setObject(i, forKey: k); picture = i
         }
+    }
+
+    private struct Shows: Equatable { let turn: Int, has: Bool, first: String? }
+    private func look() async {
+        guard let f = album.first else { preview = nil; return }
+        if let i = Self.kept.object(forKey: f as NSString) { preview = i; return }
+        let u = URL(fileURLWithPath: f)
+        guard (try? await Task.sleep(for: .seconds(0.1))) != nil, let place = await Self.queue.wait(u) else { return }   // not for those that rush by
+        let i = await onThread { Cover.small(CGImageSourceCreateWithURL(u as CFURL, nil), 320) }
+        Self.queue.done(place)
+        if let i { Self.kept.setObject(i, forKey: f as NSString) }
+        if !Task.isCancelled { preview = i }
     }
 
     /// A song of an album that isn't in the library, which Cover can ask for its picture.
