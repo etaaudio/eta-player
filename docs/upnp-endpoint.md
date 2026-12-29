@@ -16,7 +16,7 @@ The player could load `libeta_upnp` in process, the way the BAE add-on loads its
 
 The player could instead start a helper, the way the Mac already starts a second ETA Player for this computer's outputs. The helper owns pupnp. The player talks to it with one command per line. A helper crash leaves the player running, and Mac and Windows can share the same commands.
 
-This design uses the helper. The library in `eta-upnp/` stays the helper's engine. The player never calls pupnp.
+This design uses the helper. The library in [etaaudio/eta-upnp](https://github.com/etaaudio/eta-upnp) stays the helper's engine. The player never calls pupnp.
 
 ## Add-on files
 
@@ -31,7 +31,7 @@ ETA Player checks the signature the same way it checks other add-ons from that r
 
 On the Mac the helper lives in `ETA/Add-ons`. On Windows it lives in `Add-ons` beside the player. Updates of the player leave that folder alone.
 
-Until `etaaudio/eta-upnp` exists, the library sources live in this repository under `eta-upnp/`. The helper binary is built from those sources and published only as a signed add-on.
+The library sources live in `etaaudio/eta-upnp`. The helper binary is built from those sources and published only as a signed add-on.
 
 ## Helper commands
 
