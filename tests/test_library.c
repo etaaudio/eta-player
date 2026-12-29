@@ -623,6 +623,22 @@ static void test_samples(void)
     printf("ok   library: the names of the small covers\n");
 }
 
+static void test_shared(void)   /* folders with several albums: there cover.jpg goes before the picture in a song only if it was chosen */
+{
+    keep k = some();
+    map m = { 0 };
+    shelf *s = shelf_parts(&k);
+    shelf_shared(s, &m); shelf_free(s);
+    assert(!m.n);   /* an album in two folders, CD 1 and CD 2, shares neither */
+    put(&k, "M:\\a\\blue\\3.flac", "Ultramarine", "Copper Fable", "Ultramarine", "Jazz", 1958, 0, HI);
+    put(&k, "M:\\a\\disco\\CD 2\\2.flac", "Slow Tide", "Velvet Parallax", "Northern Lines", "House", 1997, 0, CD);
+    s = shelf_parts(&k);
+    shelf_shared(s, &m); shelf_free(s);
+    assert(m.n == 2 && map_at(&m, "M:\\a\\blue", false) && map_at(&m, "M:\\a\\disco\\CD 2", false));
+    map_free(&m); end(&k);
+    printf("ok   library: folders that albums share\n");
+}
+
 static void test_unlook(void)   /* an album with another cover: its look goes, and an index without it is saved and read */
 {
     keep k = { 0 }, l = { 0 };
@@ -678,4 +694,34 @@ static void test_dates(void)   /* the folder is read again while the old rows st
     printf("ok   release dates: what a row shows is there\n");
 }
 
-int main(void) { test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+static album_names named(const char *folder, const char *songs, const char *by, const char *artist, const char *title)   /* songs: with | between them, all by `by` in their tags */
+{
+    char list[600], path[8][300];
+    const char *p[8], *b[8];
+    int n = 0;
+    album_names a;
+    snprintf(list, sizeof list, "%s", songs);
+    for (char *s = strtok(list, "|"); s; s = strtok(NULL, "|"), n++) { snprintf(path[n], sizeof path[n], "%s\\%s", folder, s); p[n] = path[n]; b[n] = by; }
+    album_named(folder, p, b, n, artist, title, &a);
+    return a;
+}
+static bool is(album_names a, const char *artist, const char *title, const char *other, bool guessed) { return !strcmp(a.artist, artist) && !strcmp(a.title, title) && !strcmp(a.other, other) && a.guessed == guessed; }
+static void test_names(void)   /* what Album Art searches for: the Mac's album_inside_test.swift has the same cases */
+{
+    assert(is(named("M:\\Glass Harbor", "Glass Harbor - Track 1.wav|Glass Harbor - Track 2.wav", "", "", ""), "Glass Harbor", "Glass Harbor", "", true));
+    assert(is(named("M:\\Glass Harbor - Live In Session", "01 One.wav|02 Two.wav", "", "", ""), "Glass Harbor", "Live In Session", "Glass Harbor - Live In Session", true));
+    assert(is(named("M:/x/Glass Harbor - Northern Lines [DSD64]", "01 One.dsf", "", "", ""), "Glass Harbor", "Northern Lines", "Glass Harbor - Northern Lines", true));
+    assert(is(named("M:\\1976 - Paper Moons", "01 One.wav", "", "", ""), "", "Paper Moons", "", true));   /* a year is no artist */
+    assert(is(named("M:\\2010- Paper Moons", "01 a.wav", "", "", ""), "", "Paper Moons", "", true));
+    assert(is(named("M:\\1984", "01 a.wav", "", "", ""), "", "1984", "", true) && is(named("M:\\1973-03-04", "01 a.wav", "", "", ""), "", "1973-03-04", "", true));
+    assert(is(named("M:\\Mix", "A - x.wav|B - y.wav", "", "", ""), "", "Mix", "", true));   /* songs by several */
+    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "S\xC3\xB6ren Vale", "Tide Tables"), "S\xC3\xB6ren Vale", "Tide Tables", "", false));   /* tags go first */
+    assert(is(named("M:\\Some Folder", "A - x.wav", "C", "", "Tide Tables"), "C", "Tide Tables", "", false) && is(named("M:\\Some Folder", "A - x.wav", "", "", "Tide Tables"), "A", "Tide Tables", "", true));
+    assert(is(named("M:\\Box", "CD 1\\01 a.wav|CD 1\\02 b.wav|CD 2\\01 c.wav", "", "", ""), "", "Box", "", true));   /* a disc's folder is no title */
+    assert(is(named("M:\\None", "", "", "", ""), "", "None", "", true));
+    assert(album_is("Blue", "blue") && album_is("Blue (Disc 1)", "Blue") && album_is("Blue CD 2", "Blue") && !album_is("Blue Harbor", "Blue") && !album_is("Blue (Live)", "Blue"));
+    assert(album_is("", "") && !album_is("Blue", "") && !album_is("", "Blue"));   /* the songs without an album in a shared folder */
+    printf("ok   album art: names from the files and the folder\n");
+}
+
+int main(void) { test_names(); test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }

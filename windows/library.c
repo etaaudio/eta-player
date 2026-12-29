@@ -87,6 +87,64 @@ void plain_text(const char *s, char *out, size_t cap)
 #endif
 }
 
+/* ---- names for an album without tags ---- */
+
+static const char *most_say(char *const *all, int n)   /* what more than half of them say, or "" */
+{
+    const char *is = "";
+    int lead = 0, times = 0;
+    for (int i = 0; i < n; i++) { if (!lead) is = all[i]; lead += strcmp(all[i], is) ? -1 : 1; }
+    for (int i = 0; i < n; i++) times += !strcmp(all[i], is);
+    return times * 2 > n ? is : "";
+}
+static const char *after_year(const char *s)   /* "1976 - Title"; "1984" and "1973-03-04" stay */
+{
+    if ((strncmp(s, "19", 2) && strncmp(s, "20", 2)) || !isdigit((unsigned char)s[2]) || !isdigit((unsigned char)s[3])) return s;
+    const char *p = s + 4 + strspn(s + 4, " ");
+    if (*p != '-') return s;
+    const char *q = p + 1 + strspn(p + 1, " ");
+    return !*q || (q == p + 1 && isdigit((unsigned char)*q)) ? s : q;
+}
+void album_named(const char *folder, const char *const *songs, const char *const *by, int n, const char *artist, const char *title, album_names *out)
+{
+    char **artists = calloc((size_t)n + 1, sizeof *artists), **titles = calloc((size_t)n + 1, sizeof *titles), name[800];
+    if (!artists || !titles) abort();
+    for (int i = 0; i < n; i++) {
+        tags t = { 0 };
+        eta_tags_from_name(songs[i], &t);
+        const char *a = t.artist ? t.artist : "", *b = t.album ? t.album : "";
+        if (!a[strspn(a, "0123456789")]) a = "";   /* "1976 - Title" isn't by 1976 */
+        if (eta_disc((const uint8_t *)b, strlen(b)) == 1) b = "";   /* the folder of a box's disc */
+        if (!(artists[i] = strdup(a)) || !(titles[i] = strdup(b))) abort();
+        eta_tags_free(&t);
+    }
+    *out = (album_names){ 0 };
+    snprintf(out->artist, sizeof out->artist, "%s", artist[0] ? artist : most_say((char *const *)by, n));
+    if (!out->artist[0]) { snprintf(out->artist, sizeof out->artist, "%s", most_say(artists, n)); out->guessed = out->artist[0]; }
+    snprintf(out->title, sizeof out->title, "%s", title);
+    if (!title[0]) {
+        const char *cut = folder;
+        for (const char *p = folder; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) cut = p + 1;
+        snprintf(name, sizeof name, "%s", cut);
+        eta_clean(name);
+        const char *whole = after_year(name), *t = after_year(most_say(titles, n));
+        snprintf(out->title, sizeof out->title, "%s", t[0] ? t : whole);
+        if (strcmp(whole, out->title)) snprintf(out->other, sizeof out->other, "%s", whole);
+        out->guessed = true;
+    }
+    for (int i = 0; i < n; i++) { free(artists[i]); free(titles[i]); }
+    free(artists); free(titles);
+}
+bool album_is(const char *tag, const char *title)
+{
+    char a[800], b[800];
+    plain_text(tag, a, sizeof a); plain_text(title, b, sizeof b);
+    size_t n = strlen(b);
+    if (!n || strncmp(a, b, n)) return !n && !a[0];
+    const char *rest = a + n + strspn(a + n, " ([,-");
+    return !a[n] || (rest > a + n && eta_disc((const uint8_t *)rest, strlen(rest)) == 1);
+}
+
 static int slash(const char *p) { int at = -1; for (int i = 0; p[i]; i++) if (p[i] == '/' || p[i] == '\\') at = i; return at; }
 bool path_inside(const char *path, const char *folder)
 {
@@ -459,6 +517,20 @@ void shelf_free(shelf *s)
     for (int i = 0; i < s->n; i++) for (int j = 0; j < s->a[i].n; j++) song_drop(s->a[i].songs[j]);
     while (s->mem) { struct block *b = s->mem->next; free(s->mem); s->mem = b; }
     map_free(&s->home); free(s->a); free(s);
+}
+void shelf_shared(const shelf *parts, map *out)
+{
+    map one = { 0 };   /* of each folder an album in it, counted from 1 */
+    char dir[1100];
+    for (int i = 0; i < parts->n; i++) for (int j = 0; j < parts->a[i].n; j++) {
+        const char *p = parts->a[i].songs[j]->path;
+        int cut = slash(p);
+        snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, p);
+        void **v = map_at(&one, dir, true), *own = (void *)(uintptr_t)(i + 1);
+        if (*v && *v != own) map_at(out, dir, true);
+        *v = own;
+    }
+    map_free(&one);
 }
 int shelf_find(const shelf *s, const char *id) { void **v = map_at((map *)&s->home, id, false); return v ? (int)(uintptr_t)*v - 1 : -1; }
 void album_version(const album *a, int i, int *from, int *to)

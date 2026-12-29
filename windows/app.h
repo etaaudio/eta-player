@@ -61,6 +61,7 @@ void play_row(int row);
 void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
+void to_covers(void);                                /* from the playlist or an open album */
 void show_artist(const char *name);
 enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
@@ -98,6 +99,7 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
@@ -109,6 +111,8 @@ void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
 void out_set_rate(int r);
+bool out_dop(void);                                 /* DSD songs go to it as DoP, because the user says that it knows DoP; else as PCM. Not for ASIO */
+void out_set_dop(bool on);
 int out_feed(void);                                  /* its crossfeed, as in BAE: 1 low, 2 medium, 3 strong, 5 custom, 6 resistor; below 0: off, and which it was */
 void out_set_feed(int f);
 int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3, 4: the resistor and the source, powers of ten in ohms */
@@ -169,7 +173,7 @@ void covers_doing(wchar_t *text);
 void covers_draw(view *v, box b, float below);       /* below: how much of its end the player covers */
 enum { ORDERS_WIDE = 408 };   /* the orders, 6 of 60 and 6 around them, and the button for editions, 8 beside them and 34 wide */
 extern bool editions;      /* all editions of an album are one */
-bool covers_order(view *v, float x, float y, float right);
+void covers_order(view *v, float x, float y, float right);   /* the switch for the order and the button for editions, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */

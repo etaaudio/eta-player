@@ -276,10 +276,10 @@ static void editions_button(view *v, float x, float y)   /* one round button bes
     if (editions) round_box(v, at(x + 3, y + 3, 28, 28), 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, C_EDITIONS, 0)) round_box(v, at(x + 3, y + 3, 28, 28), 14, fg(0.06f));
     icon(v, x + 17, y + 17, 0xE81E, 15, fg(editions ? 1 : 0.6f));   /* layers */
 }
-bool covers_order(view *v, float x, float y, float right)
+static bool away(void) { return !browsing || opened(); }   /* the covers don't show: a click on an order leads to them, and Tempo doesn't change to key */
+void covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
-    if (opened()) return false;   /* one album: nothing to sort */
     right -= ORDERS_WIDE - (N(ORDERS) * 60 + 6);   /* the button's */
     W_ = fminf(60, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
@@ -297,13 +297,18 @@ bool covers_order(view *v, float x, float y, float right)
         spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
         if (i == GENRE_ || i == FORMAT_) wcscpy(s->tip, L"Double-click to sort by genre and format");
-        else if (i == TEMPO_ && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
+        else if (i == TEMPO_ && on && !away()) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
         text(v, s->b, name, size, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
     editions_button(v, x + N(ORDERS) * W_ + 6 + 8, y);
-    return true;
 }
-static void set_order(int o) { if (o == BY_TEMPO) o = half; sort_by = (order)o; set_setting(L"order", o); set_setting(L"half", half); remember(); covers_sort(); }
+static void set_order(int o)
+{
+    if (o == BY_TEMPO) o = half;
+    sort_by = (order)o; set_setting(L"order", o); set_setting(L"half", half);
+    remember(); covers_sort();
+    if (away()) to_covers();
+}
 
 /* ---- the row of covers ---- */
 
@@ -1215,7 +1220,7 @@ void covers_click(view *v, int id, int arg, bool twice)
     switch (id) {
     case C_ORDER:
         if (twice && arg != GENRE_ && arg != FORMAT_) break;   /* its first click did it */
-        if (arg == TEMPO_ && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
+        if (arg == TEMPO_ && !away() && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
         set_order(twice ? BY_BOTH : FIELDS_[arg]);
         break;
     case C_EDITIONS: editions = !editions; set_setting(L"editions", editions); library_editions(editions); break;   /* where you are stays: covers_news */
