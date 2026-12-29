@@ -57,15 +57,19 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
+$(OUT)/art_query.o: App/art_query.c App/art_query.h
+	@mkdir -p $(OUT)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/art_query.c -o $@
+
 $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
 	rm -f $@ && ar rcs $@ $(OUT)/output/*.o
 
-$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
+$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o $(OUT)/art_query.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
 check:
@@ -82,8 +86,10 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	$(OUT)/cover_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/FoundDates.swift ../tests/found_dates_test.swift -o $(OUT)/found_dates_test
 	$(OUT)/found_dates_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(TAGS) App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(filter-out %/CoverFlow.swift %/Covers.swift %/SearchBubble.swift,$(LIBRARY)) App/Cover.swift App/CoverHue.swift $(OUT)/LibraryCore.o App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
 	$(OUT)/album_inside_test
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g App/art_query.c ../tests/test_art_query.c -o $(OUT)/art_query_test
+	$(OUT)/art_query_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test

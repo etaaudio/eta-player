@@ -4,6 +4,7 @@
 #include "dates.h"
 #include "engine.h"
 #include "../mac/App/cd.h"      /* the disc and the icons are the Mac's own */
+#include "../mac/App/art_query.h"   /* and what Album Art searches for */
 #include "../mac/App/steps.h"
 #include <wincodec.h>
 #include <dwmapi.h>
@@ -13,7 +14,7 @@
 
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
-       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE,
+       T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_PICK, T_NEXT, T_PREV, T_END, T_PATH,
        T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
@@ -349,7 +350,7 @@ static void discogs_open(const char *page_) { ShellExecuteW(tidy_win, L"open", W
 /* The user picks an album, then one of the pictures ETA Meta has for it, or a file. The engine runs from Open to Done. Its orders end one after the other, so of those that
  * wait the first `stale` are ones nobody wants any more, and the first `other` were for another album: their pictures don't count. */
 enum { FIND, ARTIST, TITLE, EDITS, MOST_ALBUMS = 100000, MOST_CHOICES = 40, MOST_SHOWN = 24, MOST_BYTES = 20 << 20 };
-typedef struct { int number; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why */
+typedef struct { int number, pictures; enum { UNSEEN, ASKED, SEEN } seen; bool has, shared; char doubt; wchar_t artist[150], title[150]; char *folder, *song, *plain; double changed; } art_album;   /* song: one with the album's cover. shared: other albums are in its folder, and has is only a guess until its song is found. doubt: the first letter of why. pictures: without a cover, how many it has to choose from; -1: not counted yet, -2: being counted */
 typedef struct { int n, w, h; bool online; char *file; wchar_t from[80], more[160]; picture *big, *tiny; } choice;   /* n: the engine's number; file: the user's own instead */
 static enum { NO_ART, GRID, ALBUM, DATES } page;
 static art_album *arts, *coming;
@@ -361,6 +362,8 @@ static bool loading, only_none, checked, unsorted, local_there, online, unfinish
 static struct change { int nth; char *folder; } *were;   /* what Undo takes back */
 static int nwere, changes;
 static float grid_at;
+static struct { int *ids, *pictures, n, at, none; bool on; } tour;   /* Pick Covers: the albums' numbers; at == n: it is done */
+static int counting, count_next;   /* pictures are counted for so many albums now; those before count_next are asked */
 static HWND edits[EDITS];
 static WNDPROC edit_was;
 
@@ -385,7 +388,8 @@ static void art_free(void)
     free(row);
     row = NULL; nrow = 0;
     while (nwere) free(were[--nwere].folder);
-    changes = stale = other = seeking = 0; grid_at = 0;
+    changes = stale = other = seeking = counting = count_next = 0; grid_at = 0;
+    free(tour.ids); free(tour.pictures); memset(&tour, 0, sizeof tour);
     unfinished = checked = only_none = loading = unsorted = false;
     grid_turn++;
     DragAcceptFiles(tidy_win, FALSE);
@@ -453,6 +457,17 @@ static void to_grid(void)
     rows_make();
     check();
 }
+/* What MusicBrainz is asked for (art_query.c): from the tags without disc numbers, formats, remaster and edition notes; without tags, from the folder's name. The user can change it. */
+static void query_fields(const art_album *a)
+{
+    char by[600], title[600];
+    const char *name = strrchr(a->folder, '/');
+    utf8(a->artist, by, sizeof by); utf8(a->title, title, sizeof title);
+    if (!strcmp(title, name ? name + 1 : a->folder)) title[0] = 0;   /* without one in the tags the grid shows the folder's name */
+    art_query(by); art_query(title);
+    art_query_guess(a->folder, by, sizeof by, title, sizeof title);
+    SetWindowTextW(edits[ARTIST], W(by)); SetWindowTextW(edits[TITLE], W(title));
+}
 static void to_album(int i)
 {
     char n[16];
@@ -463,7 +478,7 @@ static void to_album(int i)
     choices_free();
     page = ALBUM; cur = i; scrolled = 0;
     T.focus_id = T_BACK; T.focus_arg = 0;
-    SetWindowTextW(edits[ARTIST], arts[i].artist); SetWindowTextW(edits[TITLE], arts[i].title);
+    query_fields(&arts[i]);
     DragAcceptFiles(tidy_win, TRUE);
     SetFocus(tidy_win);
     snprintf(n, sizeof n, "%d", arts[i].number);
@@ -618,6 +633,109 @@ static void want_song(art_album *a)
     if (TrySubmitThreadpoolCallback(find_song, s, NULL)) { seeking++; a->seen = ASKED; } else free(s);
 }
 
+/* How many pictures an album without a cover has to choose from, on a thread, three albums at a time: from a NAS each folder takes a while. Only names are read: the pictures beside
+ * its songs, in its folders without music ("Scans") and in "CD 1"; Windows Media Player's copies only if there are no others. */
+// ponytail: the same picture twice counts twice here; the album's page shows what the engine has, and its count then
+typedef struct { HWND to; int turn, number; wchar_t in[LONG_PATH]; } seek_pictures;
+static bool is_picture(const wchar_t *n) { const wchar_t *e = wcsrchr(n, '.'); return e && (!_wcsicmp(e, L".jpg") || !_wcsicmp(e, L".jpeg") || !_wcsicmp(e, L".png")); }
+static bool disc_name(const wchar_t *n)   /* "CD 1", "Disc_2" */
+{
+    size_t k = !_wcsnicmp(n, L"disc", 4) || !_wcsnicmp(n, L"disk", 4) ? 4 : !_wcsnicmp(n, L"dvd", 3) ? 3 : !_wcsnicmp(n, L"cd", 2) ? 2 : 0;
+    if (!k) return false;
+    while (n[k] && wcschr(L" _.-", n[k])) k++;
+    return iswdigit(n[k]);
+}
+static bool has_music(const wchar_t *dir)
+{
+    wchar_t p[LONG_PATH + 4];
+    char u[MAX_PATH * 3];
+    WIN32_FIND_DATAW d;
+    bool is_ = false;
+    swprintf(p, N(p), L"%ls\\*", dir);
+    HANDLE h = FindFirstFileW(p, &d);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do is_ = !(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_music(utf8(d.cFileName, u, sizeof u)); while (!is_ && FindNextFileW(h, &d));
+    FindClose(h);
+    return is_;
+}
+static int pictures_in(const wchar_t *dir, int down, int *copies)
+{
+    wchar_t p[LONG_PATH + 4];
+    WIN32_FIND_DATAW d;
+    int n = 0;
+    swprintf(p, N(p), L"%ls\\*", dir);
+    HANDLE h = FindFirstFileW(p, &d);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (d.cFileName[0] == '.' || d.cFileName[0] == '@' || d.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) continue;   /* "@eaDir" is Synology's own */
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { if (is_picture(d.cFileName)) { if (!_wcsnicmp(d.cFileName, L"AlbumArt", 8)) ++*copies; else n++; } continue; }
+        if (down >= 2 || swprintf(p, N(p), L"%ls\\%ls", dir, d.cFileName) < 0) continue;
+        if ((down == 0 && disc_name(d.cFileName)) || !has_music(p)) n += pictures_in(p, down + 1, copies);   /* a folder with other music is another album */
+    } while (FindNextFileW(h, &d));
+    FindClose(h);
+    return n;
+}
+static void CALLBACK count_pictures(PTP_CALLBACK_INSTANCE i, void *p)
+{
+    seek_pictures *s = p;
+    char turn[16], n[16], k[16];
+    int copies = 0, found = pictures_in(s->in, 0, &copies);
+    (void)i;
+    snprintf(turn, sizeof turn, "%d", s->turn); snprintf(n, sizeof n, "%d", s->number); snprintf(k, sizeof k, "%d", found ? found : copies);
+    answer *a = answer_new((char *[]){ (char *)"pictures", turn, n, k }, 4);
+    if (a) { a->own = true; answer_post(s->to, a); }
+    free(s);
+}
+static void want_pictures(void)
+{
+    for (; counting < 3 && count_next < narts; count_next++) {
+        art_album *a = &arts[count_next];
+        seek_pictures *s = !a->has && a->pictures == -1 ? calloc(1, sizeof *s) : NULL;
+        if (!s) continue;
+        s->to = tidy_win; s->turn = grid_turn; s->number = a->number;
+        wide(a->folder, s->in, N(s->in));
+        for (wchar_t *c = s->in; *c; c++) if (*c == '/') *c = '\\';
+        if (TrySubmitThreadpoolCallback(count_pictures, s, NULL)) { counting++; a->pictures = -2; } else free(s);
+    }
+}
+static int uncounted(void) { int n = 0; for (int i = 0; i < narts; i++) n += !arts[i].has && arts[i].pictures < 0; return n; }
+static int choosable(void) { int n = 0; for (int i = 0; i < narts; i++) n += !arts[i].has && arts[i].pictures > 0; return n; }
+
+/* Pick Covers: one album without a cover after the other, those with the most pictures first. Those without any are left out, and counted. */
+static void tour_go(void)
+{
+    art_album *a = tour.at < tour.n ? art_of(tour.ids[tour.at]) : NULL;
+    note[0] = 0;
+    if (a) to_album((int)(a - arts)); else { tour.at = tour.n; to_grid(); }
+}
+static void tour_start(void)
+{
+    int *pictures = calloc((size_t)narts + 1, sizeof *pictures), *order = calloc((size_t)narts + 1, sizeof *order);
+    free(tour.ids); free(tour.pictures); memset(&tour, 0, sizeof tour);
+    if (!pictures || !order || uncounted()) { free(pictures); free(order); return; }
+    for (int i = 0; i < narts; i++) { pictures[i] = arts[i].has ? 0 : arts[i].pictures; tour.none += !arts[i].has && !arts[i].pictures; }
+    tour.n = art_tour(pictures, narts, order);
+    tour.ids = calloc((size_t)tour.n + 1, sizeof *tour.ids); tour.pictures = calloc((size_t)tour.n + 1, sizeof *tour.pictures);
+    if (!tour.ids || !tour.pictures) abort();
+    for (int k = 0; k < tour.n; k++) { tour.ids[k] = arts[order[k]].number; tour.pictures[k] = pictures[order[k]]; }
+    free(pictures); free(order);
+    tour.on = true;
+    tour_go();
+}
+static void tour_end(void) { tour.on = false; note[0] = 0; to_grid(); }
+static int tour_chosen(void) { int n = 0; for (int k = 0; k < tour.n; k++) { const art_album *a = art_of(tour.ids[k]); n += a && a->has; } return n; }
+
+static void copy_text(const wchar_t *t)
+{
+    size_t n = (wcslen(t) + 1) * sizeof *t;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n);
+    void *p = g ? GlobalLock(g) : NULL;
+    if (!p) { if (g) GlobalFree(g); return; }
+    memcpy(p, t, n); GlobalUnlock(g);
+    if (OpenClipboard(tidy_win)) { EmptyClipboard(); if (SetClipboardData(CF_UNICODETEXT, g)) g = NULL; CloseClipboard(); }
+    if (g) GlobalFree(g);
+}
+
 static const wchar_t *art_reason(const char *r)   /* the engine's words for what went wrong, in plain ones */
 {
     static const struct { const char *r; const wchar_t *t; } R[] = { { "busy", L"MusicBrainz is busy, or there is no internet. You can use the covers shown here, or try again later." },
@@ -635,7 +753,7 @@ static void arts_there(void)   /* the list is whole */
     if (page == ALBUM && cur < narts) { folder_ = arts[cur].folder; arts[cur].folder = NULL; utf8(arts[cur].title, title, sizeof title); }
     arts_free(&arts, &narts);
     arts = coming; narts = ncoming; coming = NULL; ncoming = 0;
-    grid_turn++; seeking = 0;
+    grid_turn++; seeking = counting = count_next = 0;
     free(row);
     if (!(row = calloc((size_t)narts + 1, sizeof *row))) abort();
     char now_[600];
@@ -643,6 +761,7 @@ static void arts_there(void)   /* the list is whole */
     free(folder_);
     rows_make();
     checked = loading = false;
+    want_pictures();
     if (page == ALBUM && back >= 0) to_album(back); else { cur = 0; to_grid(); }
 }
 static void changed_in(const char *in)
@@ -654,7 +773,7 @@ static void changed_in(const char *in)
 }
 static void art_ended(char **f, int n)
 {
-    bool ok = !strcmp(f[0], "done"), old = stale > 0;
+    bool ok = !strcmp(f[0], "done"), old = stale > 0, next = false;
     const char *o = n > 1 ? f[1] : "", *why = n > 2 ? f[2] : "";
     char p[LONG_PATH * 3];
     if (!wait_for) return;
@@ -672,6 +791,8 @@ static void art_ended(char **f, int n)
     } else if (!strcmp(o, "options")) {
         local_there = true; count[0] = 0;
         if (!ok) say(why);
+        if (cur < narts && !arts[cur].has) { int k = 0; for (int i = 0; i < nchoices; i++) k += !choices[i].online && !choices[i].file; arts[cur].pictures = k; }   /* as the engine counts */
+        if (ok && tour.on && nchoices == 1 && used < 0 && chosen < 0) { chosen = 0; wcscpy(note, L"The only picture on this computer. Use This Cover takes it."); }
     } else if (!strcmp(o, "options-online")) {
         int all = 0;
         online = false; count[0] = 0;
@@ -686,7 +807,7 @@ static void art_ended(char **f, int n)
             swprintf(note, N(note), L"Saved as cover.%ls in the album's folder%ls. Other apps may still show the picture inside the songs.", GetFileAttributesW(in) != INVALID_FILE_ATTRIBUTES ? L"png" : L"jpg", nwere > 1 && were[nwere - 2].nth > changes ? L"s" : L"");
         }
         changes += nwere && were[nwere - 1].nth > changes;
-        if (ok) { used = saving; arts[cur].has = true; arts[cur].doubt = 0; wcscpy(count, L"The new cover is saved"); }
+        if (ok) { used = saving; arts[cur].has = true; arts[cur].doubt = 0; wcscpy(count, L"The new cover is saved"); next = tour.on && tour.at < tour.n && arts[cur].number == tour.ids[tour.at]; }
         else { wcscpy(count, L"The cover wasn't saved"); if (!note[0]) say(why); }
         saving = -1;
     } else if (!strcmp(o, "undo")) {
@@ -702,6 +823,7 @@ static void art_ended(char **f, int n)
         enter(LOOKING);
     }
     if (!wait_for && (is == LOOKING || is == DOING)) enter(IDLE);
+    if (next) { tour.at++; tour_go(); }
 }
 static void art_hear(answer *a)
 {
@@ -715,7 +837,7 @@ static void art_hear(answer *a)
         const char *cut = strrchr(f[6], '/');
         if (ncoming % 256 == 0) { art_album *p = realloc(coming, (size_t)(ncoming + 256) * sizeof *p); if (!p) return; coming = p; }
         art_album *b = &coming[ncoming];
-        *b = (art_album){ .number = atoi(f[1]), .has = strcmp(f[2], "none"), .shared = !strcmp(f[2], "shared"), .folder = _strdup(f[6]) };
+        *b = (art_album){ .number = atoi(f[1]), .pictures = -1, .has = strcmp(f[2], "none"), .shared = !strcmp(f[2], "shared"), .folder = _strdup(f[6]) };
         if (b->number < 0 || (ncoming && b->number <= coming[ncoming - 1].number)) { free(b->folder); return; }   /* one line for each, in order */
         lstrcpynW(b->artist, W(f[4]), N(b->artist)); lstrcpynW(b->title, W(f[5][0] ? f[5] : cut ? cut + 1 : f[6]), N(b->title));
         snprintf(u, sizeof u, "%.900s %.900s", f[4], f[5][0] ? f[5] : cut ? cut + 1 : f[6]);
@@ -726,6 +848,11 @@ static void art_hear(answer *a)
     } else if (!strcmp(f[0], "doubt") && n > 1) {
         art_album *b = art_of(atoi(f[1]));
         if (b && b->has && !b->doubt) { b->doubt = n > 2 && f[2][0] ? f[2][0] : '?'; unsorted = true; }
+    } else if (a->own && !strcmp(f[0], "pictures") && n > 3 && atoi(f[1]) == grid_turn) {
+        art_album *b = art_of(atoi(f[2]));
+        counting--;
+        if (b && b->pictures == -2) b->pictures = atoi(f[3]);
+        want_pictures();
     } else if (a->own && !strcmp(f[0], "song") && atoi(f[1]) == grid_turn) {
         art_album *b = art_of(atoi(f[2]));
         seeking--;
@@ -1750,10 +1877,23 @@ static void grid_draw(view *v, box b)
         text(v, r, SHOW[i], 13, MEDIUM, CENTRE, s->on ? grey(1, 1) : fg(1));
         x += r.w + 6;
     }
+    int left = uncounted(), some = choosable();
+    if (!tour.on) { button_if(v, at(x + 6, b.y, 150, 30), T_PICK, left ? L"Counting pictures" : F(L"Pick Covers (%d)", some), false, !left && some && is != DOING && !loading); x += 162; }
     float w = fminf(b.x + b.w - 14 - x - 8, 240);
     edit_draw(v, at(b.x + b.w - 14 - w, b.y, w, 30), T_FIND, L"Search for an artist or album", edits[FIND]);
     if (unsorted && !scrolled && !v->ring && v->hot_id != T_ALBUM) rows_make();   /* not under the mouse, and not while the user is further down */
     box l = { b.x, b.y + 42, b.w, b.h - 42 };
+    if (tour.on) {   /* Pick Covers is done */
+        int chosen_ = tour_chosen();
+        float y = l.y + 50;
+        text(v, at(l.x, y, l.w, 30), L"Pick Covers is done", 20, SEMIBOLD, CENTRE, fg(1));
+        y += 40 + para(v, l.x + 40, y + 40, l.w - 80, F(L"%d cover%ls chosen, %d skipped.", chosen_, chosen_ == 1 ? L"" : L"s", tour.n - chosen_), 13, REGULAR, CENTRE, 2, fg(0.9f));
+        if (tour.none) y += 8 + para(v, l.x + 40, y + 8, l.w - 80, F(L"%d album%ls without a cover %ls no picture on this computer, so %ls in Pick Covers.%ls", tour.none, tour.none == 1 ? L"" : L"s", tour.none == 1 ? L"has" : L"have",
+                                                                    tour.none == 1 ? L"it wasn't" : L"they weren't", tidy_online() ? L" Open one to search online." : L""), 12, REGULAR, CENTRE, 3, fg(0.65f));
+        button_if(v, at(l.x + l.w / 2 - 154, y + 24, 140, 32), T_PREV, L"Previous", false, tour.n > 0 && is != DOING && !loading);
+        button_if(v, at(l.x + l.w / 2 + 14, y + 24, 140, 32), T_END, L"Done", true, is != DOING);
+        return;
+    }
     across = (int)fmaxf(1, (l.w - 14) / 132);
     float wide_ = (l.w - 14) / (float)across, side = wide_ - 16;
     tall = wide_ + 40;
@@ -1765,7 +1905,7 @@ static void grid_draw(view *v, box b)
         art_album *a = &arts[row[i]];
         box r = { l.x + 2 + wide_ * (float)(i % across), l.y + tall * (float)(i / across) - scrolled, wide_ - 4, tall - 4 }, p = { r.x + 6, r.y + 6, side, side };
         bool none;
-        spot *s = spot_add(v, r, T_ALBUM, row[i], ROLE_BUTTON, F(L"%ls, %ls%ls", a->title, a->artist, a->doubt ? L", may be wrong" : a->has ? L"" : L", no cover"));
+        spot *s = spot_add(v, r, T_ALBUM, row[i], ROLE_BUTTON, F(L"%ls, %ls%ls%ls", a->title, a->artist, a->doubt ? L", may be wrong" : a->has ? L"" : L", no cover", !a->has && a->pictures > 0 ? F(L", %d to choose from", a->pictures) : L""));
         lstrcpynW(s->tip, a->artist, N(s->tip));
         if (is_hot(v, T_ALBUM, row[i])) round_box(v, r, 8, fg(0.07f));
         if (a->has && a->seen == UNSEEN) want_song(a);
@@ -1773,6 +1913,11 @@ static void grid_draw(view *v, box b)
         if (m) draw_picture(v, m, p, 1); else waits(v, p);
         if (a->shared && a->has && a->song && !m && none) a->has = false;
         if (a->doubt) { round_box(v, at(p.x + 6, p.y + p.h - 26, 92, 20), 10, rgba(0.1f, 0.08f, 0.05f, 0.85f)); text(v, at(p.x + 6, p.y + p.h - 26, 92, 20), L"May be wrong", 11, SEMIBOLD, CENTRE, rgba(1, 0.8f, 0.35f, 1)); }
+        else if (!a->has && a->pictures > 0) {   /* it has pictures to choose from */
+            const wchar_t *k = F(L"%d picture%ls", a->pictures, a->pictures == 1 ? L"" : L"s");
+            float kw = fminf(text_width(k, 11, SEMIBOLD) + 18, side - 12);
+            round_box(v, at(p.x + 6, p.y + 6, kw, 20), 10, grey(0, 0.65f)); text(v, at(p.x + 6, p.y + 6, kw, 20), k, 11, SEMIBOLD, CENTRE, grey(1, 1));
+        }
         text(v, at(p.x, p.y + side + 4, side, 18), a->title, 12, MEDIUM, LEFT, fg(1));
         text(v, at(p.x, p.y + side + 21, side, 18), a->artist, 11, REGULAR, LEFT, fg(0.65f));
     }
@@ -1785,12 +1930,21 @@ static void album_draw(view *v, box b)
     const art_album *a = &arts[cur];
     bool busy = is == DOING || loading;
     float x = b.x + 4, w = b.w - 8, m = b.y + 46;
-    float low = b.y + b.h - (tidy_online() ? 92 : -8);   /* where the search begins */
-    button_if(v, at(x, b.y, 74, 28), T_BACK, L"Back", false, !busy);
-    text(v, at(x + 88, b.y - 3, w - 88, 20), a->title, 15, SEMIBOLD, LEFT, fg(1));
-    text(v, at(x + 88, b.y + 16, w - 88, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
+    float low = b.y + b.h - (tidy_online() ? 92 : -8), right = 0;   /* where the search begins */
+    button_if(v, at(x, b.y, 74, 28), T_BACK, tour.on ? L"End" : L"Back", false, !busy);
+    if (tour.on) {   /* Pick Covers: how far, and on */
+        int k = tour.at < tour.n ? tour.pictures[tour.at] : 0;
+        button_if(v, at(x + w - 74, b.y, 74, 28), T_NEXT, L"Skip", false, !busy);
+        button_if(v, at(x + w - 168, b.y, 88, 28), T_PREV, L"Previous", false, !busy && tour.at > 0);
+        text(v, at(x + w - 390, b.y - 3, 210, 18), F(L"Album %d of %d, %d picture%ls", tour.at + 1, tour.n, k, k == 1 ? L"" : L"s"), 12, MEDIUM, LEFT, fg(0.8f));
+        round_box(v, at(x + w - 390, b.y + 20, 210, 4), 2, fg(0.2f));
+        round_box(v, at(x + w - 390, b.y + 20, 210 * (float)tour.at / (float)max(tour.n, 1), 4), 2, fg(0.75f));
+        right = 400;
+    }
+    text(v, at(x + 88, b.y - 3, w - 88 - right, 20), a->title, 15, SEMIBOLD, LEFT, fg(1));
+    text(v, at(x + 88, b.y + 16, w - 88 - right, 18), a->artist, 12, REGULAR, LEFT, fg(0.65f));
 
-    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 102), 400));
+    float side = fmaxf(100, fminf(fminf(w * 0.46f, low - 14 - m - 150), 400));
     const choice *c = chosen >= 0 ? &choices[chosen] : NULL;
     box p = { x, m, side, side };
     bool none;
@@ -1799,6 +1953,13 @@ static void album_draw(view *v, box b)
     text(v, at(x, m + side + 4, side, 20), c ? chosen != used ? L"Not used yet" : a->doubt ? L"May be wrong" : L"The cover now" : !local_there ? L"" : nchoices ? L"No cover. Choose one" : L"No cover", 12, MEDIUM, CENTRE, a->doubt && c && chosen == used ? warn() : fg(0.8f));
     button_if(v, at(x, m + side + 30, side, 32), T_USE, L"Use This Cover", true, c && chosen != used && !busy && !unfinished);
     button_if(v, at(x, m + side + 70, side, 28), T_FILE, L"Choose File\u2026", false, !busy);
+    {   /* the folder, as it is on the disk, for the user to read the names themselves; a click copies it */
+        const wchar_t *path = W(a->folder);
+        float ph = para(NULL, 0, 0, side, path, 11, REGULAR, LEFT, 3, fg(1));
+        box pb = { x, m + side + 106, side, ph };
+        spot_add(v, pb, T_PATH, 0, ROLE_BUTTON, F(L"Folder: %ls. Copies it", path));
+        para(v, x, pb.y, side, path, 11, REGULAR, LEFT, 3, is_hot(v, T_PATH, 0) ? fg(0.85f) : fg(0.55f));
+    }
 
     box l = { x + side + 14, m, w - side - 14, low - 14 - m };
     scroll_bar(v, at(l.x + l.w - 10, l.y, 10, l.h), &scrolled, all_high = 60 * (float)nchoices, T_SCROLL);
@@ -1840,6 +2001,7 @@ static bool art_key(WPARAM k)
 {
     int by = k == VK_DOWN ? 1 : k == VK_UP ? -1 : 0;
     if (k == VK_ESCAPE && page == ALBUM) { tidy_press(T_BACK, 0); return true; }
+    if (k == VK_ESCAPE && page == GRID && tour.on) { tidy_press(T_END, 0); return true; }
     if (page == ALBUM) {
         if (!by || T.focus_id != T_CHOICE || !nchoices) return false;
         chosen = T.focus_arg = min(max(T.focus_arg + by, 0), nchoices - 1);
@@ -1864,11 +2026,17 @@ static void art_press(int id, int arg)
     if (id == T_START) { if (is != DOING) finish(L"", L""); }
     else if (id == T_UNDO) undo_cover();
     else if (id >= T_FIND && id < T_FIND + EDITS) { if (id == T_FIND || tidy_online()) SetFocus(edits[id - T_FIND]); }
+    else if (id == T_PATH && page == ALBUM && cur < narts) { copy_text(W(arts[cur].folder)); wcscpy(note, L"The folder's path is copied."); }
     else if (page == GRID) {
         if (id == T_SHOW) { only_none = arg; scrolled = 0; rows_make(); }
+        else if (id == T_PICK && !busy) { note[0] = 0; tour_start(); }
+        else if (id == T_END) tour_end();
+        else if (id == T_PREV && tour.on && !busy && tour.n) { tour.at = tour.n - 1; tour_go(); }
         else if (id == T_ALBUM && !busy) { note[0] = 0; to_album(arg); }
     } else if (busy) return;
-    else if (id == T_BACK) { note[0] = 0; to_grid(); }
+    else if (id == T_BACK) { if (tour.on) tour_end(); else { note[0] = 0; to_grid(); } }
+    else if (id == T_NEXT && tour.on) { tour.at = min(tour.at + 1, tour.n); tour_go(); }
+    else if (id == T_PREV && tour.on && tour.at > 0) { tour.at--; tour_go(); }
     else if (id == T_CHOICE && arg >= 0 && arg < nchoices) chosen = arg;
     else if (id == T_USE) use_cover();
     else if (id == T_SEARCH) search_online();
