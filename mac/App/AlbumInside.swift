@@ -27,7 +27,7 @@ struct AlbumInside: Equatable, Sendable {
             artists.append(n.artist); titles.append(n.album)
         }
         a.artist = artist.isEmpty ? most(tagged) : artist
-        if a.artist.isEmpty { a.artist = most(artists.map { Int($0) == nil ? $0 : "" }); a.guessed = !a.artist.isEmpty }   // "1976 - A Trick of the Tail" isn't by 1976
+        if a.artist.isEmpty { a.artist = most(artists.map { Int($0) == nil ? $0 : "" }); a.guessed = !a.artist.isEmpty }   // "1976 - A Room at the Harbour" isn't by 1976
         a.title = title
         if title.isEmpty {
             let name = SongTags.clean((folder as NSString).lastPathComponent).replacingOccurrences(of: #"^(19|20)\d\d *- *(?=\D)"#, with: "", options: .regularExpression)
