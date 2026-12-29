@@ -26,7 +26,8 @@ HICON app_icon;
 
 static view V;
 static HWND tips;
-static HICON icon_small;
+static HICON icon_small, icon_wave;
+static int wave_on = -1;
 static UINT taskbar_created;
 static int cap_tracks, anchor_row = -1, key_row, queue[200], nqueue;   /* key_row: where the arrow keys go on from; queue: the rows eta-send's queue came from; -1: removed */
 static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
@@ -52,7 +53,8 @@ double now_s(void)
     QueryPerformanceCounter(&t);
     return (double)t.QuadPart / (double)f.QuadPart;
 }
-void redraw(void) { InvalidateRect(win, NULL, FALSE); small_redraw(); }
+static void tray_mark(void);
+void redraw(void) { InvalidateRect(win, NULL, FALSE); small_redraw(); tray_mark(); }
 void go_on(void) { if (!ticking) { ticking = true; SetTimer(win, 1, 15, NULL); } }
 
 static wchar_t texts[16][700];
@@ -782,9 +784,59 @@ static void paint(void)
 /* ---- the notification area ---- */
 
 static bool tray_wanted(void) { return !RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, NULL, NULL, NULL); }
+/* The tray icon, with its sine wave in DSP's orange while the sound modes are on. The pentagon and the tile stay as they are. */
+static HICON wave_icon(void)
+{
+    int n = GetSystemMetrics(SM_CXSMICON);
+    BITMAPINFO bi = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = n, .biHeight = -n, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
+    void *bits = NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (!dc || !bmp || !bits) { if (bmp) DeleteObject(bmp); if (dc) DeleteDC(dc); return NULL; }
+    HGDIOBJ old = SelectObject(dc, bmp);
+    memset(bits, 0, (size_t)n * n * 4);
+    DrawIconEx(dc, 0, 0, icon_small, n, n, 0, NULL, DI_NORMAL);
+    unsigned char *p = bits, wave[64 * 64] = { 0 };
+    if (n < 1 || n > 64) { SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); return NULL; }
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        unsigned char *q = p + (y * n + x) * 4;
+        int b = q[0], g = q[1], r = q[2], a = q[3];
+        if (a && r > 100 && g > 90 && r * 100 > b * 100 - 8 && r + g > b + 40) wave[y * n + x] = 1;   /* the gold wave, not the pale pentagon */
+    }
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        unsigned char *q = p + (y * n + x) * 4;
+        int near = wave[y * n + x];
+        for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++) {
+            int xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < n && yy < n && wave[yy * n + xx]) near = 1;
+        }
+        if (!near) continue;
+        float a = wave[y * n + x] ? 1 : 0.45f;
+        q[0] = (unsigned char)(q[0] * (1 - a) + 0.341f * 255 * a);
+        q[1] = (unsigned char)(q[1] * (1 - a) + 0.420f * 255 * a);
+        q[2] = (unsigned char)(q[2] * (1 - a) + 255 * a);
+        if (q[3] < 180) q[3] = 180;
+    }
+    ICONINFO ii = { .fIcon = TRUE, .hbmMask = CreateBitmap(n, n, 1, 1, NULL), .hbmColor = bmp };
+    HICON icon = CreateIconIndirect(&ii);
+    SelectObject(dc, old);
+    DeleteObject(ii.hbmMask); DeleteObject(bmp); DeleteDC(dc);
+    return icon;
+}
+static void tray(DWORD msg, const wchar_t *tip, const wchar_t *info);
+static void tray_mark(void)
+{
+    if (!tray_wanted() || !win) return;
+    int on = sound_on();
+    if (on == wave_on) return;
+    wave_on = on;
+    if (icon_wave) { DestroyIcon(icon_wave); icon_wave = NULL; }
+    if (on) icon_wave = wave_icon();
+    tray(NIM_MODIFY, NULL, NULL);
+}
 static void tray(DWORD msg, const wchar_t *tip, const wchar_t *info)
 {
-    NOTIFYICONDATAW n = { .cbSize = sizeof n, .hWnd = win, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE, .uCallbackMessage = WM_APP_TRAY, .hIcon = icon_small };
+    NOTIFYICONDATAW n = { .cbSize = sizeof n, .hWnd = win, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE, .uCallbackMessage = WM_APP_TRAY, .hIcon = icon_wave ? icon_wave : icon_small };
     swprintf(n.szTip, N(n.szTip), L"%.127ls", tip ? tip : L"ETA Player");
     if (info) {
         n.uFlags |= NIF_INFO;
@@ -1308,7 +1360,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, 320);
     covers_start(h, WM_APP_COVER);
     on_player(NULL);
-    if (tray_wanted()) set_tray(true);   /* the tray icon, and the Run entry pointing at this copy */
+    if (tray_wanted()) { set_tray(true); tray_mark(); }   /* the tray icon, and the Run entry pointing at this copy */
     if (!tray_start || !tray_wanted()) ShowWindow(h, shown);
     decode_start();
     keys_start();

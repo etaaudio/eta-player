@@ -1,5 +1,6 @@
 // ETA Player in the menu bar: a click minimizes the window or shows it again, a right-click opens a panel with what plays, its buttons and what comes next. SPDX-License-Identifier: MIT
 import AppKit
+import Combine
 import SwiftUI
 
 extension Player {
@@ -42,6 +43,8 @@ struct MenuBarStats: Equatable {
     weak var window: NSWindow? { didSet { gone = false } }   // ETA Player's own, not Tidy Up Library's
     var gone = false   // it was closed
     private var item: NSStatusItem?, panel: NSPopover?, closed = Date.distantPast, clicks: Any?
+    private var glowing = false
+    private var follow: Set<AnyCancellable> = []
 
     /// Puts it in the menu bar, or takes it away. At launch, and when the setting changes.
     func show() {
@@ -50,11 +53,12 @@ struct MenuBarStats: Equatable {
             item.map(NSStatusBar.system.removeStatusItem); item = nil
             return
         }
-        guard item == nil else { return }
+        watch()
+        guard item == nil else { lit(); return }
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item = i
         guard let b = i.button else { return }
-        b.image = Self.mark
+        b.image = MenuMark.image(on: glowing)
         b.toolTip = "Click to minimize ETA Player or show its window. Right-click for its controls"
         b.setAccessibilityLabel("ETA Player")
         b.setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Show Controls") { [weak self] in self?.controls(); return true }])
@@ -100,24 +104,25 @@ struct MenuBarStats: Equatable {
         panel = nil; closed = .now
     }
 
-    /// ETA's mark: the pentagon with the wave across it. A template: macOS colours it for the menu bar.
-    private static let mark: NSImage = {
-        let i = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { r in
-            let shape = Path { p in
-                p.addLines((0..<5).map { n in let a = CGFloat(n) * 2 * .pi / 5 - .pi / 2; return CGPoint(x: 9 + 7 * cos(a), y: 9.4 + 7 * sin(a)) })
-                p.closeSubpath()
-            }
-            let wave = SmoothSine().path(in: CGRect(x: 1.2, y: 7.6, width: 15.6, height: 4.4))
-            guard let c = NSGraphicsContext.current?.cgContext else { return false }
-            c.setLineCap(.round); c.setLineJoin(.round)
-            c.addPath(shape.cgPath); c.setLineWidth(1.3); c.strokePath()
-            c.setBlendMode(.clear); c.addPath(wave.cgPath); c.setLineWidth(4); c.strokePath()   // room around the wave
-            c.setBlendMode(.normal); c.addPath(wave.cgPath); c.setLineWidth(1.6); c.strokePath()
-            return true
-        }
-        i.isTemplate = true
-        return i
-    }()
+    /// The sine wave glows while DSP is on. The pentagon stays as it is.
+    func glow(_ on: Bool) {
+        guard on != glowing else { return }
+        glowing = on
+        lit()
+    }
+
+    private func lit() { item?.button?.image = MenuMark.image(on: glowing) }
+
+    private func watch() {
+        guard follow.isEmpty else { return }
+        let again = { [weak self] in self?.glow(Crossfeed.shared.modes(Player.shared)) }
+        Crossfeed.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
+        Player.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main).sink { _ in again() }.store(in: &follow)
+        DistributedNotificationCenter.default().publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification")).receive(on: RunLoop.main).sink { [weak self] _ in if self?.glowing == true { self?.lit() } }.store(in: &follow)
+        glow(Crossfeed.shared.modes(Player.shared))
+        lit()
+    }
 }
 
 /// The setting, in the View menu and in More.

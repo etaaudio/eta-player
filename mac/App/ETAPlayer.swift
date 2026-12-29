@@ -540,15 +540,7 @@ struct ETAPlayerApp: App {
 /// Quitting stops the music, also on a receiver, and waits until the output is given back.
 @MainActor final class Quit: NSObject, NSApplicationDelegate {
     private var going = false
-    private var dock: Set<AnyCancellable> = []
-    func applicationDidFinishLaunching(_ n: Notification) {
-        MenuBarItem.shared.stats = ListeningLogStats.shared; MenuBarItem.shared.show()
-        let glow = { DockIcon.show(on: Crossfeed.shared.modes(Player.shared)) }
-        Crossfeed.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in glow() }.store(in: &dock)
-        Player.shared.objectWillChange.receive(on: RunLoop.main).sink { _ in glow() }.store(in: &dock)
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main).sink { _ in glow() }.store(in: &dock)
-        glow()   // at launch, as DSP is now
-    }
+    func applicationDidFinishLaunching(_ n: Notification) { MenuBarItem.shared.stats = ListeningLogStats.shared; MenuBarItem.shared.show() }
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
         if going { return .terminateLater }
         guard Player.shared.busy else { return .terminateNow }
