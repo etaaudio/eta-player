@@ -22,8 +22,9 @@ $C -DSIGN tests/eta_filter_standin.c -o "$T/sign"
 $C -shared tests/eta_filter_standin.c -o "$T/lib.dll"
 $C -shared -DAPI=99 tests/eta_filter_standin.c -o "$T/newer.dll"
 sum() { openssl dgst -sha256 "$@" | sed 's/.* //'; }
-for who in us them; do MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$who" -keyout "$T/$who.key" -out "$T/$who.crt" 2>/dev/null; done
+for who in us them other; do MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$who" -keyout "$T/$who.key" -out "$T/$who.crt" 2>/dev/null; done
 fp=$(openssl x509 -in "$T/us.crt" -outform DER | sum)
+them=$(openssl x509 -in "$T/them.crt" -outform DER | sum)
 cms() { who=$1; shift; openssl cms -sign -binary "$@" -signer "$T/$who.crt" -inkey "$T/$who.key" -outform DER -md sha256 -out "$T/cms"; }
 make() {   # make <who signs it> <library>
     rm -rf "$T/a"; mkdir "$T/a"; cp "$2" "$T/a/$LIB"
@@ -36,7 +37,10 @@ no() {   # no <what the loader says>
 }
 make us "$T/lib.dll"; heard "$T/a" "$fp"
 echo "ok   ETA Filter: an add-on that the right certificate signed is loaded and heard"
-rm "$T/a/$LIB"; no complete
+if ETA_FILTER_TEST_ADDON="$T/a" ETA_FILTER_TEST_SIGNER="$them,$fp" "$T/convert" > "$T/said" 2>&1; then :; else cat "$T/said"; echo "FAIL: the second of two certificates wasn't taken"; exit 1; fi
+make other "$T/lib.dll"; one=$fp; fp="$them,$one"; no "signed by ETA"; fp=$one
+echo "ok   ETA Filter: either of two certificates is taken, and a third isn't"
+make us "$T/lib.dll"; rm "$T/a/$LIB"; no complete
 make us "$T/lib.dll"; rm "$T/a/SHA256SUMS.sig"; no complete
 make them "$T/lib.dll"; no "signed by ETA"
 make us "$T/lib.dll"; echo more >> "$T/a/$LIB"; no damaged

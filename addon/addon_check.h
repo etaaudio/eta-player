@@ -24,10 +24,14 @@
 #include <Security/Security.h>
 #endif
 
-/* ETA's certificate: its SHA-256 fingerprint. On a Mac also what codesign asks of the library itself. */
-typedef struct { uint8_t sha256[32]; const char *codesign; } addon_signer;
-static const addon_signer ADDON_ETA = { { 0xE9, 0x63, 0xC6, 0x97, 0xCD, 0xC2, 0xF5, 0xFC, 0x7C, 0xC6, 0x78, 0xC0, 0xD5, 0xF5, 0x27, 0x75, 0xC0, 0x09, 0xFA, 0x3F, 0x52, 0x97, 0x1E, 0xD5, 0xB0, 0xE4, 0x65, 0x9D, 0x18, 0x93, 0xEC, 0xEF },
-                                 "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"" };   /* the same certificate: codesign's language has only its SHA-1 */
+/* One of ETA's certificates: its SHA-256 fingerprint. On a Mac also what codesign asks of the library itself: the same certificate, as codesign's language has only its SHA-1.
+ * also: another certificate that is taken too, or NULL. */
+typedef struct addon_signer { uint8_t sha256[32]; const char *codesign; const struct addon_signer *also; } addon_signer;
+/* Everything is signed with the new one. The old one only keeps add-ons working that people have already, and goes on 31 March 2027, as in mac/App/MetaEngine.swift. */
+static const addon_signer ADDON_ETA_OLD = { { 0xE9, 0x63, 0xC6, 0x97, 0xCD, 0xC2, 0xF5, 0xFC, 0x7C, 0xC6, 0x78, 0xC0, 0xD5, 0xF5, 0x27, 0x75, 0xC0, 0x09, 0xFA, 0x3F, 0x52, 0x97, 0x1E, 0xD5, 0xB0, 0xE4, 0x65, 0x9D, 0x18, 0x93, 0xEC, 0xEF },
+                                 "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"", NULL };   /* ETA Audio, until 31 March 2027 */
+static const addon_signer ADDON_ETA = { { 0x3B, 0xF3, 0x12, 0x67, 0x79, 0x69, 0xD1, 0x55, 0x2D, 0xE0, 0x1A, 0x63, 0x41, 0xFF, 0xDB, 0xEB, 0x2A, 0xC8, 0x9A, 0x68, 0x21, 0x45, 0x1B, 0xF5, 0x67, 0x0A, 0xA0, 0xBE, 0xD0, 0x1B, 0xC8, 0xEB },
+                                 "certificate leaf = H\"48a4735c8131177a6f307f8d9c975eee827bbfd6\"", &ADDON_ETA_OLD };   /* ETA Audio 2026, packaging/check-certificate.sh */
 
 static const char NOT_ETA[] = "This add-on isn't signed by ETA.", DAMAGED[] = "This add-on is damaged.", MISSING[] = "This add-on isn't complete.";
 static const char *const FILES[] = { "SHA256SUMS", "SHA256SUMS.sig" };
@@ -164,7 +168,13 @@ static bool listed(const char *sums, const char *name, const uint8_t sum[32])
     }
     return false;
 }
-/* What is wrong with the add-on in this folder, or NULL: SHA256SUMS.sig is this signer's, it is for this SHA256SUMS, and that has the library lib. by NULL: ETA.
+/* Which of these signers signed it, or NULL. */
+static const addon_signer *signer_of(const addon_signer *by, const uint8_t *sums, size_t size, const uint8_t *sig, size_t n)
+{
+    while (by && !signed_by(sums, size, sig, n, by->sha256)) by = by->also;
+    return by;
+}
+/* What is wrong with the add-on in this folder, or NULL: SHA256SUMS.sig is this signer's, it is for this SHA256SUMS, and that has the library lib. by NULL: ETA, with either of its certificates.
  * open: the library, still open, so that on Windows it stays the one that was checked until it is loaded. To close. */
 static inline const char *addon_check(const char *folder, const char *lib, const addon_signer *by, FILE **open)
 {
@@ -175,7 +185,7 @@ static inline const char *addon_check(const char *folder, const char *lib, const
     *open = in_folder(folder, lib, p) ? opened(p) : NULL;
     if (!by) by = &ADDON_ETA;
     if (!sums || !sig || !*open || !(data = all_of(*open, ADDON_MOST, &k))) bad = MISSING;
-    else if (!signed_by(sums, n, sig, m, by->sha256)) bad = NOT_ETA;
+    else if (!(by = signer_of(by, sums, n, sig, m))) bad = NOT_ETA;
     else if (!sha256(data, k, sum) || !listed((char *)sums, lib, sum)) bad = DAMAGED;
 #ifndef _WIN32
     if (!bad && by->codesign) {   /* macOS asks for a signature in the library itself, and ETA's is there */

@@ -71,7 +71,7 @@ static double *filtered(eta_phys p, uint32_t rate, const double *x, uint32_t n, 
 }
 /* The ETA Filter add-on, through the loader (windows/eta_filter_load.h). The processing is in the private add-on, and so are the tests of it.
  * Here: without the add-on nothing of the filter runs; one that isn't right isn't loaded; and with one that is, the filter runs, is switched without clicks, and never clips.
- * tests/eta_filter.sh gives ETA_FILTER_TEST_ADDON: a folder with an add-on, ETA_FILTER_TEST_SIGNER: the SHA-256 fingerprint (hex) of the certificate to trust, else ETA's,
+ * tests/eta_filter.sh gives ETA_FILTER_TEST_ADDON: a folder with an add-on, ETA_FILTER_TEST_SIGNER: the SHA-256 fingerprint (hex) of the certificate to trust (or two, with a comma between), else ETA's,
  * and ETA_FILTER_TEST_BAD: what the loader has to say to it, if it must not be loaded. */
 static void eta_filter_loaded_test(void);
 static void eta_filter_test(void)
@@ -101,8 +101,9 @@ static void eta_filter_test(void)
     const char *dir = getenv("ETA_FILTER_TEST_ADDON"), *hex = getenv("ETA_FILTER_TEST_SIGNER"), *want = getenv("ETA_FILTER_TEST_BAD");
     if (!dir) return;
 #if defined _WIN32 || defined __APPLE__
-    addon_signer by = { { 0 }, NULL };
+    addon_signer second = { { 0 }, NULL, NULL }, by = { { 0 }, NULL, NULL };
     for (int i = 0; hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
+    if (hex && strlen(hex) > 64) { for (int i = 0; i < 32; i++) { unsigned v; assert(sscanf(hex + 65 + 2 * i, "%2x", &v) == 1); second.sha256[i] = (uint8_t)v; } by.also = &second; }
     const char *bad = eta_filter_load(dir, hex ? &by : NULL);
     if (bad) printf("     %s: %s\n", dir, bad);
     fflush(stdout);   /* an assertion that fails would lose it on Windows */

@@ -119,7 +119,7 @@ int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--play-here")) return out_process(argv[2]);
     const char *addon = getenv("ETA_FILTER_TEST_ADDON"), *hex = getenv("ETA_FILTER_TEST_SIGNER");   /* tests/eta_filter.sh: all of this again with an add-on */
-    addon_signer by = { { 0 }, NULL };
+    addon_signer by = { { 0 }, NULL, NULL };
     for (int i = 0; addon && hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
     assert(!addon || !eta_filter_load(addon, hex ? &by : NULL));
     char dir[] = "/tmp/eta-output-XXXXXX", a[80], b[80], c[80], cmd[1200], text[4000];
