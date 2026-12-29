@@ -310,6 +310,9 @@ static void test_tags(void)
     }
     s = ONE(NULL, { "h", "Partners", FOUR, CD, "Holmes, Rupert", .cover = 1 }, { "r", "Partners", FOUR, HI, "Rupert Holmes", .cover = 2, .longer = 4 });
     assert(s->n == 1 && !strcmp(s->a->artist, "Rupert Holmes") && !strcmp(s->a->filed, "rupert holmes")); shelf_free(s);
+    s = ONE(NULL, { "a", "Appetite", FOUR, CD, "Guns N' Roses", .cover = 1 }, { "b", "Appetite", FOUR, HI, "Guns N\xE2\x80\x99 Roses", .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->artist, "Guns N' Roses")); shelf_free(s);
+    s = ONE(NULL, { "Box A/CD 2", "Paranoid", FOUR, CD, .cover = 1 }, { "Box B/CD 3", "Paranoid", FOUR, CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 4); shelf_free(s);   /* one album in two boxes: a copy, whatever the folders' numbers */
+    s = ONE(NULL, { "Box A/CD 2", "Paranoid", FOUR, DS, .cover = 1 }, { "Box B/CD 3", "Paranoid", FOUR, CD, .cover = 1 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);   /* and another format is another version */
     s = ONE(NULL, { "a", "Volume 10 More", "C", CD, "Eighties", .cover = 0 }, { "b", "Volume 1 (1980-1982)", "A", CD, "Eighties", .cover = 0 }, { "c", "Volume 2 1982-1984", "B", CD, "Eighties", .cover = 0 });   /* a box, in order */
     assert(s->n == 1 && !strcmp(s->a->title, "Eighties") && !strcmp(songs(s->a), "A|B|C") && AT(s->a, 0)); shelf_free(s);
     s = ONE(NULL, { "a", "CD 1", "A", CD, .cover = 1 }, { "b", "CD 2", "B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->title, "CD 1")); shelf_free(s);   /* a name that is nothing else */
@@ -382,6 +385,10 @@ static void test_singles(void)
     put(&k, "M:\\m\\Unsorted\\Mixes\\1\\a.flac", "One", "P", "", "", 0, 0, CD); put(&k, "M:\\m\\Unsorted\\Mixes\\1\\b.flac", "Two", "Q", "", "", 0, 0, CD); put(&k, "M:\\m\\P\\X\\1.flac", "Three", "P", "X", "", 0, 0, CD);
     s = shelf_make(&k, NULL, NULL); end(&k);
     assert(s->n == 2 && in(s, S) && in(s, S)->n == 2); shelf_free(s);
+    k = (keep){ 0 }; keep_add(&k, "/m");   /* the format most songs have, of a box with more than a few hundred */
+    for (int i = 0; i < 260; i++) { char d[40], t[20]; snprintf(d, sizeof d, "/m/X/Box/%03d", i); snprintf(t, sizeof t, "S%d", i); put(&k, d, t, "X", "Box", "", 0, 0, i < 110 ? DS : CD); }
+    s = shelf_make(&k, NULL, NULL); end(&k);
+    assert(s->n == 1 && !strcmp(s->a->kind, "FLAC")); shelf_free(s);
     printf("ok   library: loose songs that are still alone are in Singles, at the end\n");
 }
 
