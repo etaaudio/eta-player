@@ -25,8 +25,8 @@ import SwiftUI
     private var sent = Now(), songs: [Song] = [], pictures: [Source: News] = [:]
     private var musicNow = Playing(), asking = false
     private var was = (files: false, music: false), want: Want?
-    private var room = Room(), outputs: [Here.Device] = [], ticks = 0
-    private var adding: [URL] = []   // for the playlist: many come in several lines
+    private var offer = Offer(), outputs: [Here.Device] = [], rate = 0, ticks = 0, asks = false
+    private var adding: [URL] = [], adds: Task<Void, Never>?   // for the playlist: many come in several lines
     private var left: (id: Track.ID, at: Double, asked: Int)?   // where a file stopped to let Music play. It counts until something is played or stopped after that, also on the Mac
 
     private init() {
@@ -83,7 +83,7 @@ import SwiftUI
             guard let self, self.wires[me] != nil else { return }
             switch s {
             case .ready:
-                w.send(News(now: self.sent, songs: self.songs, room: self.room))
+                w.send(News(now: self.sent, songs: self.songs, offer: self.offer))
                 self.pictures.values.forEach { w.send($0) }
                 self.count()
             case .failed, .cancelled: self.wires[me] = nil; self.shelf.gone(me); self.count()
@@ -127,7 +127,11 @@ import SwiftUI
                 want = w
             }
         }
-        if phones > 0, ticks % 2 == 0 { Task { outputs = await Task.detached { Here.all() }.value } }   // one is plugged in
+        if phones > 0, ticks % 2 == 0, !asks {   // one is plugged in. Not on this thread: a driver may be slow
+            asks = true
+            let id = p.here?.id
+            Task { (outputs, rate) = await Task.detached { (Here.all(), id.map { Here.rate($0) } ?? 0) }.value; asks = false }
+        }
         ticks += 1
         tell()
         shelf.tell(wires.values.filter { $0.c.state == .ready })
@@ -147,7 +151,7 @@ import SwiftUI
         } else if let t = p.shown {   // on its way, or the last one, which Play starts
             n.files = Playing(title: t.title, artist: t.artist, album: t.album, note: p.busy ? "Loading…" : p.away ? "Disk not connected" : "", of: t.seconds, cover: "f\(t.id)", song: t.id.uuidString)
         }
-        if (pl != nil ? t : p.shown)?.station != nil { n.files.live = true }
+        if (pl != nil ? t : p.shown)?.station != nil { n.files.live = true; n.files.rests = p.rests }
         // One plays at a time, also when it was started on the Mac: the one that began last.
         let new = (files: n.files.playing && !was.files, music: n.music.playing && !was.music)
         was = (n.files.playing, n.music.playing)
@@ -168,28 +172,28 @@ import SwiftUI
         if n.news(since: sent, after: Date.now.timeIntervalSince(sentAt)) { bell.ring() }
         (sent, songs, sentAt) = (n, list, .now)
         let r = around(p)
-        if r != room { room = r; broadcast(News(room: r)) }
+        if r != offer { offer = r; broadcast(News(offer: r)) }
     }
 
     /// What there is to choose: as in Play To, the DSP window and the radio.
-    private func around(_ p: Player) -> Room {
-        guard phones > 0 else { return room }
+    private func around(_ p: Player) -> Offer {
+        guard phones > 0 else { return offer }
         let c = Crossfeed.shared, on = (p.starting ?? p.playing)?.station
-        var r = Room()
+        var r = Offer()
         r.outputs = [Receiver(id: "", name: "ETA receiver", on: p.here == nil)] + outputs.map { Receiver(id: $0.id, name: $0.name, on: $0.id == p.here?.id) }
         if p.here != nil || p.status["crossfeed"] is String {   // as the button in the bar
             r.all = c.modes(p)
-            r.dsp = c.effects(p).filter(\.ready).map { e in
-                var row = Room.Effect(id: e.id, name: e.name, about: e.about, value: e.value, on: e.on, now: nil, choices: [])
+            r.dsp = c.effects(p, rate: rate).filter(\.ready).map { e in
+                var row = Offer.Effect(id: e.id, name: e.name, about: e.about, value: e.value, on: e.on, now: nil, choices: [])
                 switch e.control {
                 case .none: break
-                case .crossfeed: row.now = c.of(p).wrappedValue.shown; row.choices = (["off"] + Feed.modes).map { Room.Choice(id: $0, name: $0.capitalized) }
-                case .choice(let now, let words): row.now = now.wrappedValue; row.choices = words.map { Room.Choice(id: $0.0, name: $0.1) }
+                case .crossfeed: row.now = c.of(p).wrappedValue.shown; row.choices = (["off"] + Feed.modes).map { Offer.Choice(id: $0, name: $0.capitalized) }
+                case .choice(let now, let words): row.now = now.wrappedValue; row.choices = words.map { Offer.Choice(id: $0.0, name: $0.1) }
                 }
                 return row
             }
         }
-        r.stations = Stations.shared.mine.map { Room.Station(id: $0.id, name: $0.name, place: $0.place, on: $0.same(on)) }
+        r.stations = Stations.shared.mine.map { Offer.Station(id: $0.id, name: $0.name, place: $0.place, on: $0.same(on)) }
         return r
     }
 
@@ -198,7 +202,7 @@ import SwiftUI
         let c = Crossfeed.shared
         guard p.here != nil || p.status["crossfeed"] is String else { return }
         if id == "all" { if ["on", "off"].contains(to), c.modes(p) != (to == "on") { c.setModes(p, to == "on") }; return }
-        guard let e = c.effects(p).first(where: { $0.id == id && $0.ready }) else { return }
+        guard let e = c.effects(p, rate: rate).first(where: { $0.id == id && $0.ready }) else { return }
         switch e.control {
         case .none: break
         case .crossfeed:
@@ -276,9 +280,13 @@ import SwiftUI
             p.play(album: a.all, from: a.from)
         case (.add, _):
             guard let a = shelf.album(k.id) else { return }
-            if adding.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { p.add(urls: self.adding); self.adding = [] } } }   // together: each by itself could overtake the one before it
             adding += (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url }
-        case (.art, _): shelf.pictures(k.id, w)
+            adds?.cancel()
+            adds = Task {   // together, once no more come: each line by itself could overtake the one before it
+                try? await Task.sleep(for: .seconds(0.3)); if Task.isCancelled { return }
+                p.add(urls: adding); adding = []
+            }
+        case (.art, _): shelf.pictures(k.id, k.at, w)
         case (.output, _):
             if k.id == "" { if p.here != nil { p.playTo(nil) } } else if let d = outputs.first(where: { $0.id == k.id }), d.id != p.here?.id { p.playTo(d) }   // only one from the list
             tick()
@@ -299,7 +307,7 @@ import SwiftUI
             else { p.playPause(selected: nil) }
             left = nil
         case (.stop, .files): if p.busy { p.stop() }   // also a song on its way, which has no player yet
-        case (_, .files) where p.player == nil: break   // nothing to steer
+        case (_, .files) where p.player == nil && p.quiet == nil: break   // nothing to steer
         case (.pause, .files): p.run("play pause")
         case (.next, .files): p.run("play next")
         case (.previous, .files): p.run("play prev")

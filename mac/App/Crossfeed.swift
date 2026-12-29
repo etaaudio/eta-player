@@ -164,12 +164,12 @@ struct Effect: Identifiable {
 }
 
 extension Crossfeed {
-    /// Every effect there is for what plays the music, in the window's order.
-    func effects(_ p: Player) -> [Effect] {
+    /// Every effect there is for what plays the music, in the window's order. `rate`: the output's, if known; else the output is asked, which may take a while.
+    func effects(_ p: Player, rate: Int? = nil) -> [Effect] {
         let feed = of(p).wrappedValue
         var all = [Effect(id: "crossfeed", name: "Crossfeed", about: "Brings the two sides of headphones together, as speakers do.", value: feed.on ? feed.shown.capitalized : "Off", on: feed.on, control: .crossfeed)]
         if let id = p.here?.id {
-            let d = UserDefaults.standard, volume = d.object(forKey: "volume") == nil ? 100 : Int(d.double(forKey: "volume").rounded()), rate = Here.rate(id)
+            let d = UserDefaults.standard, volume = d.object(forKey: "volume") == nil ? 100 : Int(d.double(forKey: "volume").rounded()), rate = rate ?? Here.rate(id)
             all += [
                 Effect(id: "dither", name: "Dither", about: "Added by itself while ETA changes the sound: volume, crossfeed or a conversion.", value: converts ? "Automatic" : "Off", on: converts && (volume < 100 || feed.on)),
                 Effect(id: "volume", name: "Volume", about: "Below 100 %, the music is turned down here. Set it under Play To.", value: converts ? "\(volume) %" : "Off", on: converts && volume < 100),

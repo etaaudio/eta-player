@@ -41,11 +41,11 @@ import SwiftUI
 
     private var showing: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// All pictures of the album that this folder is part of, one after the other. A phone looks at one album at a time; without one it stops looking.
-    func pictures(_ id: String?, _ w: Wire<Press>) {
+    func pictures(_ id: String?, _ ask: Double?, _ w: Wire<Press>) {
         let me = ObjectIdentifier(w)
         showing[me]?.cancel(); showing[me] = nil
         guard let id else { return }
-        guard let library, let part = album(id) else { return w.send(News(art: AlbumPicture(album: id))) }
+        guard let library, let part = album(id) else { return w.send(News(art: AlbumPicture(album: id, ask: ask))) }
         let path = part.songs[0].path, a = library.albums.first { $0.songs.contains { $0.path == path } } ?? part
         let songs = a.songs.map(\.url), folders = Set(library.parts.flatMap { $0.songs.map(\.folder) })
         showing[me] = Task {
@@ -53,13 +53,13 @@ import SwiftUI
                 for x in all {
                     let d = await onThread { x.image().flatMap(Remote.jpeg) }
                     if Task.isCancelled { return }
-                    if let d { w.send(News(art: AlbumPicture(album: id, name: x.name, data: d))) }
+                    if let d { await w.sent(News(art: AlbumPicture(album: id, name: x.name, data: d, ask: ask))) }
                 }
             }
             let files = await onThread { Art.files(songs, taken: Art.taken(folders)) }
             await send(files)
             await send(Art.inside(songs, files: files))
-            if !Task.isCancelled { w.send(News(art: AlbumPicture(album: id))) }
+            if !Task.isCancelled { w.send(News(art: AlbumPicture(album: id, ask: ask))) }
         }
     }
 

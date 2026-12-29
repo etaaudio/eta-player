@@ -54,6 +54,7 @@ struct Playing: Codable, Equatable {
     var song: String?     // which of `songs`
     var toETA: Bool?      // Music's sound goes elsewhere, and could go to ETA
     var live: Bool?       // a radio station: it has no length, and no place in it
+    var rests: Bool?      // one that was paused, not stopped: Play goes on with it
 }
 /// A playlist of the Music app; `all`: the whole library.
 struct MusicList: Codable, Equatable, Identifiable { var id: String, name: String, all: Bool }
@@ -83,7 +84,7 @@ struct Now: Codable, Equatable {
 }
 
 /// What the phone can choose besides the music. Sent whole when it changes; an older ETA Player never sends it.
-struct Room: Codable, Equatable {
+struct Offer: Codable, Equatable {
     var outputs: [Receiver] = []   // the ETA receiver, whose ID is empty, then the Mac's own
     var dsp: [Effect] = [], all = false   // the rows of the DSP window that do something, and its switch All
     var stations: [Station] = []   // the user's own
@@ -94,7 +95,7 @@ struct Room: Codable, Equatable {
 }
 
 /// One of the pictures of an album, which come one after the other. Without a name: that was the last one.
-struct AlbumPicture: Codable, Equatable { var album: String, name: String?, data: Data? }
+struct AlbumPicture: Codable, Equatable { var album: String, name: String?, data: Data?, ask: Double? }   // ask: `at` of the press that asked
 
 /// Mac to phone. Each line carries what changed.
 struct News: Codable {
@@ -104,7 +105,7 @@ struct News: Codable {
     var library: Data?, version: String? // see Shelved
     var lists: [MusicList]?              // the Music app's; empty: it is closed, or doesn't let us
     var list: String?, tracks: [Song]?   // the songs of one of them
-    var room: Room?, art: AlbumPicture?
+    var offer: Offer?, art: AlbumPicture?
 }
 
 /// The library as it travels: its songs and what their covers look like, packed. The phone keeps it, and says at the next connection which one it has.
@@ -167,6 +168,12 @@ struct Press: Codable {
         guard var d = try? JSONEncoder().encode(v) else { return }
         d.append(10)
         c.send(content: d, completion: .idempotent)
+    }
+    /// Once the network has taken it, so that much of it leaves room for the rest.
+    func sent(_ v: some Encodable) async {
+        guard var d = try? JSONEncoder().encode(v) else { return }
+        d.append(10)
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in c.send(content: d, completion: .contentProcessed { _ in k.resume() }) }
     }
     private func read() {
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] d, _, done, e in
