@@ -113,6 +113,8 @@ final class Here: @unchecked Sendable {
             if child == nil { if BaeTone.of(out.id).runs, !begin() { lost = "ETA Player couldn't start playing. Quit ETA Player, then open it again."; lostAt = Int(ProcessInfo.processInfo.systemUptime * 1000) + 1 } } else { tone(out.id) }
         }
     }
+    /// Whether the second process has its library: that one plays on with it, also once there is a newer one in its folder.
+    var baeRuns: Bool { one.withLock { child != nil && out.map { BaeTone.of($0.id).runs } ?? false } }
     private func tone(_ id: String) {
         let cmd = BaeTone.of(id).command
         guard let r = talk("play bae \(cmd)", 10_000) ?? (cmd == "off" ? nil : ["error": "BAE stopped the playback, and is off now."]) else { return }

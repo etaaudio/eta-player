@@ -65,6 +65,8 @@ struct BaeTone: Codable, Equatable {
         c.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: c), files = FileManager.default, new = folder.deletingLastPathComponent().appending(path: "bae.new")
         defer { session.finishTasksAndInvalidate() }
+        func inUse() -> String? { files.fileExists(atPath: folder.path) && Here.shared.baeRuns ? "The BAE add-on is in use. Turn BAE off, then try again." : nil }   // as addon_install says on Windows, which can't swap it then
+        if let no = inUse() { return no }
         do {
             addon_drop(new.path)
             try files.createDirectory(at: new, withIntermediateDirectories: true)
@@ -79,6 +81,7 @@ struct BaeTone: Codable, Equatable {
                 try Data(all).write(to: new.appending(path: name))
             }
             try Data(BAE_ADDON_VERSION.utf8).write(to: new.appending(path: "version"))
+            if let no = inUse() { addon_drop(new.path); return no }   // turned on meanwhile
             return addon_install(new.path, folder.path, nil).map { String(cString: $0) }   // it checks them, and keeps the one that is there if they aren't right
         } catch {
             addon_drop(new.path)

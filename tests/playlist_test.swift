@@ -388,6 +388,18 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         why = await Bae.download()
         let left = try FileManager.default.contentsOfDirectory(atPath: addons.path)
         check(why == "The BAE add-on isn't signed by ETA." && left.isEmpty, "somebody else's is refused, and nothing of it stays: \(why ?? "-")")
+        // An update waits until BAE is off: the second process would play on with the library it has.
+        let program = Here.shared.program, was = UserDefaults.standard.object(forKey: "convert")
+        UserDefaults.standard.set(true, forKey: "convert"); tone.keep("x")
+        try FileManager.default.createDirectory(at: Bae.folder, withIntermediateDirectories: true)
+        Here.shared.program = h.program; Here.shared.choose(.init(id: "x", name: "My DAC"))
+        why = await Bae.download(); check(why == "The BAE add-on isn't signed by ETA.", "on, but nothing has its library: \(why ?? "-")")
+        _ = Here.shared.play([URL(fileURLWithPath: a)], start: 0); tone.keep("x")
+        why = await Bae.download(); check(why == "The BAE add-on is in use. Turn BAE off, then try again.", "an update while BAE is on: \(why ?? "-")")
+        tone.on = false; tone.keep("x")
+        why = await Bae.download(); check(why == "The BAE add-on isn't signed by ETA.", "and once it is off: \(why ?? "-")")
+        Here.shared.choose(nil); Here.shared.program = program
+        UserDefaults.standard.set(was, forKey: "convert"); UserDefaults.standard.removeObject(forKey: "bae x")
         (Bae.folder, Bae.release) = real
 
         // The output goes away: its message says "press play", which has to start the same song.

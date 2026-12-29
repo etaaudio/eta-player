@@ -801,7 +801,10 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     else snprintf(out, cap, had ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"nothing is playing\"}");   /* had: status says what happened */
     if (child && !strcmp(cmd, "play stop")) { let_go(); snprintf(out, cap, "{\"ok\":true}"); }   /* also when the last song has just ended */
     if (bae) { if (child || strcmp(cmd, "play bae off")) tone_heard(child ? all : ""); snprintf(out, cap, "{\"ok\":true}"); }   /* what is wrong shows in its row */
-    if (child && !strncmp(cmd, "play convert ", 13) && (tone = tone_words())) talk(10000, tone, all, sizeof all);   /* BAE needs it: without it its library isn't loaded */
+    if (child && !strncmp(cmd, "play convert ", 13) && (tone = tone_words())) {   /* BAE needs it: without it its library isn't loaded */
+        bool said = talk(10000, tone, all, sizeof all);
+        if (strcmp(tone, "play bae off")) tone_heard(said ? all : "");
+    }
     free(tone);
     LeaveCriticalSection(&one);
     return 0;
