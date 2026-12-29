@@ -90,7 +90,19 @@ struct SteppedSine: Shape {
     }
 }
 
-/// DSP in the bar. A click opens its window, and a double-click turns the sound modes on or off. It glows in the colour of BAE's effects while those are on.
+/// One period of a smooth sine wave: the DSP button's icon while the sound modes are on.
+struct SmoothSine: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            for i in 0...32 {
+                let t = CGFloat(i) / 32, at = CGPoint(x: r.minX + r.width * t, y: r.midY - r.height / 2 * sin(2 * .pi * t))
+                if i == 0 { p.move(to: at) } else { p.addLine(to: at) }
+            }
+        }
+    }
+}
+
+/// DSP in the bar. A click opens its window, and a double-click turns the sound modes on or off. While those are on, its wave is smooth and glows in the colour of BAE's effects.
 struct DSPButton: View {
     @ObservedObject var p: Player
     @ObservedObject private var c = Crossfeed.shared
@@ -101,7 +113,7 @@ struct DSPButton: View {
     var body: some View {
         let on = c.modes(p), can = p.here != nil || p.status["crossfeed"] is String
         Button { click(NSApp.currentEvent.map { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.clickCount : 1 } ?? 1, on) } label: {
-            SteppedSine().stroke(on ? AnyShapeStyle(Color.glow) : AnyShapeStyle(.primary), style: StrokeStyle(lineWidth: on ? 2 : 1.6, lineCap: .round, lineJoin: .round))
+            (on ? AnyShape(SmoothSine()) : AnyShape(SteppedSine())).stroke(on ? AnyShapeStyle(Color.glow) : AnyShapeStyle(.primary), style: StrokeStyle(lineWidth: on ? 2 : 1.6, lineCap: .round, lineJoin: .round))
                 .frame(width: 22, height: 15).shadow(color: on ? Color.glow.opacity(0.8) : .clear, radius: 5)
                 .frame(width: 36, height: 36).contentShape(Rectangle())
         }

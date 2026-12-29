@@ -655,18 +655,24 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
-/* DSP's icon: a sine wave in steps, as a DAC holds each sample, around x and y. The Mac's SteppedSine (mac/App/Crossfeed.swift). */
-static void stepped_sine(view *v, float x, float y, float thick, ink c)
+/* DSP's icon around x and y: one period of a sine wave, smooth while the sound modes are on, else in steps, as a DAC holds each sample.
+   The Mac's SmoothSine and SteppedSine (mac/App/Crossfeed.swift). */
+static void dsp_sine(view *v, float x, float y, bool smooth, float thick, ink c)
 {
-    enum { STEPS = 8 };
+    enum { STEPS = 8, SMOOTH = 32 };
     const float w = 22, h = 15;
-    D2D1_POINT_2F p[2 * STEPS];
-    for (int i = 0; i < STEPS; i++) {
-        float at_y = y - h / 2 * sinf(6.2831853f * ((float)i + 0.5f) / STEPS);   /* each step holds the wave's middle */
-        p[2 * i] = (D2D1_POINT_2F){ x - w / 2 + w * (float)i / STEPS, at_y };
-        p[2 * i + 1] = (D2D1_POINT_2F){ x - w / 2 + w * (float)(i + 1) / STEPS, at_y };
-    }
-    stroke(v, p, 2 * STEPS, thick, c);
+    D2D1_POINT_2F p[SMOOTH + 1];   /* also holds the 2 * STEPS corners */
+    int n = 0;
+    if (smooth)
+        for (int i = 0; i <= SMOOTH; i++)
+            p[n++] = (D2D1_POINT_2F){ x - w / 2 + w * (float)i / SMOOTH, y - h / 2 * sinf(6.2831853f * (float)i / SMOOTH) };
+    else
+        for (int i = 0; i < STEPS; i++) {
+            float at_y = y - h / 2 * sinf(6.2831853f * ((float)i + 0.5f) / STEPS);   /* each step holds the wave's middle */
+            p[n++] = (D2D1_POINT_2F){ x - w / 2 + w * (float)i / STEPS, at_y };
+            p[n++] = (D2D1_POINT_2F){ x - w / 2 + w * (float)(i + 1) / STEPS, at_y };
+        }
+    stroke(v, p, n, thick, c);
 }
 static float search_right;   /* where the search's glass ends, and the results below it */
 enum { PILL = 132 };
@@ -693,7 +699,7 @@ static void bar(view *v)
             bool on = sound_on();
             click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
             wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
-            stepped_sine(v, b.x + 18, 26, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
+            dsp_sine(v, b.x + 18, 26, on, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
         } else {
             click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
             icon(v, b.x + 18, 26, ids[i] == P_ADD ? 0xE710 : 0xE712, 17, fg(1));
