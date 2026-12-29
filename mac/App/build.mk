@@ -86,6 +86,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(TAGS) App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
 	$(OUT)/album_inside_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
+	codesign -f -s - -i addon_test $(OUT)/addon_test   # the linker signs only arm64 programs
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RadioMix.swift App/SuggestAddon.swift ../tests/radio_suggest_test.swift -o $(OUT)/radio_suggest_test
 	$(OUT)/radio_suggest_test
