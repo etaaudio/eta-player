@@ -20,6 +20,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
+| Albums with the same album tag and artist, or with the same songs, are one, whatever their covers | yes | yes |
+| Loose songs that are still alone share one album, Singles, at the end in every order; one that an album has already stands behind that album | yes | yes |
 | Editions of an album are one ("Undertow", "Undertow [2009 Mono Remaster]"), whatever their covers | yes | to do |
 | A button beside the orders shows each edition by itself | yes | to do |
 | Copies without a cover join their album | yes | yes |
@@ -35,6 +37,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop and Up Next; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -62,7 +65,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
 | Large covers are kept, too | yes | no |
 | In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | no |
-| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | yes |
 | Media keys | yes | yes |
 | Plays along with Apple's Music app | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
@@ -70,7 +73,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
 | An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
-| Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
+| Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
