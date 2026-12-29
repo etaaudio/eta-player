@@ -103,6 +103,18 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
         ck("nothing to say about the installed parts", !parts.shows)
         parts.error = "Restart the Mac."; parts.refresh()
         ck("an error stays until it was read", parts.state == .ok && parts.shows)
+        // mac/App/UpdateReceiver.swift: a βETA OS file that brings ODE, told from a normal one
+        let dir = FileManager.default.temporaryDirectory, header = Data(repeating: 7, count: 180)
+        func file(_ name: String, _ d: Data, size: UInt64 = 0) -> URL {
+            let u = dir.appendingPathComponent(name)
+            try? d.write(to: u)
+            if size > 0, let h = try? FileHandle(forWritingTo: u) { try? h.truncate(atOffset: size); try? h.close() }
+            return u
+        }
+        ck("it begins with ETA-WITH-OTHER-1", Etad.bringsOther(file("with.update", header + Data("ETA-WITH-OTHER-1".utf8) + Data(count: 100))))
+        ck("a normal update doesn't", !Etad.bringsOther(file("normal.update", header + Data(count: 4096))))
+        ck("larger than 16 MB does", Etad.bringsOther(file("large.update", header, size: 180 + 16 << 20 + 1)))
+        ck("16 MB itself doesn't", !Etad.bringsOther(file("most.update", header, size: 180 + 16 << 20)))
         let args = CommandLine.arguments
         if args.count == 2, args[1] == "live" {   // pages without an hourly limit
             for v in ["1.2.0-beta.3", "1.1.0"] { print("live, running \(v): \(await Releases.check(repo: repo, running: v))") }

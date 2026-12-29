@@ -23,6 +23,15 @@ extension Etad {
         if let e = xpc_dictionary_get_string(r, "error") { return (nil, String(cString: e)) }
         return (xpc_dictionary_get_string(r, "version").map { String(cString: $0) }, nil)
     }
+
+    /// A βETA OS update that brings another system to put beside it: its data starts with "ETA-WITH-OTHER-1" (beta-os kernel/other.h),
+    /// or it is larger than the 16 MB βETA OS keeps in memory.
+    static func bringsOther(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        let front = (try? h.read(upToCount: 180 + 16)) ?? Data(), size = (try? h.seekToEnd()) ?? 0
+        return front.dropFirst(180).elementsEqual("ETA-WITH-OTHER-1".utf8) || size > 180 + 16 << 20
+    }
 }
 
 struct UpdateReceiver: View {
@@ -34,6 +43,12 @@ struct UpdateReceiver: View {
     @State private var started = false    // here: an older update's result isn't shown
     @State private var asked = false
     @State private var dropping = false
+    @State private var ode = false        // the file puts ODE beside βETA OS
+    @State private var understood = false // no way back: the user said so
+
+    /// The receiver can't give ODE a trial start from which it comes back by itself. No receiver says so today:
+    /// βETA OS 2.4.1-beta.4 always gives it one. This waits for a status field that doesn't exist yet.
+    var noWayBack: Bool { p.status["rx_no_way_back"] as? Bool == true }
 
     static let names = ["beta-os": "βETA OS", "lyte-os": "Lyte OS", "ode-os": "ODE"]
     static let ended = ["done", "failed"]
@@ -53,7 +68,8 @@ struct UpdateReceiver: View {
                 Spacer()
                 Button(update == nil && version != nil ? "Cancel" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 if update == nil, let f = file, version != nil {
-                    Button("Stop music and update") { start(f) }.buttonStyle(.borderedProminent).disabled(asked)
+                    Button(!ode ? "Stop music and update" : noWayBack ? "Install without a way back" : "Install ODE and switch") { start(f) }
+                        .buttonStyle(.borderedProminent).disabled(asked || (ode && noWayBack && !understood))
                 }
             }
         }
@@ -68,7 +84,16 @@ struct UpdateReceiver: View {
                                                      : "No receiver is connected.").fixedSize(horizontal: false, vertical: true)
         } else {
             LabeledContent(name.isEmpty ? "Receiver" : name, value: "\(system) \(running)")
-            if let version {
+            if version != nil, ode {
+                Label("Install ODE beside βETA OS, and switch to it?", systemImage: "arrow.right.circle.fill").font(.headline)
+                Text("ODE goes into the empty space on the same card. βETA OS stays. The card needs about 1 GB. Sending the file takes a few minutes; then the Pi starts ODE once. If ODE doesn't come up, switch the Pi off and on: βETA OS is back.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if noWayBack {
+                    Label("This Pi can't try ODE first. If ODE doesn't start, the Pi stays off the network, and going back to βETA OS means writing the card again on your computer.", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Toggle("I understand: there is no way back without writing the card again.", isOn: $understood)
+                }
+            } else if let version {
                 Label("\(system) \(running) becomes \(version)", systemImage: "arrow.right.circle.fill").font(.headline)
                 Text("The music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -87,6 +112,8 @@ struct UpdateReceiver: View {
     @ViewBuilder func progress(_ u: [String: Any]) -> some View {
         let st = u["state"] as? String ?? "", new = u["version"] as? String ?? ""
         switch st {
+        case "done" where ode: Label("Done. The Pi now starts ODE. If ODE doesn't show up in a few minutes, switch the Pi off and on: βETA OS comes back.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
         case "done": Label("Done. The receiver runs version \(new).", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         case "failed": Label(u["error"] as? String ?? "The update failed.", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
@@ -108,10 +135,11 @@ struct UpdateReceiver: View {
 
     /// etad says what the file is, or why it isn't one for this receiver.
     func look() async {
-        version = nil; error = nil
+        version = nil; error = nil; understood = false
         guard !busy, let f = file else { return }
-        let r = await Task.detached { Etad.update(f, ask: true) }.value
-        if !Task.isCancelled { version = r.version; error = r.error }
+        let beta = p.status["rx_system"] as? String == "beta-os"
+        let r = await Task.detached { (Etad.update(f, ask: true), beta && Etad.bringsOther(f)) }.value
+        if !Task.isCancelled { version = r.0.version; error = r.0.error; ode = r.1 }
     }
 
     func start(_ f: URL) {
