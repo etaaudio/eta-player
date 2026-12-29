@@ -19,14 +19,14 @@ static keep some(void)
 {
     keep k = { 0 };
     keep_add(&k, "M:\\a");
-    put(&k, "M:\\a\\blue\\1.flac", "So What", "Miles Davis", "Kind of Blue", "Jazz", 1959, 136, HI);
-    put(&k, "M:\\a\\blue\\2.flac", "Blue in Green", "Miles Davis", "Kind of Blue", "jazz", 1959, 60, HI);
-    put(&k, "M:\\a\\disco\\CD 1\\1.flac", "One More Time", "Daft Punk", "Discovery", "House; Pop", 2001, 123, CD);
-    put(&k, "M:\\a\\disco\\CD 2\\1.flac", "Aerodynamic", "Daft Punk", "Discovery", "House", 2001, 0, CD);
-    put(&k, "M:\\a\\bj\\1.dsf", "J\xC3\xB3ga", "Bj\xC3\xB6rk", "Homogenic", "Electronic", 1997, 90, DS);
+    put(&k, "M:\\a\\blue\\1.flac", "North Window", "Odalys Verne", "Harbour of Blue", "Jazz", 1959, 136, HI);
+    put(&k, "M:\\a\\blue\\2.flac", "Blue Shift", "Odalys Verne", "Harbour of Blue", "jazz", 1959, 60, HI);
+    put(&k, "M:\\a\\disco\\CD 1\\1.flac", "Parallax", "Copper Fable", "Ultramarine", "House; Pop", 2001, 123, CD);
+    put(&k, "M:\\a\\disco\\CD 2\\1.flac", "Undertow", "Copper Fable", "Ultramarine", "House", 2001, 0, CD);
+    put(&k, "M:\\a\\bj\\1.dsf", "T\xC3\xAD" "de", "Bl\xC3\xB6ma", "Kaleido", "Electronic", 1997, 90, DS);
     put(&k, "M:\\away\\1.flac", "Hidden", "Nobody", "Gone", "", 0, 0, CD);
     char id[200];
-    for (size_t i = 0; i < k.songs.cap; i++) if (k.songs.k[i]) { const song *s = k.songs.v[i]; album_id(s, id, sizeof id); keep_look(&k, id, !strcmp(s->album, "Discovery") ? (look){ 0.6, 0.4, true } : !strcmp(s->album, "Homogenic") ? (look){ 0, 0.5, true } : (look){ -1, 0.1, true }, NULL); }
+    for (size_t i = 0; i < k.songs.cap; i++) if (k.songs.k[i]) { const song *s = k.songs.v[i]; album_id(s, id, sizeof id); keep_look(&k, id, !strcmp(s->album, "Ultramarine") ? (look){ 0.6, 0.4, true } : !strcmp(s->album, "Kaleido") ? (look){ 0, 0.5, true } : (look){ -1, 0.1, true }, NULL); }
     return k;
 }
 static void end(keep *k)
@@ -55,34 +55,34 @@ static void test_library(void)
     keep k = some();
     shelf *s = shelf_make(&k, NULL, NULL);
     assert(s->n == 3);
-    assert(!strcmp(names("", s, BY_TEMPO), "Homogenic|Discovery|Kind of Blue") && !strcmp(names("", s, BY_COLOUR), "Homogenic|Discovery|Kind of Blue"));
-    assert(!strcmp(names("", s, BY_FORMAT), "Homogenic|Kind of Blue|Discovery") && !strcmp(names("", s, BY_GENRE), "Homogenic|Discovery|Kind of Blue"));
-    assert(!strcmp(names("blue", s, BY_TEMPO), "Discovery|Kind of Blue"));   /* blue covers first, then names */
-    assert(!strcmp(names("color:blue ", s, BY_TEMPO), "Discovery|Kind of Blue") && !strcmp(names("color:bl", s, BY_TEMPO), "Discovery|Kind of Blue"));   /* black too */
-    assert(!strcmp(names("bjork", s, BY_TEMPO), "Homogenic") && !strcmp(names("BJ\xC3\x96RK joga", s, BY_TEMPO), "Homogenic"));
-    assert(!strcmp(names("discovrey", s, BY_TEMPO), "Discovery") && !strcmp(names("xyzzyxyz", s, BY_TEMPO), ""));   /* two letters off; nothing */
-    assert(!strcmp(names("artist:\"=miles davis\" ", s, BY_TEMPO), "Kind of Blue") && !strcmp(names("artist:\"=miles\" ", s, BY_TEMPO), "") && !strcmp(names("artist:miles", s, BY_TEMPO), "Kind of Blue"));
-    assert(!strcmp(names("bpm:<100", s, BY_TEMPO), "Homogenic|Kind of Blue") && !strcmp(names("bpm:120-126", s, BY_TEMPO), "Discovery") && !strcmp(names("bpm:124", s, BY_TEMPO), "Discovery") && !strcmp(names("year:1950-1999", s, BY_TEMPO), "Homogenic|Kind of Blue"));
-    assert(!strcmp(names("format:dsd", s, BY_TEMPO), "Homogenic") && !strcmp(names("format:hires", s, BY_TEMPO), "Kind of Blue") && !strcmp(names("format:flac", s, BY_FORMAT), "Kind of Blue|Discovery"));
-    assert(!strcmp(names("bpm:", s, BY_TEMPO), "Homogenic|Discovery|Kind of Blue"));
-    for (int i = 0; i < s->n; i++) if (!strcmp(s->a[i].title, "Discovery")) assert(s->a[i].n == 2 && s->a[i].bpm == 123 && !strcmp(s->a[i].genre, "House") && !strcmp(s->a[i].format, "44.1 kHz / 16-bit"));
+    assert(!strcmp(names("", s, BY_TEMPO), "Kaleido|Ultramarine|Harbour of Blue") && !strcmp(names("", s, BY_COLOUR), "Kaleido|Ultramarine|Harbour of Blue"));
+    assert(!strcmp(names("", s, BY_FORMAT), "Kaleido|Harbour of Blue|Ultramarine") && !strcmp(names("", s, BY_GENRE), "Kaleido|Ultramarine|Harbour of Blue"));
+    assert(!strcmp(names("blue", s, BY_TEMPO), "Ultramarine|Harbour of Blue"));   /* blue covers first, then names */
+    assert(!strcmp(names("color:blue ", s, BY_TEMPO), "Ultramarine|Harbour of Blue") && !strcmp(names("color:bl", s, BY_TEMPO), "Ultramarine|Harbour of Blue"));   /* black too */
+    assert(!strcmp(names("bloma", s, BY_TEMPO), "Kaleido") && !strcmp(names("BL\xC3\x96MA tide", s, BY_TEMPO), "Kaleido"));
+    assert(!strcmp(names("ultramairne", s, BY_TEMPO), "Ultramarine") && !strcmp(names("xyzzyxyz", s, BY_TEMPO), ""));   /* two letters off; nothing */
+    assert(!strcmp(names("artist:\"=odalys verne\" ", s, BY_TEMPO), "Harbour of Blue") && !strcmp(names("artist:\"=odalys\" ", s, BY_TEMPO), "") && !strcmp(names("artist:odalys", s, BY_TEMPO), "Harbour of Blue"));
+    assert(!strcmp(names("bpm:<100", s, BY_TEMPO), "Kaleido|Harbour of Blue") && !strcmp(names("bpm:120-126", s, BY_TEMPO), "Ultramarine") && !strcmp(names("bpm:124", s, BY_TEMPO), "Ultramarine") && !strcmp(names("year:1950-1999", s, BY_TEMPO), "Kaleido|Harbour of Blue"));
+    assert(!strcmp(names("format:dsd", s, BY_TEMPO), "Kaleido") && !strcmp(names("format:hires", s, BY_TEMPO), "Harbour of Blue") && !strcmp(names("format:flac", s, BY_FORMAT), "Harbour of Blue|Ultramarine"));
+    assert(!strcmp(names("bpm:", s, BY_TEMPO), "Kaleido|Ultramarine|Harbour of Blue"));
+    for (int i = 0; i < s->n; i++) if (!strcmp(s->a[i].title, "Ultramarine")) assert(s->a[i].n == 2 && s->a[i].bpm == 123 && !strcmp(s->a[i].genre, "House") && !strcmp(s->a[i].format, "44.1 kHz / 16-bit"));
 
     hint h[40];
     int n = search_hints("", s, BY_TEMPO, h, 40);
     assert(n == 6 && !strcmp(h[0].query, "color:"));
-    n = search_hints("miles for", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "miles format:"));
-    static const char *const MILES[] = { "miles d", "Miles Davis", "milesdavis", "mdavis", "mils davis", "davis", "miles davis " };
-    for (size_t i = 0; i < NEL(MILES); i++) { n = search_hints(MILES[i], s, BY_TEMPO, h, 40); assert(n >= 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" ") && !strcmp(h[0].label, "artist:\"Miles Davis\"") && h[0].count == 1 && h[0].note[0]); }
-    n = search_hints("miles davis so wh", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" so wh"));   /* it stays suggested, and what follows is kept */
-    n = search_hints("artist:bjork miles", s, BY_TEMPO, h, 40); assert(n == 0);
+    n = search_hints("odalys form", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "odalys format:"));
+    static const char *const TYPED[] = { "odalys v", "Odalys Verne", "odalysverne", "overne", "odlys verne", "verne", "odalys verne " };
+    for (size_t i = 0; i < NEL(TYPED); i++) { n = search_hints(TYPED[i], s, BY_TEMPO, h, 40); assert(n >= 1 && !strcmp(h[0].query, "artist:\"Odalys Verne\" ") && !strcmp(h[0].label, "artist:\"Odalys Verne\"") && h[0].count == 1 && h[0].note[0]); }
+    n = search_hints("odalys verne north wi", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Odalys Verne\" north wi"));   /* it stays suggested, and what follows is kept */
+    n = search_hints("artist:bloma odalys", s, BY_TEMPO, h, 40); assert(n == 0);
     n = search_hints("genre:", s, BY_TEMPO, h, 40); assert(n == 3 && h[0].count == 1 && !strcmp(h[0].query, "genre:Electronic "));
-    n = search_hints("artist:mil", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Miles Davis\" "));
+    n = search_hints("artist:oda", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "artist:\"Odalys Verne\" "));
     n = search_hints("format:", s, BY_TEMPO, h, 40); assert(n == 6 && !strcmp(h[0].label, "DSD64") && !strcmp(h[1].label, "Hi-Res") && !strcmp(h[2].label, "CD") && strstr(h[3].label, " kHz") && !strcmp(h[4].label, "44.1 kHz") && !strcmp(h[5].label, "FLAC") && h[5].count == 2);
-    n = search_hints("miles 44.1 k", s, BY_TEMPO, h, 40); assert(n == 0);
+    n = search_hints("odalys 44.1 k", s, BY_TEMPO, h, 40); assert(n == 0);
     n = search_hints("house 44.1 k", s, BY_TEMPO, h, 40); assert(n == 1 && !strcmp(h[0].query, "house format:44.1 "));   /* one word, and what stands before it stays */
     n = search_hints("color:b", s, BY_TEMPO, h, 40); assert(n == 2 && h[0].l.known);
     n = search_hints("bpm:", s, BY_TEMPO, h, 40); assert(n == 2);
-    assert(search_boxes("miles color:blue so") == 17 && search_boxes("genre:ja") == 6 && !search_boxes("miles davis") && search_boxes("artist:\"miles davis\" ") == 21);
+    assert(search_boxes("odalys color:blue so") == 18 && search_boxes("genre:ja") == 6 && !search_boxes("odalys verne") && search_boxes("artist:\"odalys verne\" ") == 22);
     /* a full-width colon, as Chinese and Japanese keyboards type it */
     assert(search_boxes("bpm\xEF\xBC\x9A") == 6 && search_boxes("genre\xEF\xBC\x9Aja") == 8 && search_boxes("bpm\xEF\xBC\x9A" "90 a") == 9 && search_boxes("bpm\xEF\xBC\x9A" "9:0") == 6);
 
@@ -105,8 +105,8 @@ static void test_library(void)
     f = fmemopen(text, len, "rb"); assert(keep_load(&b, f)); fclose(f);
     assert(b.songs.n == 6 && b.looks.n == 4 && b.nfolders == 1);
     shelf *t = shelf_make(&b, NULL, NULL);
-    assert(!strcmp(names("bjork", t, BY_TEMPO), "Homogenic") && !strcmp(names("blue", t, BY_TEMPO), "Discovery|Kind of Blue"));
-    keep_filter(&b, not_gone, NULL); assert(b.songs.n == 5 && b.looks.n == 3 && !strcmp(names("so what", t, BY_TEMPO), "Kind of Blue"));   /* the shelf still has its songs */
+    assert(!strcmp(names("bloma", t, BY_TEMPO), "Kaleido") && !strcmp(names("blue", t, BY_TEMPO), "Ultramarine|Harbour of Blue"));
+    keep_filter(&b, not_gone, NULL); assert(b.songs.n == 5 && b.looks.n == 3 && !strcmp(names("north window", t, BY_TEMPO), "Harbour of Blue"));   /* the shelf still has its songs */
     assert(!keep_add(&b, "M:\\a\\blue") && keep_add(&b, "M:\\") && b.nfolders == 1);
     end(&b); shelf_free(t);
     f = fmemopen(text, len / 2, "rb"); b = (keep){ 0 }; assert(!keep_load(&b, f)); fclose(f); end(&b); free(text);
@@ -126,7 +126,7 @@ static void on(keep *k, alb a)
     int i = a.from ? a.from : 1;
     snprintf(all, sizeof all, "%s", a.songs);
     for (char *p = strtok(all, "|"); p; p = strtok(NULL, "|"), i++) {
-        tags t = { .title = p, .artist = (char *)(a.artist ? a.artist : "Miles"), .album = (char *)a.title, .track = i, .seconds = 200 + i + a.longer, .f = a.f };
+        tags t = { .title = p, .artist = (char *)(a.artist ? a.artist : "Odalys"), .album = (char *)a.title, .track = i, .seconds = 200 + i + a.longer, .f = a.f };
         snprintf(path, sizeof path, "/m/%s/%d", a.dir, i);
         song *s = song_new(path, 0, &t, false);
         album_id(s, id, sizeof id);
@@ -162,7 +162,7 @@ static const char *files(const keep *k)
 }
 static void copy(keep *k, const char *path, const char *title, int track, int kbps, double seconds, sound f)
 {
-    tags t = { .title = (char *)title, .artist = "Miles", .album = "Blue", .track = track, .kbps = kbps, .seconds = seconds, .f = f };
+    tags t = { .title = (char *)title, .artist = "Odalys", .album = "Blue", .track = track, .kbps = kbps, .seconds = seconds, .f = f };
     keep_put(k, song_new(path, 0, &t, false));
 }
 static void test_copies(void)
@@ -196,20 +196,20 @@ static void test_copies(void)
 
 static void test_same_cover(void)
 {
-    const alb plain = { "a", "Blue", "So What|Freddie", CD, .cover = 1 };
+    const alb plain = { "a", "Blue", "North Window|Stairwell", CD, .cover = 1 };
     int a, b;
-    shelf *s = ONE(NULL, plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1 }, { "c", "Blue (Deluxe)", "So What|Freddie|Take 2", CD, .cover = 1, .off = 25 });
-    assert(s->n == 1 && !strcmp(songs(s->a), "So What|Freddie|Take 2") && s->a->nversions == 1);   /* each song once */
+    shelf *s = ONE(NULL, plain, { "b", "Blue", "North Window|Stairwell", CD, .cover = 1 }, { "c", "Blue (Deluxe)", "North Window|Stairwell|Take 2", CD, .cover = 1, .off = 25 });
+    assert(s->n == 1 && !strcmp(songs(s->a), "North Window|Stairwell|Take 2") && s->a->nversions == 1);   /* each song once */
     assert(!shelf_find(s, "/m/a\nblue") && !shelf_find(s, "/m/b\nblue") && !shelf_find(s, "/m/c\nblue (deluxe)") && shelf_find(s, "/m/d\nblue") < 0);
     shelf_free(s);
-    s = ONE(NULL, plain, { "d", "Blue", "So What|Freddie", DS, .cover = 1, .longer = 1 }, { "h", "Blue", "So What|Freddie", HI, .cover = 1 });   /* other formats stay, the best first, and each plays by itself */
+    s = ONE(NULL, plain, { "d", "Blue", "North Window|Stairwell", DS, .cover = 1, .longer = 1 }, { "h", "Blue", "North Window|Stairwell", HI, .cover = 1 });   /* other formats stay, the best first, and each plays by itself */
     assert(s->n == 1 && s->a->n == 6 && s->a->nversions == 3 && s->a->versions[1] == 2 && s->a->versions[2] == 4 && s->a->songs[0]->f.bits == 1 && s->a->songs[2]->f.bits == 24 && s->a->songs[4]->f.bits == 16);
     album_version(s->a, 3, &a, &b); assert(a == 2 && b == 4);
     album_version(s->a, 5, &a, &b); assert(a == 4 && b == 6);
     album_version(s->a, 0, &a, &b); assert(a == 0 && b == 2);
     shelf_free(s);
-    s = ONE(NULL, plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1, .longer = 60 }); assert(s->n == 1 && s->a->n == 4); shelf_free(s);   /* another recording */
-    s = ONE(NULL, { "a", "Blue", "So What", .cover = 1 }, { "b", "Blue", "So What", .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* a format that isn't known */
+    s = ONE(NULL, plain, { "b", "Blue", "North Window|Stairwell", CD, .cover = 1, .longer = 60 }); assert(s->n == 1 && s->a->n == 4); shelf_free(s);   /* another recording */
+    s = ONE(NULL, { "a", "Blue", "North Window", .cover = 1 }, { "b", "Blue", "North Window", .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* a format that isn't known */
     assert(count_of(ONE(NULL, { "a", "Live in Paris", "A", CD, .cover = 1 }, { "b", "Live in Tokyo", "B", CD, .cover = 1, .off = 9 })) == 2);   /* a word or two on the cover differ */
     assert(count_of(ONE(NULL, { "a", "Live in Paris", "A", CD, .cover = 1 }, { "b", "Live in Tokyo", "B", CD, .cover = 1 })) == 1);
     assert(count_of(ONE(NULL, { "a", "Volume 1", "A", CD, .cover = 1 }, { "b", "Volume 10", "B", CD, .cover = 1, .off = 9 })) == 2);
@@ -220,10 +220,10 @@ static void test_same_cover(void)
     s = ONE(NULL, { "x", "Hits", "C", CD, "Z", .cover = 1, .from = 3 }, { "y", "Hits", "A", CD, "Y", .cover = 1 }, { "z", "Hits", "B", CD, "X", .cover = 1, .from = 2 });   /* a compilation in a folder for each artist */
     assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C") && !strcmp(s->a->artist, "Various Artists") && s->a->nversions == 1); shelf_free(s);
     s = ONE(NULL, { "box 10", "Box", "E|F", CD, .cover = 1 }, { "box 2", "Box", "C|D", CD, .cover = 1 }, { "box 1", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E|F")); shelf_free(s);
-    s = ONE(NULL, { "a", "The Wall (Disc 1)", "A", CD, .cover = 1 }, { "b", "The Wall (Disc 2)", "B", CD, .cover = 1, .from = 2 }); assert(s->n == 1 && !strcmp(s->a->title, "The Wall")); shelf_free(s);
-    s = ONE(NULL, { "a", "The Wall (Disc One)", "A|B", CD, .cover = 1 }, { "b", "The Wall (Disc Three)", "E", CD, .cover = 1 }, { "c", "The Wall (Disc Two)", "C|D", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* by number, not A to Z */
-    s = ONE(NULL, { "b", "The Wall CD1", "A|B", CD, .cover = 1, .from = 5 }, { "a", "The Wall CD2", "C|D|E", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* though the track numbers and the folders say otherwise */
-    s = ONE(NULL, { "a", "Blue (Disc 1)", "So What|Freddie", CD, .cover = 1 }, { "b", "Blue (Disc 2)", "So What|Freddie|Take 2", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "So What|Freddie|So What|Freddie|Take 2")); shelf_free(s);   /* the same songs live, and more of them */
+    s = ONE(NULL, { "a", "The Pier (Disc 1)", "A", CD, .cover = 1 }, { "b", "The Pier (Disc 2)", "B", CD, .cover = 1, .from = 2 }); assert(s->n == 1 && !strcmp(s->a->title, "The Pier")); shelf_free(s);
+    s = ONE(NULL, { "a", "The Pier (Disc One)", "A|B", CD, .cover = 1 }, { "b", "The Pier (Disc Three)", "E", CD, .cover = 1 }, { "c", "The Pier (Disc Two)", "C|D", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* by number, not A to Z */
+    s = ONE(NULL, { "b", "The Pier CD1", "A|B", CD, .cover = 1, .from = 5 }, { "a", "The Pier CD2", "C|D|E", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "A|B|C|D|E")); shelf_free(s);   /* though the track numbers and the folders say otherwise */
+    s = ONE(NULL, { "a", "Blue (Disc 1)", "North Window|Stairwell", CD, .cover = 1 }, { "b", "Blue (Disc 2)", "North Window|Stairwell|Take 2", CD, .cover = 1 }); assert(s->n == 1 && s->a->nversions == 1 && !strcmp(songs(s->a), "North Window|Stairwell|North Window|Stairwell|Take 2")); shelf_free(s);   /* the same songs live, and more of them */
     s = ONE(NULL, { "a", "Blue", "A", CD, .cover = 1 }, { "0", "Blue (Disc 2)", "B|C", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C")); shelf_free(s);
     s = ONE(NULL, { "a", "Blue (Disc 1)", "A|B", CD, .cover = 1 }, { "b", "Blue (Disc 2)", "C|D|E", CD, .cover = 1 }, { "c", "Blue (Disc 2)", "C|D|E", DS, .cover = 1 }, { "d", "Blue (Disc 1)", "A|B", DS, .cover = 1 });   /* discs in two formats: two versions */
     assert(s->n == 1 && s->a->nversions == 2 && s->a->versions[1] == 5 && s->a->songs[0]->f.bits == 1 && s->a->songs[5]->f.bits == 16 && !strcmp(songs(s->a), "A|B|C|D|E|A|B|C|D|E")); shelf_free(s);
@@ -232,7 +232,7 @@ static void test_same_cover(void)
     s = ONE(NULL, { "x/Disc 2", "Box", "A|B", CD, .cover = 1 }, { "y", "Box", "M|N", CD, .cover = 1, .from = 13 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|M|N")); shelf_free(s);   /* the rest of disc 2, in a folder without a number */
     s = ONE(NULL, { "x/Disc 2", "Box", "C|D", CD, .cover = 1 }, { "y", "Box", "A|B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(songs(s->a), "A|B|C|D")); shelf_free(s);   /* the same track numbers: disc 1 */
     s = ONE(NULL, { "a", "Blue (Mono)", "A", CD, .cover = 1 }, { "b", "Blue (Stereo)", "A", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2); shelf_free(s);   /* not the same recording */
-    s = ONE("/m/a", plain, { "b", "Blue", "So What|Freddie", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2 && !strncmp(s->a->songs[0]->path, "/m/b", 4)); shelf_free(s);   /* of two the one that can be read now */
+    s = ONE("/m/a", plain, { "b", "Blue", "North Window|Stairwell", CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 2 && !strncmp(s->a->songs[0]->path, "/m/b", 4)); shelf_free(s);   /* of two the one that can be read now */
 
     keep k = { 0 };   /* ten thousand albums of one artist */
     keep_add(&k, "/m");

@@ -56,7 +56,7 @@ typedef struct {
     char *id, *title, *artist, *genre, *genre_id, *format, *kind, *section;   /* genre_id: "Hip-Hop", "hip hop" and "HipHop" stand together */
     song **songs;
     int n, year, day;               /* of the first song to come out */
-    char *filed;                    /* the artist as it is sorted: "beatles" */
+    char *filed;                    /* the artist as it is sorted: "beacons" */
     int *versions, nversions;       /* where each begins in `songs`; more than one: the same songs in several formats */
     int key;                        /* the one most of its songs have, or NO_KEY */
     look l;
@@ -79,7 +79,7 @@ typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENR
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
 const char *look_name(look l);
 
-/* "miles blue", and artist:"miles davis" title: album: genre: composer: year:1950-1960 bpm:118-126 bpm:>140 color:blue format:dsd */
+/* "odalys blue", and artist:"odalys verne" title: album: genre: composer: year:1950-1960 bpm:118-126 bpm:>140 color:blue format:dsd */
 typedef struct { eta_term t[ETA_TERMS]; int n, typos; } search;
 search search_parse(const char *query);
 bool search_fits(const search *s, const album *a, int song);

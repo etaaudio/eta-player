@@ -748,7 +748,7 @@ static void art_hear(answer *a)
         c->n = atoi(f[1]); c->w = a->w; c->h = a->h; c->big = a->big; c->tiny = a->tiny; c->online = !now_ && !disk && !songs;
         a->big = a->tiny = NULL;
         lstrcpynW(c->from, now_ ? L"The cover now" : disk ? L"A picture on this computer" : songs ? L"Inside the songs" : mb ? L"MusicBrainz" : W(f[2]), N(c->from));
-        if (disk || c->online) lstrcpynW(c->more, W(disk && cut ? cut + 1 : f[3]), N(c->more));   /* a file's name, or the release in words: "1973, UK, Harvest" */
+        if (disk || c->online) lstrcpynW(c->more, W(disk && cut ? cut + 1 : f[3]), N(c->more));   /* a file's name, or the release in words: "1973, UK, Lattice Records" */
         if (now_) { used = nchoices - 1; if (chosen < 0) chosen = used; }
     } else if (a->own && !strcmp(f[0], "own") && atoi(f[1]) == album_turn && page == ALBUM && is != DOING && !loading) {
         const wchar_t *cut = wcsrchr(W(f[2]), '\\');
