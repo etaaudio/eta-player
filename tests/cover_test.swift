@@ -80,6 +80,17 @@ import AppKit
         defer { try? FileManager.default.removeItem(at: far) }
         try! picture(90, "public.png").write(to: far.appendingPathComponent("cover.png")); let after = await Cover.of(there); ck("no cover isn't final while the drive is away", before == nil && after?.size.width == 90)
         let bare = nas.appendingPathComponent("bare.wav"), nothing = await Cover.of(bare); try! picture(90, "public.png").write(to: file); let still = await Cover.of(bare); ck("but it is, where there is none", nothing == nil && still == nil); try! FileManager.default.removeItem(at: file)
+        // One read keeps both, and with an album's address they show without the NAS.
+        func once() async {
+            let dir = nas.appendingPathComponent("Once"), cover = dir.appendingPathComponent("cover.png"), a = URL(string: "1.wav#0.4,0.5", relativeTo: dir.appendingPathComponent("x"))!.absoluteURL
+            try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); try? FileManager.default.removeItem(at: Cover.samples); Cover.kept.removeAllObjects()
+            write([1], dir.appendingPathComponent("1.wav")); try! picture(900, "public.png").write(to: cover)
+            let q = CoverQueue(); await MainActor.run { q.near = [a] }
+            let small = await Cover.of(a, turn: q); try! FileManager.default.removeItem(at: dir); Cover.kept.removeAllObjects()
+            let again = await Cover.of(a), large = await Cover.large(a), other = await Cover.large(URL(string: "#0.5,0.5", relativeTo: a)!.absoluteURL)
+            ck("the middle one's read keeps the small and the large one: \(small?.size.width ?? 0) \(again?.size.width ?? 0) \(large?.size.width ?? 0) \(other == nil)", small?.size.width == 160 && again?.size.width == 160 && large?.size.width == 700 && other == nil)
+        }
+        await once()
         // Another cover is saved, and undone. The list reads each before the library has seen it, so still under the address of the one before.
         func save(_ side: Int) { try! picture(side, "public.png").write(to: file) }
         try? FileManager.default.removeItem(at: Cover.samples)
@@ -109,6 +120,21 @@ import AppKit
             ck("another cover beside it: \(beside) \(over)", beside == 400 && over == 300)
             Cover.forget(); let forgot = await wide(song); ck("forgotten, it is read again", forgot == 300)
             try! FileManager.default.removeItem(at: dir); let away = await wide(song); ck("none while the drive is away", away == 0)
+        }
+
+        // Whose turn it is to be read.
+        @MainActor func turns() async {
+            let q = CoverQueue(), u = (0..<6).map { URL(string: "file:///\($0)")! }; var got: [Int] = [], left: [Int] = [], ids: [Int] = []
+            func ask(_ i: Int) -> Task<Void, Never> { Task { if let id = await q.wait(u[i]) { got.append(i); ids.append(id) } else { left.append(i) } } }
+            func soon(_ s: Double = 0.05) async { try? await Task.sleep(for: .seconds(s)) }
+            q.near = [u[3], u[2], u[4], u[1], u[5]]
+            let all = (0..<6).map(ask); await soon(0.03); let rushing = got; await soon(0.4)
+            ck("none while the row rushes by, then two, the middle first: \(got)", rushing == [] && got == [3, 2])
+            all[4].cancel(); await soon(); q.done(ids[0]); q.done(ids[0]); await soon()
+            ck("one that left the row isn't read, and one more is: \(got) \(left)", got == [3, 2, 1] && left == [4])
+            let twice = ask(1); q.done(ids[1]); await soon(); q.done(ids[3]); await soon()
+            ck("the same one isn't read twice at once: \(got)", got == [3, 2, 1, 5, 0])
+            q.done(ids[2]); await soon(); ck("but afterwards", got == [3, 2, 1, 5, 0, 1]); _ = twice
         }
 
         // Tidy Up's Covers: the picture inside the songs goes beside them as it is, and nothing that is there changes.
@@ -168,7 +194,7 @@ import AppKit
             }
             SongTags.shared = []
         }
-        await large(); copies()
+        await large(); await turns(); copies()
         print(bad == 0 ? "ok   a cover's colour" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
 }
