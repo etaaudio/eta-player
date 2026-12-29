@@ -295,12 +295,12 @@ static const album *in(const shelf *s, const char *id) { int i = shelf_find(s, i
 
 static void test_tags(void)
 {
-    static const char BLUE[] = "So What|Freddie", FOUR[] = "A|B|C|D";
+    static const char BLUE[] = "Slow Tide|Lanterns", FOUR[] = "A|B|C|D";
     const alb plain = { "a", "Blue", BLUE, CD, .cover = 1 };
     shelf *s;
-    assert(count_of(ONE(NULL, plain, { "b", "Blue", "So What|Freddie|Take 2", CD, .cover = 2 })) == 1 && count_of(ONE(NULL, plain, { "b", "Blue", "X", CD, .cover = 2, .from = 3 })) == 1);   /* another cover, but the same songs or the missing ones */
-    assert(count_of(ONE(NULL, { "a", "Hits", "A", CD, "Queen", .cover = 1 }, { "b", "Hits", "B", CD, "Abba", .cover = 2 })) == 2);   /* of two artists */
-    assert(count_of(ONE(NULL, { "a", "Weezer", "A|B|C", CD, .cover = 1 }, { "b", "Weezer", "D|E|F", CD, .cover = 2 })) == 2);   /* the same numbers, other songs */
+    assert(count_of(ONE(NULL, plain, { "b", "Blue", "Slow Tide|Lanterns|Take 2", CD, .cover = 2 })) == 1 && count_of(ONE(NULL, plain, { "b", "Blue", "X", CD, .cover = 2, .from = 3 })) == 1);   /* another cover, but the same songs or the missing ones */
+    assert(count_of(ONE(NULL, { "a", "Hits", "A", CD, "Copper Fable", .cover = 1 }, { "b", "Hits", "B", CD, "Velvet Parallax", .cover = 2 })) == 2);   /* of two artists */
+    assert(count_of(ONE(NULL, { "a", "Paper Moons", "A|B|C", CD, .cover = 1 }, { "b", "Paper Moons", "D|E|F", CD, .cover = 2 })) == 2);   /* the same numbers, other songs */
     assert(count_of(ONE(NULL, { "a", "Name 0", "X|Y|Z", CD, "P", .cover = 1 }, { "b", "Name 1", "X|Y|Z", CD, "Q", .cover = 2 }, { "c", "Name 2", "X|Y|Z", CD, "R", .cover = 3 })) == 1);   /* the same songs, as long */
     assert(count_of(ONE(NULL, { "a", "Name 0", "X|Y|Z", CD, "P", .cover = 1 }, { "b", "Name 1", "X|Y|Z", CD, "Q", .cover = 2, .longer = 9 })) == 2);   /* a concert with them */
     s = ONE(NULL, { "a", "Mile", "A|B|C", CD, .cover = 1 }, { "b", "Nowhere", "D|E", CD, .cover = 2 }, { "c", "Mile", "G", CD, .cover = 2, .from = 7 });   /* the tag of one and the cover of another: doesn't join the two */
@@ -309,43 +309,43 @@ static void test_tags(void)
         s = ONE(NULL, plain, { i ? "0" : "c", "Blue", BLUE, CD, .cover = 0 });
         assert(s->n == 1 && s->a->n == 2 && s->a->l.known && s->a->small && !strncmp(s->a->face, "/m/a/", 5)); shelf_free(s);
     }
-    s = ONE(NULL, { "h", "Partners", FOUR, CD, "Holmes, Rupert", .cover = 1 }, { "r", "Partners", FOUR, HI, "Rupert Holmes", .cover = 2, .longer = 4 });
-    assert(s->n == 1 && !strcmp(s->a->artist, "Rupert Holmes") && !strcmp(s->a->filed, "rupert holmes")); shelf_free(s);
-    s = ONE(NULL, { "a", "Appetite", FOUR, CD, "Guns N' Roses", .cover = 1 }, { "b", "Appetite", FOUR, HI, "Guns N\xE2\x80\x99 Roses", .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->artist, "Guns N' Roses")); shelf_free(s);
-    s = ONE(NULL, { "Box A/CD 2", "Paranoid", FOUR, CD, .cover = 1 }, { "Box B/CD 3", "Paranoid", FOUR, CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 4); shelf_free(s);   /* one album in two boxes: a copy, whatever the folders' numbers */
-    s = ONE(NULL, { "Box A/CD 2", "Paranoid", FOUR, DS, .cover = 1 }, { "Box B/CD 3", "Paranoid", FOUR, CD, .cover = 1 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);   /* and another format is another version */
+    s = ONE(NULL, { "h", "Small Hours", FOUR, CD, "Marlow, Edith", .cover = 1 }, { "r", "Small Hours", FOUR, HI, "Edith Marlow", .cover = 2, .longer = 4 });
+    assert(s->n == 1 && !strcmp(s->a->artist, "Edith Marlow") && !strcmp(s->a->filed, "edith marlow")); shelf_free(s);
+    s = ONE(NULL, { "a", "Thimble", FOUR, CD, "Rust N' Ribbons", .cover = 1 }, { "b", "Thimble", FOUR, HI, "Rust N\xE2\x80\x99 Ribbons", .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->artist, "Rust N' Ribbons")); shelf_free(s);
+    s = ONE(NULL, { "Box A/CD 2", "Glass Harbor", FOUR, CD, .cover = 1 }, { "Box B/CD 3", "Glass Harbor", FOUR, CD, .cover = 1 }); assert(s->n == 1 && s->a->n == 4); shelf_free(s);   /* one album in two boxes: a copy, whatever the folders' numbers */
+    s = ONE(NULL, { "Box A/CD 2", "Glass Harbor", FOUR, DS, .cover = 1 }, { "Box B/CD 3", "Glass Harbor", FOUR, CD, .cover = 1 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);   /* and another format is another version */
     s = ONE(NULL, { "a", "Volume 10 More", "C", CD, "Eighties", .cover = 0 }, { "b", "Volume 1 (1980-1982)", "A", CD, "Eighties", .cover = 0 }, { "c", "Volume 2 1982-1984", "B", CD, "Eighties", .cover = 0 });   /* a box, in order */
     assert(s->n == 1 && !strcmp(s->a->title, "Eighties") && !strcmp(songs(s->a), "A|B|C") && AT(s->a, 0)); shelf_free(s);
     s = ONE(NULL, { "a", "CD 1", "A", CD, .cover = 1 }, { "b", "CD 2", "B", CD, .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->title, "CD 1")); shelf_free(s);   /* a name that is nothing else */
 
     /* What an album put together plays, and in which order. */
-#define ST { "s", "Revolver [2009 Stereo Remaster]", FOUR, CD, .cover = 1 }
-#define MO { "t", "Revolver [2009 Mono Remaster]", FOUR, CD, .cover = 2, .longer = 5 }
-    s = ONE(NULL, ST, MO, { "u", "Revolver", FOUR, DS, .cover = 3, .longer = 9 });   /* both masterings before the plain one, though that is in DSD */
-    assert(s->n == 1 && !strcmp(s->a->title, "Revolver") && AT(s->a, 0, 4, 8) && s->a->songs[8]->f.bits == 1); shelf_free(s);
-    s = ONE(NULL, { "s", "Revolver", FOUR, CD, .cover = 1 }, { "t", "Revolver [Mono]", FOUR, CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);   /* mono is no copy, though it is as long */
-    s = ONE(NULL, { "s", "Revolver", FOUR, CD, .cover = 1 }, { "t", "Revolver (Deluxe Edition)", "A|B|C|D|A (Mono)|B (Mono)", CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0) && s->a->n == 6); shelf_free(s);
-    s = ONE(NULL, { "s", "Revolver", FOUR, HI, .cover = 1 }, { "t", "Revolver [2009 Remaster]", "A - Remastered 2009|B - Remastered 2009|C - Remastered 2009|D - Remastered 2009", CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);
-    s = ONE(NULL, { "s", "Revolver", FOUR, CD, .cover = 1 }, { "t", "Revolver (Bonus Disc)", "P|Q", CD, .cover = 2, .from = 5 }); assert(s->n == 1 && !strcmp(s->a->title, "Revolver") && AT(s->a, 0) && !strcmp(songs(s->a), "A|B|C|D|P|Q")); shelf_free(s);
-    s = ONE(NULL, { "t", "Revolver (Live)", "A (Live)|B (Live)|C (Live)|D (Live)", HI, .cover = 2, .longer = 60 }, ST, { "u", "Revolver (2022 Mix)", FOUR, CD, .cover = 3 });   /* a concert and a special mix come after it */
-    assert(s->n == 1 && !strcmp(s->a->title, "Revolver") && AT(s->a, 0, 4, 8) && !strncmp(s->a->songs[0]->path, "/m/s/", 5)); shelf_free(s);
-    s = ONE(NULL, { "s", "Revolver", FOUR, CD, .cover = 1 }, { "t", "Revolver Live", FOUR, HI, .cover = 2, .longer = 60 }); assert(s->n == 1 && AT(s->a, 0, 4) && !strcmp(s->a->songs[0]->album, "Revolver")); shelf_free(s);
-    s = ONE(NULL, { "s", "Revolver", FOUR, CD, .cover = 1 }, { "t", "Revolver Alive", FOUR, HI, .cover = 1, .longer = 60 }); assert(s->n != 1 || strcmp(s->a->songs[0]->album, "Revolver")); shelf_free(s);   /* "alive" is no concert */
+#define ST { "s", "Ultramarine [2009 Stereo Remaster]", FOUR, CD, .cover = 1 }
+#define MO { "t", "Ultramarine [2009 Mono Remaster]", FOUR, CD, .cover = 2, .longer = 5 }
+    s = ONE(NULL, ST, MO, { "u", "Ultramarine", FOUR, DS, .cover = 3, .longer = 9 });   /* both masterings before the plain one, though that is in DSD */
+    assert(s->n == 1 && !strcmp(s->a->title, "Ultramarine") && AT(s->a, 0, 4, 8) && s->a->songs[8]->f.bits == 1); shelf_free(s);
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, CD, .cover = 1 }, { "t", "Ultramarine [Mono]", FOUR, CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);   /* mono is no copy, though it is as long */
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, CD, .cover = 1 }, { "t", "Ultramarine (Deluxe Edition)", "A|B|C|D|A (Mono)|B (Mono)", CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0) && s->a->n == 6); shelf_free(s);
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, HI, .cover = 1 }, { "t", "Ultramarine [2009 Remaster]", "A - Remastered 2009|B - Remastered 2009|C - Remastered 2009|D - Remastered 2009", CD, .cover = 2 }); assert(s->n == 1 && AT(s->a, 0, 4)); shelf_free(s);
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, CD, .cover = 1 }, { "t", "Ultramarine (Bonus Disc)", "P|Q", CD, .cover = 2, .from = 5 }); assert(s->n == 1 && !strcmp(s->a->title, "Ultramarine") && AT(s->a, 0) && !strcmp(songs(s->a), "A|B|C|D|P|Q")); shelf_free(s);
+    s = ONE(NULL, { "t", "Ultramarine (Live)", "A (Live)|B (Live)|C (Live)|D (Live)", HI, .cover = 2, .longer = 60 }, ST, { "u", "Ultramarine (2022 Mix)", FOUR, CD, .cover = 3 });   /* a concert and a special mix come after it */
+    assert(s->n == 1 && !strcmp(s->a->title, "Ultramarine") && AT(s->a, 0, 4, 8) && !strncmp(s->a->songs[0]->path, "/m/s/", 5)); shelf_free(s);
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, CD, .cover = 1 }, { "t", "Ultramarine Live", FOUR, HI, .cover = 2, .longer = 60 }); assert(s->n == 1 && AT(s->a, 0, 4) && !strcmp(s->a->songs[0]->album, "Ultramarine")); shelf_free(s);
+    s = ONE(NULL, { "s", "Ultramarine", FOUR, CD, .cover = 1 }, { "t", "Ultramarine Alive", FOUR, HI, .cover = 1, .longer = 60 }); assert(s->n != 1 || strcmp(s->a->songs[0]->album, "Ultramarine")); shelf_free(s);   /* "alive" is no concert */
     assert(count_of(ONE(NULL, { "s", "Miles", FOUR, CD, .cover = 1 }, { "t", "Miles", "E|F|G|H", CD, .cover = 2 }, { "u", "Miles (Deluxe Edition)", "P|Q|R", CD, .cover = 3 })) == 3);   /* only the artist's name */
-    s = ONE(NULL, { "a", "Abbey Road", FOUR, DS, .cover = 1 }, { "b", "Abbey Road [2009 Remaster]", FOUR, HI, .cover = 2 }, { "c", "Abbey Road [MFSL]", FOUR, CD, .cover = 3 });
-    assert(s->n == 1 && !strcmp(s->a->title, "Abbey Road") && AT(s->a, 0, 4, 8) && !strncmp(s->a->face, "/m/c/", 5) && !strncmp(s->a->songs[4]->path, "/m/b/", 5)); shelf_free(s);   /* MFSL first, with its cover, then the remaster */
-    s = ONE(NULL, { "a", "Abbey Road", FOUR, CD, .cover = 1 }, { "MFSL/b", "Abbey Road", FOUR, CD, .cover = 1 }); assert(s->n == 1 && AT(s->a, 0, 4) && strstr(s->a->songs[0]->path, "MFSL")); shelf_free(s);   /* only its folder says so */
-    static const char *const OTHER[] = { "Bossa Antigua [RM 1999]", "Bossa Antigua (Gold)", "Bossa Antigua - RCA", "Bossa Antigua (Black)" };
-    for (size_t i = 0; i < NEL(OTHER); i++) { s = ONE(NULL, { "a", "Bossa Antigua", FOUR, CD, .cover = 1 }, { "b", OTHER[i], FOUR, CD, .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->title, "Bossa Antigua") && AT(s->a, 0, 4) && !strcmp(s->a->songs[0]->album, OTHER[i])); shelf_free(s); }
-    s = ONE(NULL, { "a", "Led Zeppelin - The Complete Studio Recordings -1971 Led Zeppelin IV", FOUR, CD, .longer = 3 }, { "b", "Led Zeppelin IV", FOUR, CD, .cover = 2 }); assert(s->n == 1 && !strcmp(s->a->title, "Led Zeppelin IV") && AT(s->a, 0, 4)); shelf_free(s);
-#define W "The Beatles (White Album)"
+    s = ONE(NULL, { "a", "Quiet Harbor", FOUR, DS, .cover = 1 }, { "b", "Quiet Harbor [2009 Remaster]", FOUR, HI, .cover = 2 }, { "c", "Quiet Harbor [MFSL]", FOUR, CD, .cover = 3 });
+    assert(s->n == 1 && !strcmp(s->a->title, "Quiet Harbor") && AT(s->a, 0, 4, 8) && !strncmp(s->a->face, "/m/c/", 5) && !strncmp(s->a->songs[4]->path, "/m/b/", 5)); shelf_free(s);   /* MFSL first, with its cover, then the remaster */
+    s = ONE(NULL, { "a", "Quiet Harbor", FOUR, CD, .cover = 1 }, { "MFSL/b", "Quiet Harbor", FOUR, CD, .cover = 1 }); assert(s->n == 1 && AT(s->a, 0, 4) && strstr(s->a->songs[0]->path, "MFSL")); shelf_free(s);   /* only its folder says so */
+    static const char *const OTHER[] = { "Velvet Season [RM 1999]", "Velvet Season (Gold)", "Velvet Season - RCA", "Velvet Season (Black)" };
+    for (size_t i = 0; i < NEL(OTHER); i++) { s = ONE(NULL, { "a", "Velvet Season", FOUR, CD, .cover = 1 }, { "b", OTHER[i], FOUR, CD, .cover = 1 }); assert(s->n == 1 && !strcmp(s->a->title, "Velvet Season") && AT(s->a, 0, 4) && !strcmp(s->a->songs[0]->album, OTHER[i])); shelf_free(s); }
+    s = ONE(NULL, { "a", "Copper Fable - The Complete Lantern Recordings -1971 Copper Fable IV", FOUR, CD, .longer = 3 }, { "b", "Copper Fable IV", FOUR, CD, .cover = 2 }); assert(s->n == 1 && !strcmp(s->a->title, "Copper Fable IV") && AT(s->a, 0, 4)); shelf_free(s);
+#define W "The Lanterns (Paper Album)"
     s = ONE(NULL, { "a1", W " [Disc 1] [2009 Stereo Remaster]", FOUR, CD, .cover = 1 }, { "a2", W " [Disc 2] [2009 Stereo Remaster]", "P|Q|R|S", CD, .cover = 2 }, { "b1", W " [Disc 1] [2009 Mono Remaster]", FOUR, CD, .cover = 3, .longer = 5 },
-            { "b2", W " [Disc 2] [2009 Mono Remaster]", "P|Q|R|S", CD, .cover = 4, .longer = -5 }, { "c1", "White Album (Disk 1) [MFSL]", FOUR, HI, .cover = 0 }, { "c2", "White Album (Disk 2) [MFSL]", "P|Q|R|S", HI, .cover = 0 });
+            { "b2", W " [Disc 2] [2009 Mono Remaster]", "P|Q|R|S", CD, .cover = 4, .longer = -5 }, { "c1", "Paper Album (Disk 1) [MFSL]", FOUR, HI, .cover = 0 }, { "c2", "Paper Album (Disk 2) [MFSL]", "P|Q|R|S", HI, .cover = 0 });
     assert(s->n == 1 && AT(s->a, 0, 8, 16) && !strcmp(songs(s->a), "A|B|C|D|P|Q|R|S|A|B|C|D|P|Q|R|S|A|B|C|D|P|Q|R|S"));   /* both discs of each edition together */
     for (int v = 0; v < 3; v++) for (int i = 1; i < 8; i++) assert(s->a->songs[8 * v + i]->path[3] == s->a->songs[8 * v]->path[3]);
     shelf_free(s);
     keep k = { 0 };   /* a remaster stays whole, though two of its songs are as long */
-    keep_add(&k, "/m"); on(&k, (alb){ "s", "Revolver", FOUR, CD, .cover = 1 }); on(&k, (alb){ "t", "Revolver [2009 Remaster]", "A|B", CD, .cover = 2 }); on(&k, (alb){ "t", "Revolver [2009 Remaster]", "C|D", CD, .cover = 2, .from = 3, .longer = 5 });
+    keep_add(&k, "/m"); on(&k, (alb){ "s", "Ultramarine", FOUR, CD, .cover = 1 }); on(&k, (alb){ "t", "Ultramarine [2009 Remaster]", "A|B", CD, .cover = 2 }); on(&k, (alb){ "t", "Ultramarine [2009 Remaster]", "C|D", CD, .cover = 2, .from = 3, .longer = 5 });
     s = shelf_make(&k, true, NULL, NULL); end(&k);
     assert(s->n == 1 && AT(s->a, 0, 4) && !strcmp(songs(s->a), "A|B|C|D|A|B|C|D")); shelf_free(s);
     printf("ok   library: albums with the same album tag or the same songs are one\n");
@@ -357,29 +357,29 @@ static void test_editions(void)
 #define DOT " \xC2\xB7 "
 #define CD_ "44.1 kHz / 16-bit" DOT "FLAC"
     static const char FOUR[] = "A|B|C|D";
-    shelf *s = ONE(NULL, ST, MO, { "u", "Revolver", FOUR, DS, .cover = 3, .longer = 9 });
-    assert(!strcmp(headings(s->a), CD_ DOT "Revolver [2009 Stereo Remaster]|" CD_ DOT "Revolver [2009 Mono Remaster]|DSD64")); shelf_free(s);   /* the masterings by name, the plain one by its format */
-    s = ONE(NULL, { "a", "Bossa Antigua", FOUR, CD, .cover = 1 }, { "b", "Bossa Antigua - RCA", FOUR, CD, .cover = 1 }); assert(!strcmp(headings(s->a), CD_ DOT "Bossa Antigua - RCA|" CD_ DOT "Bossa Antigua")); shelf_free(s);   /* both by name in the same format */
-    s = ONE(NULL, { "a", "Abbey Road", FOUR, DS, .cover = 1 }, { "MFSL/b", "Abbey Road", FOUR, CD, .cover = 1 }); assert(!strcmp(headings(s->a), CD_ DOT "MFSL|DSD64")); shelf_free(s);
+    shelf *s = ONE(NULL, ST, MO, { "u", "Ultramarine", FOUR, DS, .cover = 3, .longer = 9 });
+    assert(!strcmp(headings(s->a), CD_ DOT "Ultramarine [2009 Stereo Remaster]|" CD_ DOT "Ultramarine [2009 Mono Remaster]|DSD64")); shelf_free(s);   /* the masterings by name, the plain one by its format */
+    s = ONE(NULL, { "a", "Velvet Season", FOUR, CD, .cover = 1 }, { "b", "Velvet Season - RCA", FOUR, CD, .cover = 1 }); assert(!strcmp(headings(s->a), CD_ DOT "Velvet Season - RCA|" CD_ DOT "Velvet Season")); shelf_free(s);   /* both by name in the same format */
+    s = ONE(NULL, { "a", "Quiet Harbor", FOUR, DS, .cover = 1 }, { "MFSL/b", "Quiet Harbor", FOUR, CD, .cover = 1 }); assert(!strcmp(headings(s->a), CD_ DOT "MFSL|DSD64")); shelf_free(s);
     char cut[8]; s = ONE(NULL, ST, MO); assert(strlen(album_heading(s->a, 0, cut, sizeof cut)) < sizeof cut); shelf_free(s);
 
-    s = EACH(ST, MO, { "u", "Revolver", FOUR, DS, .cover = 1, .longer = 1 }, { "v", "Revolver", FOUR, CD, .cover = 1 });   /* each by itself, with its formats */
-    assert(s->n == 3 && titled(s, "Revolver") && titled(s, "Revolver")->nversions == 2 && in(s, "/m/u\nrevolver") == in(s, "/m/v\nrevolver") && titled(s, "Revolver [2009 Mono Remaster]") && titled(s, "Revolver [2009 Stereo Remaster]"));
-    shelf *all = ONE(NULL, ST, MO, { "u", "Revolver", FOUR, DS, .cover = 1, .longer = 1 }, { "v", "Revolver", FOUR, CD, .cover = 1 });
+    s = EACH(ST, MO, { "u", "Ultramarine", FOUR, DS, .cover = 1, .longer = 1 }, { "v", "Ultramarine", FOUR, CD, .cover = 1 });   /* each by itself, with its formats */
+    assert(s->n == 3 && titled(s, "Ultramarine") && titled(s, "Ultramarine")->nversions == 2 && in(s, "/m/u\nultramarine") == in(s, "/m/v\nultramarine") && titled(s, "Ultramarine [2009 Mono Remaster]") && titled(s, "Ultramarine [2009 Stereo Remaster]"));
+    shelf *all = ONE(NULL, ST, MO, { "u", "Ultramarine", FOUR, DS, .cover = 1, .longer = 1 }, { "v", "Ultramarine", FOUR, CD, .cover = 1 });
     assert(all->n == 1);
     for (int i = 0; i < s->n; i++) assert(shelf_find(all, s->a[i].id) == 0);   /* the switch stays where you are, there and back */
     assert(in(s, all->a->id)); shelf_free(all); shelf_free(s);
-    assert(count_of(EACH({ "t", "Revolver (Live)", "A (Live)|B (Live)|C (Live)|D (Live)", HI, .cover = 2, .longer = 60 }, ST, { "u", "Revolver (2022 Mix)", FOUR, CD, .cover = 3 })) == 3);
+    assert(count_of(EACH({ "t", "Ultramarine (Live)", "A (Live)|B (Live)|C (Live)|D (Live)", HI, .cover = 2, .longer = 60 }, ST, { "u", "Ultramarine (2022 Mix)", FOUR, CD, .cover = 3 })) == 3);
     s = EACH({ "a1", W " [Disc 1] [2009 Stereo Remaster]", FOUR, CD, .cover = 1 }, { "a2", W " [Disc 2] [2009 Stereo Remaster]", "P|Q|R|S", CD, .cover = 2 }, { "b1", W " [Disc 1] [2009 Mono Remaster]", FOUR, CD, .cover = 3, .longer = 5 },
-             { "b2", W " [Disc 2] [2009 Mono Remaster]", "P|Q|R|S", CD, .cover = 4, .longer = -5 }, { "c1", "White Album (Disk 1) [MFSL]", FOUR, HI, .cover = 0 }, { "c2", "White Album (Disk 2) [MFSL]", "P|Q|R|S", HI, .cover = 0 });
-    assert(s->n == 3 && titled(s, W " [2009 Mono Remaster]") && titled(s, W " [2009 Stereo Remaster]") && titled(s, "White Album [MFSL]") && titled(s, "White Album [MFSL]")->n == 8); shelf_free(s);   /* the discs of one edition keep its name */
+             { "b2", W " [Disc 2] [2009 Mono Remaster]", "P|Q|R|S", CD, .cover = 4, .longer = -5 }, { "c1", "Paper Album (Disk 1) [MFSL]", FOUR, HI, .cover = 0 }, { "c2", "Paper Album (Disk 2) [MFSL]", "P|Q|R|S", HI, .cover = 0 });
+    assert(s->n == 3 && titled(s, W " [2009 Mono Remaster]") && titled(s, W " [2009 Stereo Remaster]") && titled(s, "Paper Album [MFSL]") && titled(s, "Paper Album [MFSL]")->n == 8); shelf_free(s);   /* the discs of one edition keep its name */
     printf("ok   library: editions of an album are one, each by name, or each by itself\n");
 }
 
 static void test_singles(void)
 {
-#define HELLS { "ACDC/Back", "Back", "Hells Bells|Back in Black", CD, "AC/DC", .cover = 1 }
-#define STRAY(artist_, f_, longer_) { "Unsorted/Missing tags/x", "", "Back in Black", f_, artist_, .longer = longer_ }
+#define BELLS { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", CD, "Volt/Amp", .cover = 1 }
+#define STRAY(artist_, f_, longer_) { "Unsorted/Missing tags/x", "", "Back by Dusk", f_, artist_, .longer = longer_ }
     static const char S[] = "\nSingles";
     shelf *s = ONE(NULL, { "Unsorted/Mixes/F01", "Fever", "A", CD, "P", .cover = 1 }, { "Unsorted/Mixes/F02", "Fever", "B", CD, "Q", .cover = 2 }, { "Unsorted/Mixes/F01/x", "", "C|D|E", CD, "R", .cover = 0 },
                    { "Unsorted/Loose songs", "Alone", "F", CD, "A", .cover = 3 }, { "Artist/Single", "Single", "G", CD, .cover = 4 });
@@ -398,14 +398,14 @@ static void test_singles(void)
         strip_free(&p); free(row);
     }
     shelf_free(s);
-    s = ONE(NULL, HELLS, STRAY("", CD, 2)); assert(s->n == 1 && s->a->n == 2 && in(s, "/m/Unsorted/Missing tags/x\n") == s->a); shelf_free(s);   /* an album has it: it stands behind that one */
-    s = ONE(NULL, HELLS, STRAY("AC/DC", CD, 2)); assert(s->n == 1 && s->a->n == 2); shelf_free(s);
-    s = ONE(NULL, HELLS, STRAY("", HI, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);            /* a better copy */
-    s = ONE(NULL, HELLS, STRAY("", CD, 60)); assert(s->n == 2 && in(s, S)); shelf_free(s);           /* another recording */
-    s = ONE(NULL, HELLS, STRAY("Cover Band", CD, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);  /* another artist's */
-    s = ONE(NULL, HELLS, { "Cover", "Cover", "Back in Black", CD, "Cover Band", .cover = 1, .from = 2 }, STRAY("", CD, 1)); assert(s->n == 3 && in(s, S)); shelf_free(s);   /* two artists have it */
-    s = ONE(NULL, HELLS, { "Unsorted/Mixes/F03", "", "Hells Bells|Back in Black", CD, "AC/DC", .cover = 0 }); assert(s->n == 1 && in(s, "/m/Unsorted/Mixes/F03\n") == s->a); shelf_free(s);
-    s = ONE(NULL, HELLS, { "Unsorted/Mixes/F03", "", "Hells Bells|Z", CD, "AC/DC", .cover = 0 }); a = in(s, S); assert(a && a->n == 1 && !strcmp(songs(a), "Z") && in(s, "/m/Unsorted/Mixes/F03\n") == a); shelf_free(s);   /* one is left over */
+    s = ONE(NULL, BELLS, STRAY("", CD, 2)); assert(s->n == 1 && s->a->n == 2 && in(s, "/m/Unsorted/Missing tags/x\n") == s->a); shelf_free(s);   /* an album has it: it stands behind that one */
+    s = ONE(NULL, BELLS, STRAY("Volt/Amp", CD, 2)); assert(s->n == 1 && s->a->n == 2); shelf_free(s);
+    s = ONE(NULL, BELLS, STRAY("", HI, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);            /* a better copy */
+    s = ONE(NULL, BELLS, STRAY("", CD, 60)); assert(s->n == 2 && in(s, S)); shelf_free(s);           /* another recording */
+    s = ONE(NULL, BELLS, STRAY("Cover Band", CD, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);  /* another artist's */
+    s = ONE(NULL, BELLS, { "Cover", "Cover", "Back by Dusk", CD, "Cover Band", .cover = 1, .from = 2 }, STRAY("", CD, 1)); assert(s->n == 3 && in(s, S)); shelf_free(s);   /* two artists have it */
+    s = ONE(NULL, BELLS, { "Unsorted/Mixes/F03", "", "Tin Bells|Back by Dusk", CD, "Volt/Amp", .cover = 0 }); assert(s->n == 1 && in(s, "/m/Unsorted/Mixes/F03\n") == s->a); shelf_free(s);
+    s = ONE(NULL, BELLS, { "Unsorted/Mixes/F03", "", "Tin Bells|Z", CD, "Volt/Amp", .cover = 0 }); a = in(s, S); assert(a && a->n == 1 && !strcmp(songs(a), "Z") && in(s, "/m/Unsorted/Mixes/F03\n") == a); shelf_free(s);   /* one is left over */
     keep k = { 0 };   /* as Windows writes a path */
     keep_add(&k, "M:\\m");
     put(&k, "M:\\m\\Unsorted\\Mixes\\1\\a.flac", "One", "P", "", "", 0, 0, CD); put(&k, "M:\\m\\Unsorted\\Mixes\\1\\b.flac", "Two", "Q", "", "", 0, 0, CD); put(&k, "M:\\m\\P\\X\\1.flac", "Three", "P", "X", "", 0, 0, CD);

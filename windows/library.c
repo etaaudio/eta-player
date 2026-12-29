@@ -586,7 +586,7 @@ static void read_titles(part *p, int np, struct block **tmp)
     }
     for (int i = 0; i < np; i++) {
         uint32_t m = p[i].made;
-        if (!m && strcmp(p[i].bare, name) && eta_begins(p[i].bare, name)) p[i].rank = has_live(p[i].bare + strlen(name)) ? 3 : 1;   /* "Bossa Antigua - RCA" beside "Bossa Antigua" is another mastering, though no word says so */
+        if (!m && strcmp(p[i].bare, name) && eta_begins(p[i].bare, name)) p[i].rank = has_live(p[i].bare + strlen(name)) ? 3 : 1;   /* "Velvet Season - RCA" beside "Velvet Season" is another mastering, though no word says so */
         else p[i].rank = m & ETA_TAKE ? 3 : m & ETA_MFSL ? 0 : m ? 1 : 2;
     }
 }
@@ -618,7 +618,7 @@ static const char *next_word(const char *s, size_t *n)   /* NULL: no more */
     for (*n = 0; s[*n] && !gap(s + *n);) ++*n;
     return *n ? s : NULL;
 }
-/* Does every word of the artist's name stand in the other one? "Tom Petty" and "Tom Petty and the Heartbreakers", "Holmes, Rupert" and "Rupert Holmes". */
+/* Does every word of the artist's name stand in the other one? "Edith Marlow" and "Edith Marlow and the Lanterns", "Marlow, Edith" and "Edith Marlow". */
 static bool words_in(const char *few, const char *all)
 {
     char x[1100], y[1100], cut[1000];
@@ -653,7 +653,7 @@ static void one_artist(album *a, const part *p, int np, struct block **m)   /* o
     snprintf(cut, sizeof cut, "%s", least); plain_text(cut, w, sizeof w);
     a->filed = text_in(m, eta_filed(w));
 }
-static void one_title(album *a, const part *p, int np, struct block **m)   /* "The Wall (Disc 1)" and its others are "The Wall", and the editions of "Revolver" are "Revolver" */
+static void one_title(album *a, const part *p, int np, struct block **m)   /* "Northern Lines (Disc 1)" and its others are "Northern Lines", and the editions of "Ultramarine" are "Ultramarine" */
 {
     bool differ = false, same = true, volumes = true;
     for (int i = 0; i < np; i++) { differ |= strcmp(p[i].a->title, p[0].a->title) != 0; same &= !strcmp(p[i].edition, p[0].edition); volumes &= !strcmp(p[i].edition, "volume"); }
@@ -667,7 +667,7 @@ static void one_title(album *a, const part *p, int np, struct block **m)   /* "T
         return;
     }
     if (volumes && a->artist[0]) { a->title = a->artist; return; }
-    const char *least = NULL;   /* not "The Complete Studio Recordings - 1971 Led Zeppelin IV" */
+    const char *least = NULL;   /* not "The Complete Lantern Recordings - 1971 Copper Fable IV" */
     size_t n = 0;
     for (int i = 0; i < np; i++) { size_t l = eta_without_take(p[i].a->title); if (!least || l < n) { least = p[i].a->title; n = l; } }
     a->title = text_in(m, least);
@@ -702,7 +702,7 @@ static album one(part *p, int np, struct block **m)
                 const song *o = in[q - 1];
                 const part *r = &p[of[q - 1]];
                 twice |= alike(o, s) && (eta_begins(r->title, p[i].title) || eta_begins(p[i].title, r->title))
-                         && r->made == p[i].made && !strcmp(r->bare, p[i].bare);   /* "Metallica (Black)" is none of "Metallica"; nor is "(Mono)" a copy of one that doesn't say, though it is as long */
+                         && r->made == p[i].made && !strcmp(r->bare, p[i].bare);   /* "Copper Fable (Black)" is none of "Copper Fable"; nor is "(Mono)" a copy of one that doesn't say, though it is as long */
                 other |= same_format(o, s) && strcmp(r->title, p[i].title);
             }
             had[j] = twice;
@@ -714,7 +714,7 @@ static album one(part *p, int np, struct block **m)
         for (int j = 0; j < b->n; j++) if (anew || !had[j]) { of[n] = i; in[n++] = b->songs[j]; } else song_drop(b->songs[j]);
         if (!new_) { p[i].v = np; continue; }   /* nothing of it is new */
         /* The same songs in another format are another version, and so is a disc of another edition; other songs belong to the first: a compilation kept in a folder for each artist,
-         * or disc 2, even with the same songs live. What a deluxe edition has besides the album, such as "Taxman (Mono)", belongs to it. */
+         * or disc 2, even with the same songs live. What a deluxe edition has besides the album, such as "Slow Tide (Mono)", belongs to it. */
         bool take_ = p[i].made & ETA_TAKE;
         size_t (*keep)(const char *) = take_ ? eta_without_take : new_ == b->n ? eta_without_edition : NULL;
         int v = 0;

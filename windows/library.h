@@ -69,7 +69,7 @@ typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* rea
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
 /* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: when they are is at eta_together in LibraryCore.h.
  * Without `editions`,
- * "Revolver" and "Revolver [2009 Mono Remaster]" are two. Loose songs that are still alone then share one album, Singles; one that an album has already, as good or better, stands behind that. away: it can't be played now, so another copy goes
+ * "Ultramarine" and "Ultramarine [2009 Mono Remaster]" are two. Loose songs that are still alone then share one album, Singles; one that an album has already, as good or better, stands behind that. away: it can't be played now, so another copy goes
  * first; may be NULL. */
 shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void *), void *arg);
 bool album_singles(const album *a);
