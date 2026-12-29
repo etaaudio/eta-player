@@ -4,7 +4,7 @@ import AppKit
 enum DockIcon {
     /// BAE's --tube-glow, #ff6b57, the same orange as DSP in the bar.
     static let glow = NSColor(srgbRed: 1.000, green: 0.420, blue: 0.341, alpha: 1)
-    private static var plain: NSImage?
+    private static var glowing = false
 
     /// The icon as it is, or with the glow. Off returns `base` itself.
     static func image(_ base: NSImage, on: Bool) -> NSImage {
@@ -25,11 +25,16 @@ enum DockIcon {
         }
     }
 
-    /// The Dock shows the glow, or the icon as it was. The menu bar item keeps its own image.
+    /// The Dock shows the glow, or the bundle icon. The menu bar item keeps its own image.
     static func show(on: Bool) {
-        if plain == nil { plain = copy(NSApp.applicationIconImage) }   // AppKit writes into the image it already has
-        guard let plain else { return }
-        NSApp.applicationIconImage = image(plain, on: on)
+        if on == glowing { return }
+        if on {
+            guard let base = copy(NSApp.applicationIconImage) else { return }
+            NSApp.applicationIconImage = image(base, on: true)
+        } else {
+            NSApp.applicationIconImage = nil   // the bundle icon, including its appearance
+        }
+        glowing = on
         NSApp.dockTile.display()
     }
 

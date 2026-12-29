@@ -38,11 +38,16 @@ import AppKit
         ck("on, the middle is more orange than the icon was", mid.0 > was.0 + 0.08 && mid.0 > mid.2)
         ck("on, a corner stays the icon's own colour", same(corner, sample(base, 2, 2)))
 
-        NSApp.applicationIconImage = base
-        DockIcon.show(on: true)
-        ck("on, the Dock image is the glowing one", sample(NSApp.applicationIconImage!, 32, 32).0 > was.0 + 0.08)
+        let start = NSApp.applicationIconImage!
+        let startMid = sample(start, 32, 32)
         DockIcon.show(on: false)
-        ck("off again, the Dock image is the normal icon", same(sample(NSApp.applicationIconImage!, 32, 32), was))
+        ck("off at the start, the Dock image is left as it was", same(sample(NSApp.applicationIconImage!, 32, 32), startMid))
+        DockIcon.show(on: true)
+        ck("on, the Dock image is the glowing one", sample(NSApp.applicationIconImage!, 32, 32).0 > startMid.0 + 0.08)
+        DockIcon.show(on: true)
+        ck("on again, the Dock image is still the glowing one", sample(NSApp.applicationIconImage!, 32, 32).0 > startMid.0 + 0.08)
+        DockIcon.show(on: false)
+        ck("off again, the Dock image is the normal icon", same(sample(NSApp.applicationIconImage!, 32, 32), startMid))
 
         if bad > 0 { exit(1) }
     }
