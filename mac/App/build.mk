@@ -8,8 +8,6 @@ TUI ?=
 TUIMAN ?=
 VERSION ?= $(shell cat ../VERSION)
 APP := $(OUT)/ETA Player.app
-WIDGET := $(APP)/Contents/PlugIns/PlayerWidget.appex/Contents
-WIDGETSRC := App/Widget.swift App/Moment.swift App/Etad.swift App/CoverHue.swift
 LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swift WordList.swift FolderScan.swift SongTags.swift Art.swift SoundFormat.swift Tempo.swift CoverFlow.swift Covers.swift SearchBubble.swift)   # it uses App/Cover.swift and CoverHue.swift
 # Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
@@ -32,7 +30,7 @@ OUTNAMES := $(foreach f,open open_part ready read seek close set_dop set_pcm,-De
 # Both programs are signed in the app, below: the linker needn't before. With RELEASE, no path of the building computer (its user's name): there the linker names every C object file.
 LINK := -Xlinker -no_adhoc_codesign $(if $(RELEASE),-Xlinker -S)
 
-app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
+app: $(OUT)/eta-player driver daemon cli
 	rm -rf "$(APP)" && mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources/Install"
 	cp App/Info.plist "$(APP)/Contents/Info.plist"
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(APP)/Contents/Info.plist"   # not the driver's: a changed driver restarts Core Audio
@@ -45,12 +43,6 @@ app: $(OUT)/eta-player $(OUT)/PlayerWidget driver daemon cli
 	cp ../eta-sender/man/eta.1 ../eta-sender/man/etad.8 $(TUIMAN) "$(APP)/Contents/Resources/Install/"
 	[ -z "$(TUI)" ] || cp "$(TUI)" "$(APP)/Contents/Resources/Install/eta-tui"
 	date +%s > "$(APP)/Contents/Resources/Install/build"   # which parts are newer: ETA Player never installs older ones
-	mkdir -p "$(WIDGET)/MacOS" "$(WIDGET)/Resources"
-	cp App/Widget.plist "$(WIDGET)/Info.plist"
-	for k in CFBundleShortVersionString CFBundleVersion; do plutil -replace $$k -string "$(VERSION)" "$(WIDGET)/Info.plist"; done   # macOS remembers a widget by its version
-	cp $(OUT)/PlayerWidget "$(WIDGET)/MacOS/"
-	cp -R $(OUT)/Metadata.appintents "$(WIDGET)/Resources/"
-	sh ../packaging/mac-sign.sh --entitlements App/Widget.entitlements "$(WIDGET:/Contents=)"
 	sh ../packaging/mac-sign.sh "$(APP)"
 
 $(OUT)/RadioCore.o: ../eta-radio/RadioCore.c ../eta-radio/RadioCore.h
@@ -65,38 +57,24 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
+$(OUT)/art_query.o: App/art_query.c App/art_query.h
+	@mkdir -p $(OUT)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/art_query.c -o $@
+
 $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
 	rm -f $@ && ar rcs $@ $(OUT)/output/*.o
 
-$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
+$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o $(OUT)/art_query.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
 
-# What a receiver's state means, from the panel: the widget needs that alone.
-$(OUT)/Tell.swift: $(SENDER)/App/EtaPanel.swift
-	@mkdir -p $(OUT)
-	{ echo "import SwiftUI"; sed -n '/^struct Tell/,/^}/p' $<; } > $@
-
-# The widget, and the list of its buttons that macOS wants beside it (Xcode makes it in the same way).
-$(OUT)/PlayerWidget: $(WIDGETSRC) $(OUT)/Tell.swift App/Widget.plist App/Widget.entitlements
-	echo '["AppIntent"]' > $(OUT)/intents.json
-	swiftc -O -wmo -swift-version 5 -parse-as-library -application-extension -module-name PlayerWidget -target $(ARCH)-apple-macos14.0 -Xlinker -e -Xlinker _NSExtensionMain \
-		-emit-const-values-path $(OUT)/widget.swiftconstvalues -Xfrontend -const-gather-protocols-file -Xfrontend $(OUT)/intents.json $(WIDGETSRC) $(OUT)/Tell.swift $(LINK) -o $@
-	for f in $(WIDGETSRC) $(OUT)/Tell.swift; do echo "$$PWD/$$f"; done > $(OUT)/widget.sources
-	echo "$$PWD/$(OUT)/widget.swiftconstvalues" > $(OUT)/widget.constvalues
-	rm -rf $(OUT)/Metadata.appintents
-	xcrun appintentsmetadataprocessor --output $(OUT) --toolchain-dir "$$(dirname "$$(dirname "$$(dirname "$$(xcrun --find swiftc)")")")" --module-name PlayerWidget --sdk-root "$$(xcrun --show-sdk-path)" \
-		--xcode-version "$$(xcodebuild -version | awk '/Build/ {print $$3}')" --platform-family macOS --deployment-target 14.0 --target-triple $(ARCH)-apple-macos14.0 \
-		--source-file-list $(OUT)/widget.sources --swift-const-vals-list $(OUT)/widget.constvalues --force
-	test -d $(OUT)/Metadata.appintents || { rm -f $@; exit 1; }
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
-check: $(OUT)/Tell.swift
-	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/SmallPlayer.swift App/Etad.swift App/Moment.swift App/WidgetFeed.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW)
-	swiftc -typecheck -swift-version 5 -parse-as-library -application-extension -target $(ARCH)-apple-macos14.0 $(WIDGETSRC) $(OUT)/Tell.swift
+check:
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW)
 
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
 test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
@@ -109,27 +87,30 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	$(OUT)/cover_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/FoundDates.swift ../tests/found_dates_test.swift -o $(OUT)/found_dates_test
 	$(OUT)/found_dates_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(TAGS) App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(filter-out %/CoverFlow.swift %/Covers.swift %/SearchBubble.swift,$(LIBRARY)) App/Cover.swift App/CoverHue.swift $(OUT)/LibraryCore.o App/AlbumInside.swift ../tests/album_inside_test.swift -o $(OUT)/album_inside_test
 	$(OUT)/album_inside_test
+	$(CC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g App/art_query.c ../tests/test_art_query.c -o $(OUT)/art_query_test
+	$(OUT)/art_query_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MetaEngine.swift ../tests/addon_test.swift -o $(OUT)/addon_test
+	codesign -f -s - -i addon_test $(OUT)/addon_test   # the linker signs only arm64 programs
 	$(OUT)/addon_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(addprefix ../eta-library/,Albums.swift SameCover.swift WordList.swift) $(TAGS) App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
 	{ sed -n '/^struct Told/,/^}/p' App/MediaKeys.swift; cat ../tests/media_keys_test.swift; } > $(OUT)/media_keys_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 $(OUT)/media_keys_test.swift -o $(OUT)/media_keys_test
 	$(OUT)/media_keys_test
-	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
+	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; sed '/^\/\/ MARK: - How it looks/,$$d' App/MenuBar.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
 	$(OUT)/playlist_test
+	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/listening_log_test.swift; } > $(OUT)/listening_log_test.swift
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/ListeningLog.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/listening_log_test.swift -o $(OUT)/listening_log_test
+	$(OUT)/listening_log_test
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/Tidy.swift; cat ../tests/tidy_test.swift; } > $(OUT)/tidy_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/MetaEngine.swift App/CoverCopy.swift $(TAGS) $(OUT)/tidy_test.swift -o $(OUT)/tidy_test
 	$(OUT)/tidy_test
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/OddNumbers.swift; cat ../tests/odd_numbers_test.swift; } > $(OUT)/odd_numbers_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(filter-out %/CoverFlow.swift %/Covers.swift %/SearchBubble.swift,$(LIBRARY)) App/Cover.swift App/CoverHue.swift $(OUT)/LibraryCore.o $(OUT)/odd_numbers_test.swift -o $(OUT)/odd_numbers_test
 	$(OUT)/odd_numbers_test
-	$(MAKE) $(OUT)/Tell.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Moment.swift $(OUT)/Tell.swift ../tests/widget_test.swift -o $(OUT)/widget_test
-	$(OUT)/widget_test
 
 ADDONS ?= $(HOME)/Library/Application Support/ETA/Add-ons
 addon:

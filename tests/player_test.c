@@ -18,7 +18,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "";   /* heard: the commands; player and asks: what plays, and who wants to pair, for the status */
+static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "", state[20] = "STREAMING";   /* heard: the commands; player and asks: what plays, and who wants to pair, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -38,8 +38,8 @@ static DWORD WINAPI eta_send(void *l)
         while (n < (int)sizeof q - 1 && (k = recv(s, q + n, (int)sizeof q - 1 - n, 0)) > 0 && q[(n += k) - 1] != '\n') {}
         q[n ? n - 1 : 0] = 0;
         AcquireSRWLockExclusive(&lock);
-        if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
-            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", dither, feed ? "6.0 700 280" : "off", asks, player);
+        if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"%s\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
+            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", state, dither, feed ? "6.0 700 280" : "off", asks, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
         else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; }
             if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
@@ -86,6 +86,15 @@ static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last 
     return false;
 }
 static bool there(const wchar_t *in, const wchar_t *name) { thing t; bool is = see(in, name, &t); if (is) IAccessible_Release(t.a); return is; }
+static bool ticked(const wchar_t *in, const wchar_t *name)
+{
+    thing t;
+    VARIANT s = { .vt = VT_EMPTY };
+    if (!see(in, name, &t)) return false;
+    IAccessible_get_accState(t.a, t.c, &s);
+    IAccessible_Release(t.a);
+    return s.vt == VT_I4 && (s.lVal & STATE_SYSTEM_CHECKED);
+}
 static BOOL CALLBACK show(HWND h, LPARAM in)
 {
     wchar_t c[60] = L"", t[300] = L"";
@@ -167,7 +176,7 @@ static void at_start(void)
 {
     check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
     bool wma = check(UNTIL(library_has("\tWMA\t44100\t0\t2\t")), "a WMA has the format Windows knows");
-    if (!check(UNTIL(library_has("Invader\tNingen\tSekai\t")), "and its tags") || !wma) library_line("tagged.wma");
+    if (!check(UNTIL(library_has("Lattice\tOdalys\tEmber\t")), "and its tags") || !wma) library_line("tagged.wma");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
 static void close_settings(void)   /* on GitHub's computers the press is lost now and then, and nobody knows why yet: the log says when */
@@ -203,13 +212,20 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "group aa,bb,cc")), "two receivers clicked one after the other both play");
 
     from = nheard;
-    twice_on(L"Crossfeed"); UNTIL(asked(from, "dither on") && there(MAIN, L"Crossfeed. The sound modes are on"));
-    twice_on(L"Crossfeed");
-    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on the headphones, and off again at once, are off");
+    twice_on(L"DSP"); UNTIL(asked(from, "dither on") && there(MAIN, L"DSP. The sound modes are on"));
+    twice_on(L"DSP");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on DSP, and off again at once, are off");
     Sleep(500);
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
-    mouse(WM_LBUTTONDOWN, L"Crossfeed", 0.5); mouse(WM_LBUTTONUP, L"Crossfeed", 0.5);
-    check(UNTIL(there(MENU, L"Medium")), "a click on the headphones does");
+    mouse(WM_LBUTTONDOWN, L"DSP", 0.5); mouse(WM_LBUTTONUP, L"DSP", 0.5);
+    check(UNTIL(there(MENU, L"Medium")), "a click on DSP does");
+    check(UNTIL(there(MENU, L"All")) && !ticked(MENU, L"All"), "its switch All is off while the sound modes are");
+    from = nheard;
+    press(MENU, L"All");
+    check(UNTIL(asked(from, "dither on") && asked(from, "play feed ") && ticked(MENU, L"All") && there(MAIN, L"DSP. The sound modes are on")), "All switches the sound modes on, as a double-click on DSP does");
+    from = nheard;
+    press(MENU, L"All");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off") && !ticked(MENU, L"All")), "and off again");
     static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];
@@ -218,6 +234,7 @@ static void quick_clicks(void)
         snprintf(what, sizeof what, "crossfeed's mode %ls: %s", MODES[i].mode, MODES[i].says);
         check(UNTIL(asked(from, MODES[i].says)), what);
     }
+    check(UNTIL(ticked(MENU, L"All")), "crossfeed switched on by itself switches All on");
     thing t;
     LONG x, y, w, h;
     from = nheard;
@@ -234,6 +251,7 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "play feed 15.000 700 280")), "which made it Custom, and that keeps its values while another mode is chosen");
     press(MENU, L"Off");
     check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "off, crossfeed has nothing to set");
+    check(UNTIL(!ticked(MENU, L"All")), "and All is off with it");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)
@@ -270,6 +288,59 @@ static void keys(void)
     from = nheard;
     key(VK_RETURN); press(MAIN, L"Next");
     check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
+}
+static void put(const char *name, const void *p, size_t n);
+static bool starts(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
+static bool goes_on(int from)   /* the third song, from 1.5 s on */
+{
+    const char *play = asked(from, "play files 2\t"), *seek = asked(from, "play seek 1.5");
+    return play && seek && play < seek;
+}
+static void last_song(void)
+{
+    #define PLAYS(state) plays("{\"state\":\"" state "\",\"track\":\"Song 3.wav\",\"index\":2,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.5,\"duration_s\":2}")
+    int from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
+    plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "the playlist is over: its last song shows, at its start");
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files")); Sleep(300);
+    check(asked(from, "play files 8\t") && !asked(from, "play seek"), "and Play starts that one, not the row that was clicked long ago");
+    from = nheard;
+    twice_on(L"Song 3"); UNTIL(asked(from, "play files 2\t"));
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
+    from = nheard;
+    twice_on(L"Song 3"); press(MAIN, L"Next");
+    UNTIL(asked(from, "play next")); Sleep(300);   /* a new start would be there by now */
+    check(asked(from, "play next") && !asked(from, "play files"), "the song that plays, chosen again, plays on");
+    says(state, "READY"); Sleep(2500);   /* another computer took the receiver: the player still says "playing" */
+    from = nheard;
+    twice_on(L"Song 3");
+    check(UNTIL(goes_on(from)), "but if another computer took the receiver, it takes it back, and the song goes on");
+    says(state, "STREAMING");
+    PLAYS("paused"); UNTIL(there(MAIN, L"Song 3, paused"));
+    from = nheard;
+    twice_on(L"Song 3");
+    check(UNTIL(asked(from, "play resume")) && !asked(from, "play files"), "and goes on if it was paused");
+    press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "after Stop its place stays in sight");
+    from = nheard;
+    key(VK_SPACE);
+    check(UNTIL(goes_on(from)), "and Play goes on there");
+    static char half[44 + 176400];
+    FILE *f = fopen("Music\\Song 3.wav", "rb");
+    if (f) { fread(half, 1, 44, f); fclose(f); }
+    memcpy(half + 4, "\x34\xB1\2", 4); memcpy(half + 40, "\x10\xB1\2", 4);
+    put("Music\\Song 3.wav", half, sizeof half);
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files 2\t")); Sleep(300);
+    check(asked(from, "play files 2\t") && !asked(from, "play seek"), "but from its start if the file got shorter than that meanwhile");
+    CopyFileA("Music\\Song 1.wav", "Music\\Song 3.wav", FALSE);
+    from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next"); UNTIL(asked(from, "play next"));
+    Sleep(300);
+    check(asked(from, "play next") && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
 }
 static void small_player(void)
 {
@@ -308,6 +379,20 @@ static void search_closes(void)
     PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(12, r.bottom / 2)); PostMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(12, r.bottom / 2));
     check(open && UNTIL(!searching()), "a click beside the open search closes it, also in the library");
 }
+static void kept_running(void)   /* "Keep in Notification Area" is this entry */
+{
+    static const wchar_t KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", VALUE[] = L"ETA Player";
+    HWND h = FindWindowW(MAIN, NULL);
+    int from = nheard;
+    if (!RegGetValueW(HKEY_CURRENT_USER, KEY, VALUE, RRF_RT_REG_SZ, NULL, NULL, NULL)) { puts("NOT TRIED: this PC's own ETA Player is kept in the notification area"); return; }
+    RegSetKeyValueW(HKEY_CURRENT_USER, KEY, VALUE, REG_SZ, L"", sizeof(wchar_t));
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    bool hides = UNTIL(!IsWindowVisible(h));
+    Sleep(300);   /* a stop would be there by now */
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, KEY, VALUE);
+    check(hides && runs() && !asked(from, "play stop"), "kept in the notification area, closing hides the window and the music goes on");
+    ShowWindow(h, SW_SHOW);
+}
 static void tidy_up(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -322,11 +407,72 @@ static void tidy_up(void)
     if (!check(UNTIL(box() || !runs()) && runs(), "ETA Player asks before it closes while files are moved")) return;
     answer(IDCANCEL);
     check(runs() && there(TIDY, L"Stop"), "Cancel: the move goes on");
-    PostMessageW(h, WM_CLOSE, 0, 0); UNTIL(box()); answer(IDOK);
+    PostMessageW(h, WM_CLOSE, 0, 0); UNTIL(box());
+    int from = nheard;
+    answer(IDOK);
     check(UNTIL(!runs()), "OK: it closes");
+    check(asked(from, "play stop"), "and the music on a receiver stops");
+}
+static void once_more(void)
+{
+    int from = nheard;
+    if (runs()) return;   /* tidy_up has said so */
+    if (!check(starts() && UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "started again, it has the last song and its place")) return;
+    key(VK_SPACE);
+    check(UNTIL(goes_on(from)), "and Play goes on there too");
 }
 
-static DWORD WINAPI limit(void *a) { (void)a; Sleep(60000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+/* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
+static char all[20000];
+static const char *said(const char *what)
+{
+    FILE *f = fopen("said.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return strstr(all, what);
+}
+static int answers(void) { int n = 0; for (const char *c = said("{\"ok\":"); c; c = strstr(c + 1, "{\"ok\":")) n++; return n; }
+static bool told(HANDLE to, const char *cmd) { DWORD k; int n = answers(); return WriteFile(to, cmd, (DWORD)strlen(cmd), &k, NULL) && UNTIL(answers() > n); }   /* one at a time, as the window does */
+static void dsd_song(const char *const set[3], const char *becomes, const char *never, const char *what)
+{
+    SECURITY_ATTRIBUTES mine = { sizeof mine, NULL, TRUE };
+    HANDLE in, to, out = CreateFileA("said.txt", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &mine, CREATE_ALWAYS, 0, NULL);
+    PROCESS_INFORMATION p;
+    char play[MAX_PATH + 40], cmd[] = "eta-player.exe --play-here none";
+    if (out == INVALID_HANDLE_VALUE || !CreatePipe(&in, &to, &mine, 0)) { check(false, what); return; }
+    SetHandleInformation(to, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA s = { .cb = sizeof s, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in, .hStdOutput = out, .hStdError = out };
+    bool ok = CreateProcessA("eta-player.exe", cmd, NULL, NULL, TRUE, 0, NULL, dir, &s, &p);
+    CloseHandle(in); CloseHandle(out);
+    if (!ok) { CloseHandle(to); check(false, what); return; }
+    for (int i = 0; i < 3 && set[i]; i++) ok = ok && told(to, set[i]);
+    snprintf(play, sizeof play, "play files 0\t%s\\Music\\d.dsf\n", dir);
+    ok = ok && told(to, play) && UNTIL(told(to, "status\n") && said(becomes)) && !said(never);
+    CloseHandle(to);   /* its input ends, and so does it */
+    if (WaitForSingleObject(p.hProcess, 5000) != WAIT_OBJECT_0) TerminateProcess(p.hProcess, 1);
+    CloseHandle(p.hThread); CloseHandle(p.hProcess);
+    if (!check(ok, what)) { said(""); printf("       said %.1500s\n", all); }
+}
+static void dsd_here(void)
+{
+    enum { BLOCKS = 4 };
+    static unsigned char d[92 + BLOCKS * 8192] = "DSD \x1C\0\0\0\0\0\0\0" "\x5C\x80\0\0\0\0\0\0" "\0\0\0\0\0\0\0\0" "fmt \x34\0\0\0\0\0\0\0" "\1\0\0\0\0\0\0\0\2\0\0\0\2\0\0\0"
+        "\0\x11\x2B\0\1\0\0\0" "\0\0\2\0\0\0\0\0" "\0\x10\0\0\0\0\0\0" "data\x0C\x80\0\0\0\0\0\0";   /* DSD64, of silence */
+    memset(d + 92, 0x69, sizeof d - 92);
+    put("Music\\d.dsf", d, sizeof d);
+    static const char PCM[] = "2822400 Hz made into PCM, with dither", DOP[] = "sending DoP", SKIP[] = "This DSD song was skipped. To play it, turn on Convert When Needed";
+    dsd_song((const char *[3]){ "play convert on\n" }, PCM, DOP, "a DSD song on this PC's output is made into PCM, with dither");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n" }, DOP, PCM, "as DoP if the user chose it");
+    dsd_song((const char *[3]){ "play convert on\n", "play only 64\n" }, DOP, PCM, "or chose DSD for every song");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play volume 50\n" }, PCM, DOP, "but turned down, as PCM");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play only 48000\n" }, PCM, DOP, "and as PCM where only 48 kHz is to go");
+    dsd_song((const char *[3]){ "play convert on\n", "play dsd dop\n", "play dsd auto\n" }, PCM, DOP, "and as PCM once DoP is chosen no more");
+    dsd_song((const char *[3]){ "play dsd dop\n" }, DOP, SKIP, "DoP needs no converting");
+    dsd_song((const char *[3]){ NULL }, SKIP, DOP, "without either it is skipped, and that is said");
+    remove("Music\\d.dsf"); remove("said.txt");
+}
+
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(90000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
 {
@@ -365,10 +511,11 @@ int main(int argc, char **argv)
     if (snprintf(a.sun_path, sizeof a.sun_path, "%s\\ETA\\eta-send.sock", dir) >= (int)sizeof a.sun_path) { printf("too long for a socket: %s\n", dir); return 2; }
     if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 8)) { printf("no socket at %s: %d\n", a.sun_path, WSAGetLastError()); return 2; }
     CreateThread(NULL, 0, eta_send, (void *)l, 0, NULL);
+    dsd_here();
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
-    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); last_song(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

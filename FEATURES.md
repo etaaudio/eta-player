@@ -20,6 +20,10 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
 | Albums with the same cover are one, formats as versions | yes | yes |
+| Albums with the same album tag and artist, or with the same songs, are one, whatever their covers | yes | yes |
+| Loose songs that are still alone share one album, Singles, at the end in every order; one that an album has already stands behind that album | yes | yes |
+| Editions of an album are one ("Ultramarine", "Ultramarine [2009 Mono Remaster]"), whatever their covers | yes | yes |
+| A button beside the orders shows each edition by itself | yes | yes |
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |
@@ -29,6 +33,12 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Playlist | yes | yes |
 | A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
 | Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
+| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
+| A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
+| Closing the window stops the music and frees the output, also on a receiver | yes | yes |
+| The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| The last song goes on where it was, after Stop, closing and a restart, another output or the radio (Mac); from its start only if it ended or can't be wound | yes | yes |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -42,29 +52,34 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed's modes: Off, Low, Medium, Strong, Custom and Resistor | yes | yes |
 | Album Queue: long DSD songs that don't fit in the computer's memory load while they play | yes | yes |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
-| DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | to do |
+| DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | yes |
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
-| Dither for a receiver: automatic, on (also for other apps' sound) or off | yes | yes |
+| Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| Crossfeed at the top of the window, whatever plays the music: the headphones in the bar, a double-click turns all sound modes on or off | yes | yes |
-| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on those headphones | yes | yes |
+| DSP at the top of the window, whatever plays the music: a sine wave in the bar, stepped when the sound modes are off and smooth and orange when they are on, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all sound modes on or off | yes | yes |
+| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on DSP | yes | yes |
+| The same switch as All in the DSP window | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
-| Small player | yes | yes |
+| Small player | no | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
 | Large covers are kept, too | yes | no |
-| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | to do |
+| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | no |
+| cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | yes |
 | Media keys | yes | yes |
-| Widget for the desktop | yes | no |
 | Plays along with Apple's Music app | yes | no |
+| A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | yes |
 | An open album whose track numbers look wrong offers To Be Sorted | yes | yes |
 | Singles, the album at the end, offers To Be Sorted | yes | to do |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
-| Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | to do |
+| Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
+| Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
+| Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
+| Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |

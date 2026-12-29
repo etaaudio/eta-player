@@ -57,6 +57,18 @@ import AppKit
         let song = nas.appendingPathComponent("song.wav"), old = URL(string: "#0.1,0.5", relativeTo: song)!.absoluteURL, new = URL(string: "#0.7,0.5", relativeTo: song)!.absoluteURL
         func files() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: Cover.samples.path).count) ?? 0 }
         let first = await Cover.of(old), plain = await Cover.of(song); ck("a library's cover is kept, one of a song that isn't there isn't", first != nil && plain != nil && files() == 1)
+        // The song that played last, with its disk away: it keeps its cover, small and large. Another song doesn't get it.
+        do {
+            let far = nas.appendingPathExtension("far"), played = far.appendingPathComponent("song.wav"), other = far.appendingPathComponent("other.wav"); defer { try? FileManager.default.removeItem(at: far) }
+            try! FileManager.default.createDirectory(at: far, withIntermediateDirectories: true); try! FileManager.default.copyItem(at: file, to: far.appendingPathComponent("cover.png")); try! Data().write(to: played)
+            await Cover.keep(played); try! FileManager.default.removeItem(at: far); Cover.kept.removeAllObjects()
+            await Cover.keep(played)   // after a restart
+            let small = await Cover.of(played), large = await Cover.large(played), none = await Cover.of(other)
+            ck("the last song keeps its cover while its disk is away", small?.size.width == 160 && (large?.size.width ?? 0) >= 600 && none == nil)
+            await Cover.keep(nil); let gone = await Cover.of(played); ck("only the last one does", gone == nil)
+            for f in (try? FileManager.default.contentsOfDirectory(at: Cover.samples, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
+            Cover.kept.removeAllObjects(); _ = await Cover.of(old)
+        }
         try! FileManager.default.removeItem(at: file); Cover.kept.removeAllObjects()
         let off = await Cover.of(old), other = await Cover.of(new); ck("it shows without the NAS, and only for the cover it was", off?.size == NSSize(width: 160, height: 160) && other == nil && files() == 1)
         func picture(_ side: Int, _ type: String) -> Data {
@@ -68,6 +80,17 @@ import AppKit
         defer { try? FileManager.default.removeItem(at: far) }
         try! picture(90, "public.png").write(to: far.appendingPathComponent("cover.png")); let after = await Cover.of(there); ck("no cover isn't final while the drive is away", before == nil && after?.size.width == 90)
         let bare = nas.appendingPathComponent("bare.wav"), nothing = await Cover.of(bare); try! picture(90, "public.png").write(to: file); let still = await Cover.of(bare); ck("but it is, where there is none", nothing == nil && still == nil); try! FileManager.default.removeItem(at: file)
+        // One read keeps both, and with an album's address they show without the NAS.
+        func once() async {
+            let dir = nas.appendingPathComponent("Once"), cover = dir.appendingPathComponent("cover.png"), a = URL(string: "1.wav#0.4,0.5", relativeTo: dir.appendingPathComponent("x"))!.absoluteURL
+            try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); try? FileManager.default.removeItem(at: Cover.samples); Cover.kept.removeAllObjects()
+            write([1], dir.appendingPathComponent("1.wav")); try! picture(900, "public.png").write(to: cover)
+            let q = CoverQueue(); await MainActor.run { q.near = [a] }
+            let small = await Cover.of(a, turn: q); try! FileManager.default.removeItem(at: dir); Cover.kept.removeAllObjects()
+            let again = await Cover.of(a), large = await Cover.large(a), other = await Cover.large(URL(string: "#0.5,0.5", relativeTo: a)!.absoluteURL)
+            ck("the middle one's read keeps the small and the large one: \(small?.size.width ?? 0) \(again?.size.width ?? 0) \(large?.size.width ?? 0) \(other == nil)", small?.size.width == 160 && again?.size.width == 160 && large?.size.width == 700 && other == nil)
+        }
+        await once()
         // Another cover is saved, and undone. The list reads each before the library has seen it, so still under the address of the one before.
         func save(_ side: Int) { try! picture(side, "public.png").write(to: file) }
         try? FileManager.default.removeItem(at: Cover.samples)
@@ -97,6 +120,21 @@ import AppKit
             ck("another cover beside it: \(beside) \(over)", beside == 400 && over == 300)
             Cover.forget(); let forgot = await wide(song); ck("forgotten, it is read again", forgot == 300)
             try! FileManager.default.removeItem(at: dir); let away = await wide(song); ck("none while the drive is away", away == 0)
+        }
+
+        // Whose turn it is to be read.
+        @MainActor func turns() async {
+            let q = CoverQueue(), u = (0..<6).map { URL(string: "file:///\($0)")! }; var got: [Int] = [], left: [Int] = [], ids: [Int] = []
+            func ask(_ i: Int) -> Task<Void, Never> { Task { if let id = await q.wait(u[i]) { got.append(i); ids.append(id) } else { left.append(i) } } }
+            func soon(_ s: Double = 0.05) async { try? await Task.sleep(for: .seconds(s)) }
+            q.near = [u[3], u[2], u[4], u[1], u[5]]
+            let all = (0..<6).map(ask); await soon(0.03); let rushing = got; await soon(0.4)
+            ck("none while the row rushes by, then two, the middle first: \(got)", rushing == [] && got == [3, 2])
+            all[4].cancel(); await soon(); q.done(ids[0]); q.done(ids[0]); await soon()
+            ck("one that left the row isn't read, and one more is: \(got) \(left)", got == [3, 2, 1] && left == [4])
+            let twice = ask(1); q.done(ids[1]); await soon(); q.done(ids[3]); await soon()
+            ck("the same one isn't read twice at once: \(got)", got == [3, 2, 1, 5, 0])
+            q.done(ids[2]); await soon(); ck("but afterwards", got == [3, 2, 1, 5, 0, 1]); _ = twice
         }
 
         // Tidy Up's Covers: the picture inside the songs goes beside them as it is, and nothing that is there changes.
@@ -143,7 +181,8 @@ import AppKit
         // cover.jpg goes before the picture in a song. Where several albums share the folder, only one chosen in Album Art does.
         let mark = Data("ETA chosen cover".utf8), jpeg = picture(80, "public.jpeg"), png = picture(80, "public.png"), at = png.startIndex + 33
         var text = Data([0, 0, 0, 24]) + Data("tEXtComment\0".utf8) + mark
-        let crc = text.dropFirst(4).reduce(~UInt32(0)) { c, b in (0..<8).reduce(c ^ UInt32(b)) { x, _ in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 } } ^ ~0
+        let bit = { (x: UInt32, _: Int) -> UInt32 in x & 1 == 1 ? x >> 1 ^ 0xEDB8_8320 : x >> 1 }
+        let crc = ~text.dropFirst(4).reduce(~UInt32(0)) { (c: UInt32, b: UInt8) -> UInt32 in (0..<8).reduce(c ^ UInt32(b), bit) }
         text += Data([24, 16, 8, 0].map { UInt8(crc >> $0 & 255) })
         let dsd = nas.appendingPathComponent("song.dsf"); write(frame("APIC", [0] + mime + [3, 0] + [UInt8](picture(40, "public.png"))), dsd)   // 40 wide in the song, 80 beside it
         var jpegChosen = Data(jpeg.prefix(2)); jpegChosen += Data([0xFF, 0xFE, 0, 18]); jpegChosen += mark; jpegChosen += jpeg.dropFirst(2)
@@ -156,7 +195,7 @@ import AppKit
             }
             SongTags.shared = []
         }
-        await large(); copies()
+        await large(); await turns(); copies()
         print(bad == 0 ? "ok   a cover's colour" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)
     }
 }
