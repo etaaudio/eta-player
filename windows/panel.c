@@ -374,8 +374,8 @@ static void mode_slider(view *v, box b, bool can)
         float ix, iy, tw = 0;
         if (n > 3) { ix = c.x + w / 2; iy = c.y + 13; }
         else { tw = text_width(MODES[i], 14, weight); ix = c.x + (w - tw - 21) / 2 + 8; iy = c.y + c.h / 2; }
-        circle(v, ix, iy, 11, grey(1, (dark ? 0.10f : 0.40f) * a));
-        ring(v, ix, iy, 11, 1, grey(1, 0.30f * a));
+        circle(v, ix, iy, 8, grey(1, (dark ? 0.10f : 0.40f) * a));
+        ring(v, ix, iy, 8, 1, grey(1, 0.30f * a));
         icon(v, ix, iy, MODE_ICONS[i], 15, i == on ? tint : fg(a));
         if (n > 3) { text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
         text(v, at(ix + 13, c.y, tw + 4, c.h), MODES[i], 14, weight, LEFT, fg(a));
