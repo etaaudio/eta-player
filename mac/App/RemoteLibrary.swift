@@ -5,6 +5,22 @@ import SwiftUI
 /// What travels: the songs of every album, and the looks of their covers by album.
 struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
 
+extension Shelf {
+    /// The library's folders as a remote gets them. It puts them together by itself, without the small covers: so all that are one album have the same look, to the last digit.
+    /// A loose song that is in Singles, or stands behind an album's own, keeps its own look: with another's it would be one album with it there. None for a folder without a picture: its cover would be asked for.
+    init(parts: [Album]) {
+        let (one, home) = Album.together(parts), albums = Dictionary(one.map { ($0.id, $0) }) { a, _ in a }
+        looks = Dictionary(parts.compactMap { a in a.look.map { own in
+            let b = home[a.id].flatMap { albums[$0] }, single = eta_loose(a.songs[0].path) && (a.songs.count == 1 || a.songs[0].album.isEmpty)
+            let apart = b?.isSingles == true || single && b.map { b in !b.songs.contains { $0.albumID == a.id } } ?? true
+            var l = apart ? own : b?.look ?? own
+            l.small = nil
+            return (a.id, l)
+        } }) { a, _ in a }
+        songs = parts.flatMap(\.songs)
+    }
+}
+
 @MainActor final class RemoteLibrary {
     var library: MusicLibrary? { didSet { watch = library?.$albums.sink { [weak self] _ in self?.byID = nil; self?.changed = true } } }
     var pause = 20.0   // seconds between two versions: while a new folder is read it changes all the time
@@ -53,9 +69,7 @@ struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
         let all = library.parts   // a remote makes its albums of the songs by itself, by folder
         Task {
             packed = await Task.detached(priority: .utility) {
-                let a = all.sorted { $0.id < $1.id }
-                let (one, home) = Album.together(a), looks = Dictionary(one.map { ($0.id, $0.look) }) { a, _ in a }   // the same look for all that are one: so they are at the other end, without the small covers. None for a folder without a picture: its cover would be asked for
-                return Shelved.pack(Shelf(songs: a.flatMap(\.songs), looks: Dictionary(a.compactMap { a in a.look.map { own in var l = home[a.id].flatMap { looks[$0] ?? nil } ?? own; l.small = nil; return (a.id, l) } }) { a, _ in a }))
+                Shelved.pack(Shelf(parts: all.sorted { $0.id < $1.id }))
             }.value ?? packed
             packing = false; packedAt = .now
         }

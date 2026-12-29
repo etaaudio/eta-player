@@ -30,6 +30,22 @@ import Network
         check(Shelved.open(packed.data) == list && Shelved.pack(list)!.version == packed.version && Shelved.pack(list + ["one more"])!.version != packed.version, "a library arrives as it was sent, and only a changed one is another version")
         check((Shelved.open(Data([1, 2, 3])) as [String]?) == nil, "a damaged one is left alone")
 
+        // A remote puts the albums together as the Mac does, though it gets no small covers.
+        let cd = SoundFormat(kind: "FLAC", rate: 44100, bits: 16)
+        func folder(_ dir: String, _ album: String, _ songs: [String], _ artist: String, hue: Double, picture: Int, longer: Double = 0) -> Album {
+            let s = songs.enumerated().map { LibrarySong(path: "/m/\(dir)/\($1).flac", changed: 0, title: $1, artist: artist, album: album, track: $0 + 1, seconds: Double(200 + $0) + longer, format: cd) }
+            return Album(id: s[0].albumID, songs: s, look: Look(hue: hue, light: 0.5, small: Data((0..<432).map { UInt8(($0 * picture * 37 + picture * 90) % 200) })))
+        }
+        let parts = [folder("A", "Blue", ["One", "Two"], "Ann", hue: 0.1, picture: 1), folder("B", "Blue", ["One", "Two", "Three"], "Ann", hue: 0.11, picture: 2),   // one tag, two covers
+                     folder("C", "Red", ["X", "Y", "Z"], "Bob", hue: 0.2, picture: 3), folder("D", "Red [2009 Mono Remaster]", ["X", "Y", "Z"], "Bob", hue: 0.3, picture: 4, longer: 4),   // two editions
+                     folder("Unsorted/Loose songs/1", "", ["Alone"], "Cat", hue: 0.4, picture: 5), folder("Unsorted/Loose songs/2", "", ["Other"], "Cat", hue: 0.5, picture: 6), folder("Unsorted/Loose songs/3", "", ["Last"], "Dan", hue: 0.6, picture: 7),
+                     folder("Unsorted/Missing tags/4", "", ["X"], "Bob", hue: 0.7, picture: 8)]   // stands behind the one in "Red"
+        func row(_ a: [Album]) -> [[String]] { Album.together(a).albums.map { [$0.title] + $0.songs.map(\.path) }.sorted { $0[0] < $1[0] } }
+        let sent = Shelf(parts: parts), there = row(Album.gather(sent.songs, looks: sent.looks)), here = row(parts)
+        check(here.map { $0[0] } == ["Blue", "Red", "Singles"] && here[2].count == 4, "one album for each tag, editions as one, and loose songs in Singles: \(here.map { "\($0[0]) \($0.count - 1)" })")
+        check(there == here, "and the same on the remote: \(there.map { "\($0[0]) \($0.count - 1)" })")
+        check(sent.looks.values.allSatisfy { $0.small == nil } && sent.looks[parts[5].id]?.hue == 0.5 && sent.looks[parts[0].id] == sent.looks[parts[1].id], "each loose song keeps its own color, an album has one")
+
         let p = Link.parameters(key)
         p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let l = try NWListener(using: p)
