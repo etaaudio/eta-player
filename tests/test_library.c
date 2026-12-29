@@ -497,8 +497,8 @@ static void test_shared(void)   /* folders with several albums: there cover.jpg 
     shelf *s = shelf_parts(&k);
     shelf_shared(s, &m); shelf_free(s);
     assert(!m.n);   /* an album in two folders, CD 1 and CD 2, shares neither */
-    put(&k, "M:\\a\\blue\\3.flac", "Milestones", "Miles Davis", "Milestones", "Jazz", 1958, 0, HI);
-    put(&k, "M:\\a\\disco\\CD 2\\2.flac", "Da Funk", "Daft Punk", "Homework", "House", 1997, 0, CD);
+    put(&k, "M:\\a\\blue\\3.flac", "Ultramarine", "Copper Fable", "Ultramarine", "Jazz", 1958, 0, HI);
+    put(&k, "M:\\a\\disco\\CD 2\\2.flac", "Slow Tide", "Velvet Parallax", "Northern Lines", "House", 1997, 0, CD);
     s = shelf_parts(&k);
     shelf_shared(s, &m); shelf_free(s);
     assert(m.n == 2 && map_at(&m, "M:\\a\\blue", false) && map_at(&m, "M:\\a\\disco\\CD 2", false));
