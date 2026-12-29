@@ -584,7 +584,7 @@ struct ContentView: View {
         .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
         .onChange(of: sel) { p.picked = true }
         .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
-        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; begin() }
+        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; ListeningLog.shared.follow(p); begin() }
         .task(id: p.last?.url) { await Cover.keep(p.last?.station == nil ? p.last?.url : nil) }
         .background { Closed { if p.busy { p.stop() } } }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
@@ -716,6 +716,7 @@ struct ContentView: View {
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
         Button("DSP…") { Crossfeed.shared.open = true }.disabled(p.here == nil && !(p.status["crossfeed"] is String))
+        ListeningLogMenu()
     }
 
     /// The way to the DAC: its icons are here or in the receiver, never in both. Open, it is as wide as the receiver, so that the other buttons move to its left.

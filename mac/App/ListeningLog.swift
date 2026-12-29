@@ -1,0 +1,149 @@
+// The listening log: which songs were played on this Mac, when and for how long. It stays on this Mac, in one file. SPDX-License-Identifier: MIT
+//
+// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared.stats(for:)`.
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor final class ListeningLog: ObservableObject {
+    /// One song played: a line of the file.
+    struct Play: Codable, Equatable {
+        var key, title, artist, album: String, start: Date, seconds = 0.0
+
+        init(_ t: Track, start: Date) {
+            (key, title, artist, album, self.start) = (Self.key(t), t.title, t.artist, t.album, start)
+        }
+
+        /// The same after a restart, and for another file with the same tags. Without an artist and an album it is the file's path: "Track 01" may be any album's.
+        static func key(_ t: Track) -> String {
+            t.artist.isEmpty && t.album.isEmpty ? t.url.path : [t.artist, t.album, t.title].joined(separator: "\u{1f}").lowercased()
+        }
+    }
+
+    struct Stats: Equatable {
+        let plays: Int            // of the song asked about
+        let today: TimeInterval   // seconds, of all songs
+    }
+
+    /// The song that plays or played last. It is in `plays`, as the last one, once enough of it was heard.
+    private struct Now {
+        var play: Play, at: Double
+        var seen: Date?   // when it was at `at`; nil: it doesn't play, and where it goes on is no listening
+        var counts = false, saved = 0.0
+    }
+
+    static let shared = ListeningLog(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/ETA Player/listening.jsonl"))
+    @Published private(set) var paused: Bool
+    private(set) var plays: [Play]
+    private var now: Now?
+    private let file: URL, settings: UserDefaults
+    private var follow: AnyCancellable?
+
+    // ponytail: all plays are read at the start and stay in memory, about 250 bytes each. Add up old years if that gets slow
+    init(_ file: URL, settings: UserDefaults = .standard) {
+        (self.file, self.settings, paused, plays) = (file, settings, settings.bool(forKey: "listeningLogPaused"), Self.read(file))
+    }
+
+    /// Nil: show no stats, as the log is paused or empty. A song has 0 plays until it counts as one.
+    // ponytail: a song that plays over midnight belongs to the day it began
+    func stats(for song: Track?, on day: Date = .now) -> Stats? {
+        guard !paused, !plays.isEmpty else { return nil }
+        let key = song.map(Play.key)
+        return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (Calendar.current.isDate($1.start, inSameDayAs: day) ? $1.seconds : 0) })
+    }
+
+    /// Stops recording, or goes on with it. What is there stays.
+    func pause(_ on: Bool) {
+        rest()
+        paused = on
+        settings.set(on, forKey: "listeningLogPaused")
+    }
+
+    /// Deletes what is recorded. False: the file couldn't be deleted, and nothing was cleared.
+    func clear() -> Bool {
+        do { try FileManager.default.removeItem(at: file) } catch CocoaError.fileNoSuchFile {} catch { return false }
+        (plays, now) = ([], nil)
+        return true
+    }
+
+    /// Each new status of the player. Radio isn't recorded: a station isn't a song.
+    func follow(_ p: Player) {
+        follow = p.$status.receive(on: DispatchQueue.main).sink { [weak self, weak p] _ in   // the queue, not the run loop: also while a menu is open
+            MainActor.assumeIsolated {
+                guard let p, let pl = p.player, pl["state"] as? String == "playing", let t = p.playing, t.station == nil else { self?.hear(nil); return }
+                self?.hear(t, at: pl["position_s"] as? Double ?? 0, of: pl["duration_s"] as? Double ?? 0)
+            }
+        }
+    }
+
+    /// The song that plays and where it is, about once a second; nil: none does. It counts as a play once 30 seconds of it were heard, or half of a shorter one.
+    func hear(_ song: Track?, at: Double = 0, of long: Double = 0, time: Date = .now) {
+        guard !paused else { return }
+        guard let song else { return rest() }
+        if var n = now, goesOn(n, song, at, time) {
+            let step = at - n.at
+            if let seen = n.seen, step > 0, step < time.timeIntervalSince(seen) + 2 { n.play.seconds += step }   // more is a jump in the song
+            (n.at, n.seen) = (at, time)
+            now = n
+        } else {
+            save()
+            now = Now(play: Play(song, start: time), at: at, seen: time)
+        }
+        guard let n = now else { return }
+        if n.counts { plays[plays.count - 1] = n.play }
+        else if n.play.seconds >= (long > 0 ? min(30, long / 2) : 30) { plays.append(n.play); now?.counts = true; save() }
+    }
+
+    /// Not another song, one that began again, or one left on another day.
+    private func goesOn(_ n: Now, _ song: Track, _ at: Double, _ time: Date) -> Bool {
+        n.play.key == Play.key(song) && !(at < 3 && n.at >= 3) && (n.seen != nil || Calendar.current.isDate(n.play.start, inSameDayAs: time))
+    }
+
+    private func rest() { save(); now?.seen = nil }
+
+    /// Adds a line. A play that went on after it was saved has several, and the last one counts.
+    private func save() {
+        guard let n = now, n.counts, n.play.seconds != n.saved else { return }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            let coder = JSONEncoder()
+            coder.dateEncodingStrategy = .iso8601
+            try FileHandle(fileDescriptor: fd, closeOnDealloc: true).write(contentsOf: Data("\n".utf8) + coder.encode(n.play))   // the line's end comes first: a line that was cut off spoils no other
+            now?.saved = n.play.seconds
+        } catch { NSLog("ETA Player: the listening log can't be written (%@)", "\((error as NSError).domain) \((error as NSError).code)") }
+    }
+
+    private static func read(_ file: URL) -> [Play] {
+        let coder = JSONDecoder()
+        coder.dateDecodingStrategy = .iso8601
+        return ((try? Data(contentsOf: file)) ?? Data()).split(separator: UInt8(ascii: "\n")).reduce(into: []) { all, line in
+            guard let p = try? coder.decode(Play.self, from: line) else { return }
+            if let l = all.last, l.key == p.key, l.start == p.start { all[all.count - 1] = p } else { all.append(p) }
+        }
+    }
+}
+
+/// In More.
+struct ListeningLogMenu: View {
+    @ObservedObject private var log = ListeningLog.shared
+
+    var body: some View {
+        Menu("Listening Log") {
+            Toggle("Pause", isOn: Binding { log.paused } set: { log.pause($0) })
+            Button("Clear…") { clear() }
+        }
+    }
+
+    private func clear() {
+        let a = NSAlert()
+        a.messageText = "Clear the listening log?"
+        a.informativeText = "This deletes the list of songs you played, which is only on this Mac. Your music stays as it is."
+        a.addButton(withTitle: "Clear")
+        a.addButton(withTitle: "Cancel")
+        a.buttons[0].hasDestructiveAction = true
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        if !log.clear() { Player.shared.message = "The listening log couldn't be deleted." }
+    }
+}
