@@ -564,13 +564,36 @@ static void test_tempo(void)
     printf("ok   library: tempo and the covers' colours\n");
 }
 
+static int looks(void *ctx, const char *version)   /* a made-up GitHub: " <version>=<what a check finds>" for each release it has */
+{
+    char key[44];
+    snprintf(key, sizeof key, " %s=", version);
+    const char *p = strstr(ctx, key);
+    return p ? atoi(p + strlen(key)) : REL_NONE;
+}
+static void offers(const char *has, const char *latest, const char *feed, const char *running, int want, const char *version, bool is_test)
+{
+    char v[40]; bool test = false;
+    int found = rel_offer(latest, feed, running, looks, (void *)has, v, &test);
+    if (found != want || strcmp(v, version) || test != is_test) { printf("FAIL running %s, GitHub has%s: %d \"%s\"%s\n", running, has, found, v, test ? " test" : ""); exit(1); }
+}
 static void test_release(void)
 {
     assert(rel_older("1.2.0-beta.3", "1.2.0-beta.10") && rel_older("1.2.0-beta.10", "1.2.0") && rel_older("1.2.0", "1.10.0") && !rel_older("1.2.0", "1.2.0") && !rel_older("1.2.1", "1.2.0"));
     char v[40]; bool test;
     static const char *const FEED = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id> <id>tag:github.com,2008:Repository/1/v1.2.0</id><id>tag:github.com,2008:Repository/1/v9;rm</id>";
-    assert(!rel_pick("1.2.0", FEED, "1.2.0", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", v, &test) && !strcmp(v, "1.2.0") && !test);
-    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    assert(!rel_pick("1.2.0", FEED, "1.2.0", "", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", "", v, &test) && !strcmp(v, "1.2.0") && !test);
+    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", "", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    /* the feed names v1.3.0-beta.3, a draft: its files are "not found" for everyone */
+    static const char *const DRAFT = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.3</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.2</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id><id>tag:github.com,2008:Repository/1/v1.2.0</id>";
+    offers(" 1.3.0-beta.3=2 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.3", true);
+    offers(" 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.2", true);
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.3.0-beta.2", REL_UP_TO_DATE, "", false);   /* only the draft is newer */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.2.0-beta.9", REL_NEW, "1.2.0", false);      /* down to the stable one, which is no test version */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.1.0", REL_NEW, "1.2.0", false);
+    offers("", "1.2.0", DRAFT, "1.1.0", REL_UP_TO_DATE, "", false);
+    offers(" 1.3.0-beta.3=3 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NO_FILE, "1.3.0-beta.3", true);   /* it is there, without a file for this PC: said, not passed over */
+    offers(" 1.3.0-beta.3=4 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_FAILED, "1.3.0-beta.3", true);    /* no answer isn't "not found" */
     char sum[65];
     static const char *const SUMS = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-1.2.0-macOS.pkg\r\n"
                                     "FEDCBA9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ETA-1.2.0-windows-setup.exe\n";
