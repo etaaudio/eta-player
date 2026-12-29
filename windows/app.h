@@ -98,6 +98,7 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
 void run_now(char *cmd);                             /* on this thread; cmd is freed */
 void poll_start(void);
 
