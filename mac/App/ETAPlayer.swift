@@ -540,7 +540,7 @@ struct Closed: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             guard let window else { return }   // kept when it leaves: closing may take the views away first
             MenuBarItem.shared.window = window
-            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in self?.then() }
+            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in MenuBarItem.shared.gone = true; self?.then() }
         }
     }
 }
@@ -976,8 +976,8 @@ struct Room<Icons: View>: ViewModifier, Animatable {
     let icons: Icons
     var animatableData: CGFloat { get { room } set { room = newValue } }
     func body(content: Content) -> some View {
-        content.opacity(room * 2 - 1).frame(width: 140 + (364 - 140) * room, alignment: .trailing)
-            .overlay(alignment: .trailing) { icons.opacity(0.87).fixedSize().modifier(Pill()).padding(.trailing, 4).opacity(1.2 - room * 6).allowsHitTesting(false).accessibilityHidden(true) }
+        content.opacity(Double(room) * 2 - 1).frame(width: 140 + (364 - 140) * room, alignment: .trailing)
+            .overlay(alignment: .trailing) { icons.opacity(0.87).fixedSize().modifier(Pill()).padding(.trailing, 4).opacity(1.2 - Double(room) * 6).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }
 

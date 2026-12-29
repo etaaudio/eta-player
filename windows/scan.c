@@ -147,10 +147,11 @@ void read_list(song *const *s, int n)
 
 /* ---- the library ---- */
 
-typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, 'u'ndone, or LOOK_... */
+typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, 'u'ndone, 'e'ditions, or LOOK_... */
 static job *jobs;
 static CRITICAL_SECTION mu;
 static HANDLE wake;
+static volatile LONG as_one;   /* all editions of an album */
 static volatile LONG stop;   /* something else is wanted: leave off, the next look goes on */
 static keep K;
 static int said_missing;   /* how many of `gone` the window knows of */
@@ -171,7 +172,7 @@ static void publish(void)
     news *n = calloc(1, sizeof *n);
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
-    n->s = shelf_make(&K, is_gone, NULL);
+    n->s = shelf_make(&K, as_one, is_gone, NULL);
     if (ngone && !(n->missing = calloc((size_t)ngone, sizeof(char *)))) abort();
     for (int i = 0; i < ngone; i++) n->missing[n->nmissing++] = _strdup(gone[i]);
     said_missing = ngone;
@@ -302,8 +303,10 @@ static uint64_t beside(files *all, const char *song)   /* for cover_look; 0: its
     char *cut = strrchr(dir, '\\');
     if (cut) *cut = 0;
     void **v = map_at(&all->beside, dir, false);
-    return v ? (uint64_t)(uintptr_t)*v : 0;
+    uint64_t of = v ? (uint64_t)(uintptr_t)*v : 0;
+    return of && of != NO_COVER_FILES && cover_alone(song) ? of + 1 : of;   /* + 1: whether albums share the folder decides which cover goes first, so a sample from before that changed is made anew, and so is one from 2.6.0 or older, which went by the other rule */
 }
+static void share(const shelf *parts) { map m = { 0 }; shelf_shared(parts, &m); covers_shared(m); }
 
 static void look_through(int what)
 {
@@ -358,6 +361,7 @@ static void look_through(int what)
     if (some || ngone || said_missing) publish();
 
     shelf *s = shelf_parts(&K);
+    share(s);
     int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
         uint8_t px[24 * 24 * 4];
@@ -380,14 +384,14 @@ static void look_through(int what)
     if (some) publish();
     if (unsaved) save();
     some = false;
-    shelf *row = shelf_make(&K, is_gone, NULL);   /* as the window has it: albums put together may begin with another song */
+    shelf *row = shelf_make(&K, as_one, is_gone, NULL);   /* as the window has it: albums put together may begin with another song */
     for (int i = 0; i < row->n && !stop && failed < 3; i++) {   /* their samples */
         uint8_t px[24 * 24 * 4];
-        const song *g = row->a[i].songs[0];
-        uint64_t by = beside(&all, g->path);
-        if (g->changed < 0 || sample_there(g->path, g->changed, by) || GetFileAttributesW(wide(g->path, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-        cover_look(g->path, g->changed, by, px);
-        failed = sample_there(g->path, g->changed, by) ? 0 : failed + 1;
+        const album *g = &row->a[i];
+        uint64_t by = beside(&all, g->face);
+        if (g->dated < 0 || sample_there(g->face, g->dated, by) || GetFileAttributesW(wide(g->face, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
+        cover_look(g->face, g->dated, by, px);
+        failed = sample_there(g->face, g->dated, by) ? 0 : failed + 1;
         if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, row->n); doing(t); shown = GetTickCount64(); }
     }
     shelf_free(row);
@@ -423,6 +427,9 @@ static DWORD WINAPI library(void *arg)
         fclose(f);
         if (!ok) CopyFileW(p, app_file(L"library.damaged.txt", q), FALSE);   /* what could be read of it is there; the folders have the rest */
     }
+    shelf *s = shelf_parts(&K);
+    share(s);
+    shelf_free(s);
     publish();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
@@ -439,18 +446,21 @@ static DWORD WINAPI library(void *arg)
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
         told = j;   /* also when the order came just as the time was over */
+        bool look = due || !told;
         while (j) {
             job *n = j->next;
+            look |= j->what != 'e';
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
             else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
             else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
-            } else if (j->what > what) what = j->what;
+            } else if (j->what != 'e' && j->what > what) what = j->what;
             free(j->folder); free(j);
             j = n;
         }
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
+        if (!look) continue;   /* no file is different */
         anew |= what == LOOK_EVERYTHING;
         look_through(what);
         due = stop;
@@ -476,9 +486,11 @@ void library_remove(const char *folder) { post('r', folder); }
 void library_cover(const char *folder) { post('c', folder); }
 void library_undone(const char *folder) { post('u', folder); }
 void library_look(int what) { post(what, NULL); }
+void library_editions(bool one) { InterlockedExchange(&as_one, one); post('e', NULL); }
 
-void library_start(void)
+void library_start(bool one)
 {
+    as_one = one;
     InitializeCriticalSection(&mu);
     wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     rests = CreateEventW(NULL, TRUE, FALSE, NULL);
