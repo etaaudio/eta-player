@@ -326,6 +326,20 @@ static void search_closes(void)
     PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(12, r.bottom / 2)); PostMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(12, r.bottom / 2));
     check(open && UNTIL(!searching()), "a click beside the open search closes it, also in the library");
 }
+static void kept_running(void)   /* "Keep in Notification Area" is this entry */
+{
+    static const wchar_t KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", VALUE[] = L"ETA Player";
+    HWND h = FindWindowW(MAIN, NULL);
+    int from = nheard;
+    if (!RegGetValueW(HKEY_CURRENT_USER, KEY, VALUE, RRF_RT_REG_SZ, NULL, NULL, NULL)) { puts("NOT TRIED: this PC's own ETA Player is kept in the notification area"); return; }
+    RegSetKeyValueW(HKEY_CURRENT_USER, KEY, VALUE, REG_SZ, L"", sizeof(wchar_t));
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    bool hides = UNTIL(!IsWindowVisible(h));
+    Sleep(300);   /* a stop would be there by now */
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, KEY, VALUE);
+    check(hides && runs() && !asked(from, "play stop"), "kept in the notification area, closing hides the window and the music goes on");
+    ShowWindow(h, SW_SHOW);
+}
 static void tidy_up(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -340,8 +354,11 @@ static void tidy_up(void)
     if (!check(UNTIL(box() || !runs()) && runs(), "ETA Player asks before it closes while files are moved")) return;
     answer(IDCANCEL);
     check(runs() && there(TIDY, L"Stop"), "Cancel: the move goes on");
-    PostMessageW(h, WM_CLOSE, 0, 0); UNTIL(box()); answer(IDOK);
+    PostMessageW(h, WM_CLOSE, 0, 0); UNTIL(box());
+    int from = nheard;
+    answer(IDOK);
     check(UNTIL(!runs()), "OK: it closes");
+    check(asked(from, "play stop"), "and the music on a receiver stops");
 }
 
 /* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
@@ -438,7 +455,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
