@@ -86,6 +86,15 @@ static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last 
     return false;
 }
 static bool there(const wchar_t *in, const wchar_t *name) { thing t; bool is = see(in, name, &t); if (is) IAccessible_Release(t.a); return is; }
+static bool ticked(const wchar_t *in, const wchar_t *name)
+{
+    thing t;
+    VARIANT s = { .vt = VT_EMPTY };
+    if (!see(in, name, &t)) return false;
+    IAccessible_get_accState(t.a, t.c, &s);
+    IAccessible_Release(t.a);
+    return s.vt == VT_I4 && (s.lVal & STATE_SYSTEM_CHECKED);
+}
 static BOOL CALLBACK show(HWND h, LPARAM in)
 {
     wchar_t c[60] = L"", t[300] = L"";
@@ -210,6 +219,13 @@ static void quick_clicks(void)
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
     mouse(WM_LBUTTONDOWN, L"DSP", 0.5); mouse(WM_LBUTTONUP, L"DSP", 0.5);
     check(UNTIL(there(MENU, L"Medium")), "a click on DSP does");
+    check(UNTIL(there(MENU, L"All")) && !ticked(MENU, L"All"), "its switch All is off while the sound modes are");
+    from = nheard;
+    press(MENU, L"All");
+    check(UNTIL(asked(from, "dither on") && asked(from, "play feed ") && ticked(MENU, L"All") && there(MAIN, L"DSP. The sound modes are on")), "All switches the sound modes on, as a double-click on DSP does");
+    from = nheard;
+    press(MENU, L"All");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off") && !ticked(MENU, L"All")), "and off again");
     static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];
@@ -218,6 +234,7 @@ static void quick_clicks(void)
         snprintf(what, sizeof what, "crossfeed's mode %ls: %s", MODES[i].mode, MODES[i].says);
         check(UNTIL(asked(from, MODES[i].says)), what);
     }
+    check(UNTIL(ticked(MENU, L"All")), "crossfeed switched on by itself switches All on");
     thing t;
     LONG x, y, w, h;
     from = nheard;
@@ -234,6 +251,7 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "play feed 15.000 700 280")), "which made it Custom, and that keeps its values while another mode is chosen");
     press(MENU, L"Off");
     check(UNTIL(asked(from, "play feed off") && !there(MENU, L"Amount")), "off, crossfeed has nothing to set");
+    check(UNTIL(!ticked(MENU, L"All")), "and All is off with it");
     PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
 }
 static void position_line(void)
