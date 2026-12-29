@@ -53,6 +53,13 @@ static inline bool conv_try_as(uint32_t only, uint32_t song, bool lossy, int i, 
     return conv_try(song, lossy, i, q, rate);
 }
 
+/* What eta_dec_set_pcm makes of DSD at this word rate: 88.2 or 96 kHz; 0: nothing. */
+static inline uint32_t dsd_pcm(uint32_t word)
+{
+    uint32_t to = word % 48000 ? 88200 : 96000;
+    return word >= to && word % to == 0 ? to : 0;
+}
+
 enum { CONV_STEP = 12 };   /* the taps on the way up to DSD */
 
 /* A low-pass (windowed sinc, 120 dB, the same forwards and backwards: linear phase) at out/in = l/m: flat to 20 kHz between 44.1 and 48 kHz, and nothing left that would come back as another tone. */

@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -482,7 +482,7 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
         if (to != is) word_to(M[i].w, to);
     }
 }
-/* DSP in the bar: a click opens its window below it, a double-click switches the sound modes. */
+/* DSP in the bar: a click opens its window below it; a double-click, and All in that window, switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
@@ -575,6 +575,18 @@ static float effect_row(view *v, float x, float y, float w, wchar_t code, const 
     if (id) icon(v, x + w - 6, y + 21, 0xE70D, 9, fg(0.6f));
     return y + 44;
 }
+static void all_switch(view *v, float right, float y)   /* the same as a double-click on DSP */
+{
+    float tw = text_width(L"All", 14, REGULAR) + 2, w = tw + 8 + 34;
+    bool can = sound_can(), on = sound_on();
+    box b = at(right - w - 6, y - 4, w + 12, 28);
+    spot *s = spot_add(v, b, R_ALL, 0, ROLE_CHECK, L"All");
+    s->on = on; s->off = !can;
+    swprintf(s->tip, N(s->tip), L"Turns crossfeed, dither and your DSD mode %ls, as a double-click on the button in the bar does", on ? L"off" : L"on");
+    if (can && is_hot(v, R_ALL, 0)) round_box(v, b, 8, fg(0.06f));
+    text(v, at(right - w, y, tw, 20), L"All", 14, REGULAR, LEFT, fg(can ? 1 : 0.4f));
+    switch_box(v, right - 34, y, on);
+}
 static float effects(view *v, float x, float y, float w)
 {
     int r = out_rate(), shown = kind_shown();
@@ -582,6 +594,7 @@ static float effects(view *v, float x, float y, float w)
     const wchar_t *feed = L"Off";
     for (int i = 1; i < (int)N(FEEDS); i++) if ((int)FEEDS[i].kind == shown) feed = FEEDS[i].name;
     text(v, at(x, y, w, 20), L"DSP", 15, SEMIBOLD, LEFT, fg(1));
+    all_switch(v, x + w, y);
     y += 28;
     y = effect_row(v, x, y, w, 0xE7F6, L"Crossfeed", L"Brings the two sides of headphones together", sound_can() ? feed : L"Off", 0, true);
     if (out_here) {
@@ -821,7 +834,7 @@ static float inside(view *v, float x, float y, float w)
             volume_box = at(x0, y, w0, 26);
             kx = x0 + 9 + (w0 - 18) * (float)loud / 100;
             spot *k = spot_add(v, volume_box, R_VOLUME, 0, ROLE_SLIDER, F(L"Volume: %d %%", loud));
-            k->off = jbool(s, "dop") || jnum_or(s, "dsd_rate", 0) > 0;   /* DSD can't be turned down */
+            k->off = jnum_or(s, "dsd_rate", 0) > 0 && jbool(s, "bit_perfect");   /* DSD can't be turned down, only what was made into PCM */
             float a = k->off ? 0.4f : 1;
             icon(v, x + 14, y + 13, loud ? 0xE767 : 0xE74F, 15, fg(0.6f * a));
             round_box(v, at(x0, y + 11, w0, 4), 2, fg(0.2f * a));
@@ -833,6 +846,10 @@ static float inside(view *v, float x, float y, float w)
         }
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
+        if (!out_is_asio(out_id)) {
+            y = setting_row(v, x, y, w, 0xE8D6, L"DSD Songs", out_dop() ? L"DoP" : L"Automatic", R_DOP);
+            wcscpy(v->spots[v->nspots - 1].tip, L"Automatic converts DSD songs to PCM. Choose DoP only if your DAC supports it: on others you hear only faint noise. It counts from the next song.");
+        }
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
         y = queue_row(v, x, y, w);
         y += 12;
@@ -1118,9 +1135,11 @@ void panel_click(view *v, int id, int arg)
     case R_OUT: out_list(); break;
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
+    case R_DOP: { bool on = !out_dop(); out_set_dop(on); run("play dsd %s", on ? "dop" : "auto"); break; }
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSSKIND: kind_set(arg); break;
+    case R_ALL: sound_switch(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;
     case R_POP: pop = 0; break;
