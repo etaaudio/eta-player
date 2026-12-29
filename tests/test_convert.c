@@ -108,7 +108,7 @@ static void eta_filter_test(void)
     assert(want ? bad && strstr(bad, want) && !eta_filter_installed() && !filter_runs(FILTER_ON, true, true) : !bad && eta_filter_installed());
     if (!bad) eta_filter_loaded_test();
 #else
-    (void)hex; (void)want;
+    (void)hex; (void)want; (void)eta_filter_loaded_test;   /* no add-ons here */
 #endif
 }
 static void eta_filter_loaded_test(void)
