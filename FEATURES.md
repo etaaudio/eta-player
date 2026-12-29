@@ -33,10 +33,11 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Playlist | yes | yes |
 | A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
 | Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
-| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | to do |
+| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
-| Closing the window stops the music and frees the output, also on a receiver | yes | to do |
+| Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop and Up Next; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -50,7 +51,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Crossfeed's modes: Off, Low, Medium, Strong, Custom and Resistor | yes | yes |
 | Album Queue: long DSD songs that don't fit in the computer's memory load while they play | yes | yes |
 | Plays songs as DSD64 to DSD256 (DoP) on such an output, with BAE's two modulators | yes | yes |
-| DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | to do |
+| DSD songs on such an output are converted to PCM, and go as DoP only if the user chooses it | yes | yes |
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |

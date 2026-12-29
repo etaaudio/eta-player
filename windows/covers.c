@@ -266,10 +266,10 @@ enum { TEMPO_ = 1, GENRE_, FORMAT_, LAST_ = 5 };   /* places on the switch */
 static int field_of(order o) { for (int i = 0; i <= LAST_; i++) if (FIELDS_[i] == o) return i; return o == BY_KEY ? TEMPO_ : GENRE_; }
 static float orders_x, W_ = 60, order_held = -1;   /* W_: how wide each is */
 order half = BY_TEMPO;
-bool covers_order(view *v, float x, float y, float right)
+static bool away(void) { return !browsing || opened(); }   /* the covers don't show: a click on an order leads to them, and Tempo doesn't change to key */
+void covers_order(view *v, float x, float y, float right)
 {
     static glide_x gx, gw;
-    if (opened()) return false;   /* one album: nothing to sort */
     W_ = fminf(60, (right - x - 6) / N(ORDERS));
     orders_x = x + 3;
     if (sort_by == BY_TEMPO || sort_by == BY_KEY) half = sort_by;
@@ -286,12 +286,17 @@ bool covers_order(view *v, float x, float y, float right)
         spot *s = spot_add(v, at(orders_x + (float)i * W_, y + 3, W_, 28), C_ORDER, i, ROLE_RADIO, F(L"Sort by %ls", name));
         s->on = on;
         if (i == GENRE_ || i == FORMAT_) wcscpy(s->tip, L"Double-click to sort by genre and format");
-        else if (i == TEMPO_ && on) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
+        else if (i == TEMPO_ && on && !away()) wcscpy(s->tip, half == BY_KEY ? L"Click for tempo" : L"Click for key");
         text(v, s->b, name, size, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
     }
-    return true;
 }
-static void set_order(int o) { if (o == BY_TEMPO) o = half; sort_by = (order)o; set_setting(L"order", o); set_setting(L"half", half); remember(); covers_sort(); }
+static void set_order(int o)
+{
+    if (o == BY_TEMPO) o = half;
+    sort_by = (order)o; set_setting(L"order", o); set_setting(L"half", half);
+    remember(); covers_sort();
+    if (away()) to_covers();
+}
 
 /* ---- the row of covers ---- */
 
@@ -1205,7 +1210,7 @@ void covers_click(view *v, int id, int arg, bool twice)
     switch (id) {
     case C_ORDER:
         if (twice && arg != GENRE_ && arg != FORMAT_) break;   /* its first click did it */
-        if (arg == TEMPO_ && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
+        if (arg == TEMPO_ && !away() && (sort_by == BY_TEMPO || sort_by == BY_KEY)) half = half == BY_KEY ? BY_TEMPO : BY_KEY;
         set_order(twice ? BY_BOTH : FIELDS_[arg]);
         break;
     case C_NAME: {   /* to its first album; if only a stretch shows that it isn't in, all of them again */
