@@ -672,7 +672,7 @@ static void song_key(const song *s, size_t (*keep)(const char *), char *out, siz
 }
 
 static song *const *parts_in;   /* for by_first: the songs of the parts. Only the thread that reads folders gets here */
-static int place(const part *p) { return p->disc ? p->disc : 1; }   /* "The Wall" is before "The Wall (Disc 2)" */
+static int place(const part *p) { return p->disc ? p->disc : 1; }   /* "The Pier" is before "The Pier (Disc 2)" */
 static int by_first(const void *a, const void *b) { const part *x = a, *y = b; int c = x->v - y->v; if (!c) c = place(x) - place(y); return c ? c : natural(parts_in[x->from]->path, parts_in[y->from]->path); }
 static int by_track(const void *a, const void *b) { return (*(song *const *)a)->track - (*(song *const *)b)->track; }
 
@@ -1123,7 +1123,7 @@ bool search_fits(const search *q, const album *a, int i)
         case ETA_ALBUM: ok = has_raw(s->album, t->word, q->typos); break;
         case ETA_SONG_GENRE: ok = has_raw(s->genre, t->word, q->typos); break;
         case ETA_COMPOSER: ok = has_raw(s->composer, t->word, q->typos); break;
-        case ETA_ARTIST: ok = t->word[0] == '=' ? is_name(s->artist, t->word + 1) || is_name(s->album_artist, t->word + 1) || is_name(a->artist, t->word + 1)   /* the whole name: "Air" isn't Fairport Convention */
+        case ETA_ARTIST: ok = t->word[0] == '=' ? is_name(s->artist, t->word + 1) || is_name(s->album_artist, t->word + 1) || is_name(a->artist, t->word + 1)   /* the whole name: "Arlo" isn't Marlow Finch Trio */
                                : has_raw(s->artist, t->word, q->typos) || has_raw(s->album_artist, t->word, q->typos); break;
         case ETA_BPM: { double b = s->bpm ? s->bpm : a->bpm; ok = b && b >= t->lo && b <= t->hi; break; }
         case ETA_YEAR: ok = s->year && s->year >= t->lo && s->year <= t->hi; break;
@@ -1218,8 +1218,8 @@ static int by_count(const void *a, const void *b)
     return x->count != y->count ? y->count - x->count : strcmp(x->label, y->label);
 }
 
-/* The artists meant by what is typed after the filters, up to three: "bgees" and "be gees" suggest artist:"Bee Gees". Once the whole name is there it stays
- * suggested while more is typed, which is kept: "bee gees stayin" is artist:"Bee Gees" stayin. */
+/* The artists meant by what is typed after the filters, up to three: "saveline" and "so aveline" suggest artist:"Sol Aveline". Once the whole name is there it stays
+ * suggested while more is typed, which is kept: "sol aveline stay" is artist:"Sol Aveline" stay. */
 typedef struct { char typed[9][1100]; size_t end[9]; int n; bool all; } typing;
 static int artist_fit(const typing *t, const char *name, int *words)   /* the rank, and how many of the words are the name; -1: not meant */
 {
