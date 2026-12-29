@@ -57,7 +57,7 @@ $(OUT)/cd.o: App/cd.c App/cd.h
 	@mkdir -p $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -target $(ARCH)-apple-macos14.0 -c App/cd.c -o $@
 
-$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/dsd.h)
+$(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windows/device.h ../windows/lossy.h ../windows/convert.h ../windows/eta_filter_load.h ../addon/addon_check.h ../windows/dsd.h)
 	@rm -rf $(OUT)/output && mkdir -p $(OUT)/output
 	for f in App/Output.c $(OUTSRC); do $(OUTC) -Werror -c $$f -o $(OUT)/output/$$(basename $$f .c).o || exit 1; done
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
@@ -74,7 +74,7 @@ check:
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
 test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	@mkdir -p $(OUT)
-	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -o $(OUT)/mac_output_test
+	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -framework Security -o $(OUT)/mac_output_test
 	$(OUT)/mac_output_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/CheckUpdate.swift App/UpdateReceiver.swift App/Install.swift ../tests/check_update_test.swift -o $(OUT)/check_update_test
 	$(OUT)/check_update_test
@@ -92,7 +92,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 $(OUT)/media_keys_test.swift -o $(OUT)/media_keys_test
 	$(OUT)/media_keys_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -o $(OUT)/playlist_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -framework Security -o $(OUT)/playlist_test
 	$(OUT)/playlist_test
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/Tidy.swift; cat ../tests/tidy_test.swift; } > $(OUT)/tidy_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/MetaEngine.swift App/CoverCopy.swift $(TAGS) $(OUT)/tidy_test.swift -o $(OUT)/tidy_test

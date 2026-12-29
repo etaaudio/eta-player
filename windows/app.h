@@ -115,6 +115,8 @@ int out_feed_value(int i);                           /* 0: tenths of a dB below 
 void out_set_feed_value(int i, int v);               /* 0 to 2 make it custom */
 double out_feed_below(void);                         /* dB, the resistor's too */
 const char *out_feed_words(void);                    /* the command for it */
+int out_filter(void);                                /* its ETA Filter: FILTER_AUTO, FILTER_ON or FILTER_OFF (filter.h) */
+void out_set_filter(int f);
 void out_rates(void);                                /* WM_APP_RATES brings those it has, as bits of convert.h's CONV_RATE */
 void panel_rates(unsigned has);
 void out_list(void);                                 /* WM_APP_OUTS brings the outs */
@@ -197,6 +199,8 @@ void panel_tag(view *v, float right, float top);     /* what they stand for */
 void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
 bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
+bool sound_filtered(void);                           /* the ETA Filter runs in what plays */
+bool sound_dithered(void);                           /* what plays on this PC's output gets dither */
 void sound_switch(void);
 void sound_show(float right, float top, float room);   /* the glass window with every effect and crossfeed: its upper right corner in the window, and how much height there is */
 void panel_show(bool on);

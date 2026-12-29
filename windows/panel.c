@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_FILTER };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -485,6 +485,21 @@ static void modes_set(bool on)   /* off, what was chosen is kept for the next ti
 /* DSP in the bar: a click opens its window below it, a double-click switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
+/* The ETA Filter of this PC's outputs, from the second process, which knows which songs are lossy (lossy.h). The switch as the user set it, else as it runs. */
+bool sound_filtered(void)
+{
+    char s[2048];
+    jsub(here_j, "player", s, sizeof s);
+    return out_here && setting(L"convert", 1) && out_filter() != FILTER_OFF && jbool(s, "filter");
+}
+/* What plays on this PC's output gets dither: whatever ETA changes there does, and a lossy song always. */
+bool sound_dithered(void)
+{
+    char s[2048];
+    jsub(here_j, "player", s, sizeof s);
+    return out_here && setting(L"convert", 1) && jnum_or(s, "to_rate", 0) > 0;
+}
+static bool filter_on(void) { return setting(L"convert", 1) && (out_filter() == FILTER_ON || sound_filtered()); }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
 /* What a slider changed goes out at most every 50 ms, and at the end. */
 static bool unsent;
@@ -585,14 +600,22 @@ static float effects(view *v, float x, float y, float w)
     y += 28;
     y = effect_row(v, x, y, w, 0xE7F6, L"Crossfeed", L"Brings the two sides of headphones together", sound_can() ? feed : L"Off", 0, true);
     if (out_here) {
-        y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Added by itself while ETA changes the sound", conv ? L"Automatic" : L"Off", 0, true);
+        y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Added to lossy songs, and to what ETA changes", conv ? L"Automatic" : L"Off", 0, true);
         y = effect_row(v, x, y, w, 0xE767, L"Volume", L"Below 100 %, turned down here", conv ? F(L"%d %%", setting(L"volume", 100)) : L"Off", 0, true);
         y = effect_row(v, x, y, w, 0xE9D9, L"Sample Rate", L"One rate, or DSD, for every song", out_dsd() ? F(L"DSD%d", r) : r > 1000 ? F(L"%g kHz", r / 1000.0) : L"Automatic", 0, true);
     } else {
         if (up && jfind(status_j, "dither")) y = effect_row(v, x, y, w, 0xE9E9, L"Dither", L"Automatic: only while ETA changes the sound", DITHER_NAMES[word_of(&dither)], R_DITHER, true);
         if (up && jfind(status_j, "dsd")) y = effect_row(v, x, y, w, 0xE8D6, L"DSD", L"Automatic: native if the DAC takes it, else PCM", DSD_NAMES[word_of(&dsd)], R_DSD, true);
     }
-    y = effect_row(v, x, y, w, 0xE9F5, L"ETA Filter", L"A filter of ETA's own", L"Coming soon", 0, false);
+    char pj[2048];
+    jsub(here_j, "player", pj, sizeof pj);
+    bool installed = out_here && jbool(pj, "filter_installed");
+    if (installed) {
+        spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. Until you use this switch, lossy songs such as MP3 have it while Dither is Automatic. The music is a little quieter with it")->on = filter_on();
+        if (sound_filtered()) circle(v, x + w - 46, y + 20, 3.5f, calm(0));   /* it changes the sound now */
+        switch_box(v, x + w - 34, y + 10, filter_on());
+    }
+    y = effect_row(v, x, y, w, 0xE9F5, L"ETA Filter", installed ? L"A little more sub-bass" : out_here ? L"The ETA Filter isn't installed" : L"A little more sub-bass. Not on receivers yet", installed ? L"" : out_here ? L"Not installed" : L"Off", 0, installed);
     return y + 10;
 }
 static float sound_draw(pane *p)
@@ -1120,6 +1143,7 @@ void panel_click(view *v, int id, int arg)
     case R_RATES: out_rates(); break;
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
+    case R_FILTER: { int f = filter_on() ? FILTER_OFF : FILTER_ON; out_set_filter(f); if (f == FILTER_ON) converts(); run("play filter %s", FILTER_WORDS[f]); break; }
     case R_CROSSKIND: kind_set(arg); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;
     case R_STOP: pop = pop == arg ? 0 : arg; pop_pick = -1; ask_size.until = 0; for (int i = 0; i < v->nspots; i++) if (v->spots[i].id == id && v->spots[i].arg == arg) pop_box_x = v->spots[i].b.x + 47; break;

@@ -1,5 +1,5 @@
 /* For a song an output can't take as it is, when the user wants it to play anyway: another sample rate, and fewer bits with dither; the volume; and, as BAE has them,
- * crossfeed and DSD. Both players use it
+ * crossfeed and DSD; and the ETA Filter. Both players use it
  * (output.c, mac/App/Output.c). Plain C: tests/test_convert.c. SPDX-License-Identifier: MIT */
 #ifndef CONVERT_H
 #define CONVERT_H
@@ -8,6 +8,7 @@
 #include "device.h"
 #include "dsd.h"
 #include "eta_feed.h"
+#include "eta_filter_load.h"
 
 enum { CONV_PIECE = 512 };   /* frames made at a time */
 
@@ -64,8 +65,9 @@ typedef struct {
     uint64_t dice;
     uint32_t still;  /* frames of silence in a row */
     double gain;     /* the volume now; below 0: none yet */
-    bool whole;      /* the same rate, and room for all of the song's bits: at full volume every sample stays as it is */
+    bool whole;      /* the same rate, room for all of the song's bits, and lossless: at full volume every sample stays as it is. A lossy song always gets dither */
     eta_cross cross; /* crossfeed (eta_feed.h) */
+    eta_filter filter;   /* after it, from the add-on (eta_filter_load.h) */
     bool dsd;
     uint8_t mark;    /* DoP's last */
     bae_sdm sdm[2];
@@ -86,7 +88,7 @@ static inline uint32_t conv_before_dop(const uint8_t *b, uint32_t n)
 }
 
 static inline double conv_i0(double x) { double s = 1, t = 1; for (int k = 1; t > s * 1e-17; k++) { t *= x / (2 * k) * (x / (2 * k)); s += t; } return s; }
-static inline void conv_close(conv *c) { free(c->h); free(c->x); free(c->raw); memset(c, 0, sizeof *c); }
+static inline void conv_close(conv *c) { filter_close(&c->filter); free(c->h); free(c->x); free(c->raw); memset(c, 0, sizeof *c); }
 /* false: not enough memory, or a pair of rates no output has. */
 static inline bool conv_open(conv *c, eta_phys p, uint32_t in, eta_phys q, uint32_t out)
 {
@@ -94,7 +96,7 @@ static inline bool conv_open(conv *c, eta_phys p, uint32_t in, eta_phys q, uint3
     uint32_t a = in, b = out;
     if (!in || !out || p == ETA_PHYS_DSD32 || p == ETA_PHYS_F32 || (q != ETA_PHYS_S16 && q != ETA_PHYS_S24_3)) return false;
     while (b) { uint32_t t = a % b; a = b; b = t; }
-    *c = (conv){ .p = p, .q = q, .in = in, .out = out, .l = out / a, .m = in / a, .taps = 1, .dice = 0x9E3779B97F4A7C15u, .gain = -1, .whole = in == out && song_bits(p) <= song_bits(q) };
+    *c = (conv){ .p = p, .q = q, .in = in, .out = out, .l = out / a, .m = in / a, .taps = 1, .dice = 0x9E3779B97F4A7C15u, .gain = -1, .whole = in == out && song_bits(p) <= song_bits(q) && p != ETA_PHYS_S24_4 };
     double half = (in < out ? in : out) / 2.0 / in, wide = 0.093 * half;   /* in parts of the song's rate: where nothing may be left, and how wide the way down is */
     if (in != out) c->taps = 2 * (uint32_t)ceil((120 - 8) / (2.285 * 2 * PI * wide) / 2);
     if ((uint64_t)c->l * c->taps > 4000000) return false;
@@ -160,7 +162,11 @@ static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t 
     uint32_t b = frame_bytes(c->p) / 2, w = frame_bytes(c->q) / 2, at = 0;
     int left = c->p == ETA_PHYS_S24_4 ? 8 : 32 - 8 * (int)b;
     double top = w == 2 ? 32768 : 8388608, step = 50.0 / c->out, ways[4];
-    if (c->gain < 0) { c->gain = gain; if (c->cross.on) { c->cross.fade = 1; eta_cross_ways(&c->cross, c->out, c->cross.way); } }   /* a song starts with what is set */
+    if (c->gain < 0) {   /* a song starts with what is set */
+        c->gain = gain;
+        if (c->cross.on) { c->cross.fade = 1; eta_cross_ways(&c->cross, c->out, c->cross.way); }
+        if (c->filter.on) filter_open(&c->filter, c->out);
+    }
     eta_cross_ways(&c->cross, c->out, ways);
     for (uint32_t i = 0; i < 2 * fresh; i++, in += b) {
         uint32_t u = 0;
@@ -175,7 +181,8 @@ static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t 
         if (c->gain != gain) c->gain = fabs(gain - c->gain) <= step ? gain : c->gain + (gain > c->gain ? step : -step);
         s[0] *= c->gain; s[1] *= c->gain;
         if (c->cross.on || c->cross.fade > 0) eta_cross_frame(&c->cross, c->out, ways, s);
-        bool as_is = c->whole && c->gain == 1 && c->cross.fade == 0;
+        if (c->filter.on || filter_active(&c->filter)) filter_frame(&c->filter, c->out, s);
+        bool as_is = c->whole && c->gain == 1 && c->cross.fade == 0 && !filter_active(&c->filter);
         c->still = s[0] == 0 && s[1] == 0 ? c->still + (c->still < 1u << 30) : 0;
         if (c->dsd) out = conv_dop(c, s, out);
         else for (int e = 0; e < 2; e++) {

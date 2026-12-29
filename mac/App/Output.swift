@@ -90,6 +90,7 @@ final class Here: @unchecked Sendable {
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
             if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
+            if fresh, let out, let f = Self.filter(out.id) { _ = talk("play filter \(f ? "on" : "off")", 10_000) }
             if fresh, let out, Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
             if fresh, !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
             if fresh, Self.precise { _ = talk("play modulator 7", 10_000) }
@@ -146,6 +147,9 @@ final class Here: @unchecked Sendable {
 
     /// What is set by the time it is this call's turn counts, as with the volume.
     func crossfeed() { one.withLock { if let out { _ = talk(Feed.of(out.id).command) } } }
+    /// An output's ETA Filter as the user switched it. Nil: never, so it is automatic (windows/filter.h).
+    static func filter(_ id: String) -> Bool? { UserDefaults.standard.object(forKey: "filter \(id)") as? Bool }
+    func filter() { one.withLock { if let out, let f = Self.filter(out.id) { _ = talk("play filter \(f ? "on" : "off")") } } }
     func rate(_ r: Int) {
         one.withLock {
             guard let out else { return }
