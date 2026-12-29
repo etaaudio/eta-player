@@ -70,9 +70,9 @@ struct SmallView: View {
     /// Before macOS 15 the title bar, though it can't be seen, takes the clicks: nothing to click under it.
     private var strip: CGFloat { if #available(macOS 15, *) { 0 } else { 24 } }
 
-    private var track: Track? { p.playing }
+    private var track: Track? { p.shown }
     private var at: Double { scrub ?? p.player?["position_s"] as? Double ?? 0 }
-    private var length: Double { p.player?["duration_s"] as? Double ?? 0 }
+    private var length: Double { p.player?["duration_s"] as? Double ?? (p.player == nil ? track?.seconds : nil) ?? 0 }
 
     var body: some View {
         let side = SmallPlayer.size(folded).width, seen = over || spoken

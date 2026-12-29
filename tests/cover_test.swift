@@ -57,6 +57,18 @@ import AppKit
         let song = nas.appendingPathComponent("song.wav"), old = URL(string: "#0.1,0.5", relativeTo: song)!.absoluteURL, new = URL(string: "#0.7,0.5", relativeTo: song)!.absoluteURL
         func files() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: Cover.samples.path).count) ?? 0 }
         let first = await Cover.of(old), plain = await Cover.of(song); ck("a library's cover is kept, one of a song that isn't there isn't", first != nil && plain != nil && files() == 1)
+        // The song that played last, with its disk away: it keeps its cover, small and large. Another song doesn't get it.
+        do {
+            let far = nas.appendingPathExtension("far"), played = far.appendingPathComponent("song.wav"), other = far.appendingPathComponent("other.wav"); defer { try? FileManager.default.removeItem(at: far) }
+            try! FileManager.default.createDirectory(at: far, withIntermediateDirectories: true); try! FileManager.default.copyItem(at: file, to: far.appendingPathComponent("cover.png")); try! Data().write(to: played)
+            await Cover.keep(played); try! FileManager.default.removeItem(at: far); Cover.kept.removeAllObjects()
+            await Cover.keep(played)   // after a restart
+            let small = await Cover.of(played), large = await Cover.large(played), none = await Cover.of(other)
+            ck("the last song keeps its cover while its disk is away", small?.size.width == 160 && (large?.size.width ?? 0) >= 600 && none == nil)
+            await Cover.keep(nil); let gone = await Cover.of(played); ck("only the last one does", gone == nil)
+            for f in (try? FileManager.default.contentsOfDirectory(at: Cover.samples, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
+            Cover.kept.removeAllObjects(); _ = await Cover.of(old)
+        }
         try! FileManager.default.removeItem(at: file); Cover.kept.removeAllObjects()
         let off = await Cover.of(old), other = await Cover.of(new); ck("it shows without the NAS, and only for the cover it was", off?.size == NSSize(width: 160, height: 160) && other == nil && files() == 1)
         func picture(_ side: Int, _ type: String) -> Data {

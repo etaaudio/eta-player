@@ -5,11 +5,11 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
 @main struct PlaylistTest {
     @MainActor static func main() async throws {
-        for k in ["output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
+        for k in ["lastPlayed", "output", "outputName", "convert", "rates", "volume", "precise", "crossfeed x"] { UserDefaults.standard.removeObject(forKey: k) }   // left by a run that failed
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-playlist-\(getpid())")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("@eaDir"), withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: "playlist") }
+        defer { try? FileManager.default.removeItem(at: dir); UserDefaults.standard.removeObject(forKey: "playlist"); UserDefaults.standard.removeObject(forKey: "lastPlayed") }
         func file(_ name: String) -> String { let p = dir.appendingPathComponent(name).path; FileManager.default.createFile(atPath: p, contents: Data()); return p }
         func real(_ p: String) -> String { realpath(p, nil).map { r in defer { free(r) }; return String(cString: r) } ?? p }
         func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !ok { exit(1) } }
@@ -130,6 +130,56 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(began.count == 2, "and it doesn't start by itself")
         z.remove([z.tracks[3].id])
         check(z.next(1) == 1 && z.next(nil) == 0, "a stopped song that left the playlist is forgotten")
+
+        // The song that played last shows after Stop and after a restart, and Play starts it.
+        do {
+            func le(_ n: Int, _ size: Int) -> [UInt8] { (0..<size).map { UInt8(n >> (8 * $0) & 255) } }
+            let head: [[UInt8]] = [Array("RIFF".utf8), le(36 + 44100, 4), Array("WAVEfmt ".utf8), le(16, 4), le(1, 2), le(1, 2), le(44100, 4), le(88200, 4), le(2, 2), le(16, 2), Array("data".utf8), le(44100, 4)]
+            let wav = Data(Array(head.joined()) + [UInt8](repeating: 0, count: 44100))
+            let one = dir.appendingPathComponent("last one.wav"), two = dir.appendingPathComponent("last two.wav"), wait4 = dir.appendingPathComponent("wait.wav").path
+            for u in [one, two] { try wav.write(to: u) }
+            nonisolated(unsafe) var sent: [[String]] = [], slow = 0.0, said: [String] = []
+            func fresh(_ playlist: [URL]) -> Player {
+                UserDefaults.standard.set(playlist.map(\.path), forKey: "playlist")
+                let p = Player(); sent = []; said = []
+                p.send = { files, start in sent.append([files[start].name]); files.forEach { if $0.fd >= 0 { close($0.fd) } }; return nil }
+                p.ask = { if $0.hasPrefix("play") { usleep(UInt32(slow * 1e6)); said.append($0) }; return ["ok": true] }
+                return p
+            }
+            UserDefaults.standard.removeObject(forKey: "lastPlayed")
+            let p = fresh([one, two]); try await wait("two songs") { p.tracks.count == 2 }
+            check(p.shown == nil && !p.away, "nothing was ever played")
+            p.queue = p.tracks; p.status = ["player": ["state": "playing", "index": 2, "track": "last two.wav"]]
+            check(p.shown?.url == two, "the song that plays shows")
+            p.status = ["player": ["state": "playing", "index": 9, "track": "x.wav"]]; check(p.shown == nil, "not the last one while something unknown plays")
+            p.status = [:]; check(p.shown?.url == two && p.next(nil) == 1, "at its end it stays, and Play starts it")
+            p.queue = p.tracks; p.status = ["player": ["state": "playing", "index": 1, "track": "last one.wav"]]; p.stop()
+            check(p.shown?.url == one && !p.busy, "after Stop it stays, too")
+            let q = fresh([two, one])
+            check(q.shown?.url == one && q.shown?.seconds == 0.5 && !q.busy, "and after a restart, with its length")
+            try await wait("the playlist is read") { q.tracks.count == 2 }
+            q.playPause(selected: nil); try await wait("Play starts it") { sent == [["last one.wav"]] }
+            let r = fresh([two]); try await wait("a playlist without it") { r.tracks.count == 1 }
+            r.playPause(selected: nil); try await wait("it joins the playlist and plays") { sent == [["last one.wav"]] && r.tracks.count == 2 }
+            mkfifo(wait4, 0o600)
+            let s = fresh([URL(fileURLWithPath: wait4), one]); s.playPause(selected: nil)
+            check(s.busy && sent.isEmpty, "Play waits while the playlist is still being read")
+            await Task.detached { release(wait4) }.value
+            try await wait("and then plays it, once in the playlist") { sent == [["last one.wav"]] && s.tracks.filter { $0.url == one }.count == 1 }
+            try FileManager.default.removeItem(at: one)
+            let t = fresh([two]); try await wait("its disk is away: name and length stay") { t.away && t.shown?.title == "last one" && t.shown?.seconds == 0.5 }
+            t.playPause(selected: nil); try await wait("Play says so") { t.message?.hasPrefix("last one can't be reached") == true && !t.busy }
+            check(sent.isEmpty && t.tracks.count == 1, "and starts nothing else")
+            try wav.write(to: one); t.reach(); try await wait("the disk is back") { !t.away }
+
+            // Quitting: comes back once the output is given back, but doesn't wait for ever.
+            t.queue = t.tracks; t.status = ["player": ["state": "playing", "index": 1, "track": "last two.wav"]]; slow = 0.3
+            await t.stop(within: 4); check(said == ["play stop"] && !t.busy, "quitting waits for the stop")
+            t.status = ["player": ["state": "playing", "index": 1, "track": "last two.wav"]]; slow = 2; let from = Date()
+            await t.stop(within: 0.3); check(from.timeIntervalSinceNow > -1.5, "but not for one that hangs")
+            try await wait("which ends") { said.count == 2 }
+            UserDefaults.standard.removeObject(forKey: "lastPlayed")
+        }
 
         // At the end of what was sent the next song in the playlist follows, but not after Stop.
         var add = Track(URL(fileURLWithPath: a)); add.playable = true
