@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -834,7 +834,7 @@ static float inside(view *v, float x, float y, float w)
             volume_box = at(x0, y, w0, 26);
             kx = x0 + 9 + (w0 - 18) * (float)loud / 100;
             spot *k = spot_add(v, volume_box, R_VOLUME, 0, ROLE_SLIDER, F(L"Volume: %d %%", loud));
-            k->off = jbool(s, "dop") || jnum_or(s, "dsd_rate", 0) > 0;   /* DSD can't be turned down */
+            k->off = jnum_or(s, "dsd_rate", 0) > 0 && jbool(s, "bit_perfect");   /* DSD can't be turned down, only what was made into PCM */
             float a = k->off ? 0.4f : 1;
             icon(v, x + 14, y + 13, loud ? 0xE767 : 0xE74F, 15, fg(0.6f * a));
             round_box(v, at(x0, y + 11, w0, 4), 2, fg(0.2f * a));
@@ -846,6 +846,10 @@ static float inside(view *v, float x, float y, float w)
         }
         bool dsd = conv && conv_is_dsd((uint32_t)out_rate());
         y = setting_row(v, x, y, w, 0xE9D9, L"Sample Rate", dsd ? F(L"DSD%d (DoP)", out_rate()) : out_rate() > 1000 ? F(L"%g kHz", out_rate() / 1000.0) : L"Automatic", R_RATES);
+        if (!out_is_asio(out_id)) {
+            y = setting_row(v, x, y, w, 0xE8D6, L"DSD Songs", out_dop() ? L"DoP" : L"Automatic", R_DOP);
+            wcscpy(v->spots[v->nspots - 1].tip, L"Automatic converts DSD songs to PCM. Choose DoP only if your DAC supports it: on others you hear only faint noise. It counts from the next song.");
+        }
         if (dsd) y = setting_row(v, x, y, w, 0xE9D9, L"DSD Modulator", setting(L"precise", 0) ? L"Precision" : L"Standard", R_ORDER);
         y = queue_row(v, x, y, w);
         y += 12;
@@ -1131,6 +1135,7 @@ void panel_click(view *v, int id, int arg)
     case R_OUT: out_list(); break;
     case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
     case R_RATES: out_rates(); break;
+    case R_DOP: { bool on = !out_dop(); out_set_dop(on); run("play dsd %s", on ? "dop" : "auto"); break; }
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
     case R_CROSSKIND: kind_set(arg); break;
