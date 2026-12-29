@@ -490,6 +490,22 @@ static void test_samples(void)
     printf("ok   library: the names of the small covers\n");
 }
 
+static void test_shared(void)   /* folders with several albums: there cover.jpg goes before the picture in a song only if it was chosen */
+{
+    keep k = some();
+    map m = { 0 };
+    shelf *s = shelf_parts(&k);
+    shelf_shared(s, &m); shelf_free(s);
+    assert(!m.n);   /* an album in two folders, CD 1 and CD 2, shares neither */
+    put(&k, "M:\\a\\blue\\3.flac", "Milestones", "Miles Davis", "Milestones", "Jazz", 1958, 0, HI);
+    put(&k, "M:\\a\\disco\\CD 2\\2.flac", "Da Funk", "Daft Punk", "Homework", "House", 1997, 0, CD);
+    s = shelf_parts(&k);
+    shelf_shared(s, &m); shelf_free(s);
+    assert(m.n == 2 && map_at(&m, "M:\\a\\blue", false) && map_at(&m, "M:\\a\\disco\\CD 2", false));
+    map_free(&m); end(&k);
+    printf("ok   library: folders that albums share\n");
+}
+
 static void test_unlook(void)   /* an album with another cover: its look goes, and an index without it is saved and read */
 {
     keep k = { 0 }, l = { 0 };
@@ -545,4 +561,4 @@ static void test_dates(void)   /* the folder is read again while the old rows st
     printf("ok   release dates: what a row shows is there\n");
 }
 
-int main(void) { test_library(); test_stretch(); test_dates(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+int main(void) { test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }

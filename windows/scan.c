@@ -302,8 +302,10 @@ static uint64_t beside(files *all, const char *song)   /* for cover_look; 0: its
     char *cut = strrchr(dir, '\\');
     if (cut) *cut = 0;
     void **v = map_at(&all->beside, dir, false);
-    return v ? (uint64_t)(uintptr_t)*v : 0;
+    uint64_t of = v ? (uint64_t)(uintptr_t)*v : 0;
+    return of && of != NO_COVER_FILES && cover_alone(song) ? of + 1 : of;   /* + 1: whether albums share the folder decides which cover goes first, so a sample from before that changed is made anew, and so is one from 2.6.0 or older, which went by the other rule */
 }
+static void share(const shelf *parts) { map m = { 0 }; shelf_shared(parts, &m); covers_shared(m); }
 
 static void look_through(int what)
 {
@@ -358,6 +360,7 @@ static void look_through(int what)
     if (some || ngone || said_missing) publish();
 
     shelf *s = shelf_parts(&K);
+    share(s);
     int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
         uint8_t px[24 * 24 * 4];
@@ -423,6 +426,9 @@ static DWORD WINAPI library(void *arg)
         fclose(f);
         if (!ok) CopyFileW(p, app_file(L"library.damaged.txt", q), FALSE);   /* what could be read of it is there; the folders have the rest */
     }
+    shelf *s = shelf_parts(&K);
+    share(s);
+    shelf_free(s);
     publish();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;

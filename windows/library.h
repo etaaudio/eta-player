@@ -70,6 +70,7 @@ shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
  * album of it all. away: it can't be played now, so another copy goes first; may be NULL. */
 shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg);
 void shelf_free(shelf *s);
+void shelf_shared(const shelf *parts, map *out);   /* the folders with songs of several albums */
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 void album_id(const song *s, char *out, size_t cap);

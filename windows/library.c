@@ -457,6 +457,20 @@ void shelf_free(shelf *s)
     while (s->mem) { struct block *b = s->mem->next; free(s->mem); s->mem = b; }
     map_free(&s->home); free(s->a); free(s);
 }
+void shelf_shared(const shelf *parts, map *out)
+{
+    map one = { 0 };   /* of each folder an album in it, counted from 1 */
+    char dir[1100];
+    for (int i = 0; i < parts->n; i++) for (int j = 0; j < parts->a[i].n; j++) {
+        const char *p = parts->a[i].songs[j]->path;
+        int cut = slash(p);
+        snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, p);
+        void **v = map_at(&one, dir, true), *own = (void *)(uintptr_t)(i + 1);
+        if (*v && *v != own) map_at(out, dir, true);
+        *v = own;
+    }
+    map_free(&one);
+}
 int shelf_find(const shelf *s, const char *id) { void **v = map_at((map *)&s->home, id, false); return v ? (int)(uintptr_t)*v - 1 : -1; }
 void album_version(const album *a, int i, int *from, int *to)
 {

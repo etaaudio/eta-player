@@ -198,6 +198,52 @@ static void covers(void)
     check(there(MAIN, L"Show all albums"), "it stays when the library has something new");
     press(MAIN, L"Show all albums");
 }
+static const unsigned char RED[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 120, 38, 34, 2, 0, 2, 242, 1, 15, 75, 191, 222, 14, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 },
+                           BLUE[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 218, 99, 16, 17, 121, 6, 0, 1, 78, 1, 15, 71, 190, 240, 23, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 },   /* one pixel each */
+                           CHOSEN[] = { 0, 0, 0, 24, 116, 69, 88, 116, 67, 111, 109, 109, 101, 110, 116, 0, 69, 84, 65, 32, 99, 104, 111, 115, 101, 110, 32, 99, 111, 118, 101, 114, 217, 248, 67, 32 };   /* what Album Art puts behind a PNG's first 33 bytes */
+static void song_in(const char *folder, const char *album)   /* a song with a red picture inside */
+{
+    static const unsigned char wav[48] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xAC\0\0\x10\xB1\2\0\4\0\x10\0" "data\4\0\0";
+    unsigned char b[300];
+    char p[MAX_PATH];
+    size_t n = 66, l = strlen(album);
+    memset(b, 0, sizeof b);
+    memcpy(b, wav, sizeof wav); memcpy(b + 48, "id3 ", 4); memcpy(b + 56, "ID3\3", 4);
+    memcpy(b + n, "TALB", 4); b[n + 7] = (unsigned char)(l + 1); memcpy(b + n + 11, album, l); n += 11 + l;
+    memcpy(b + n, "APIC", 4); b[n + 7] = 13 + sizeof RED; memcpy(b + n + 11, "image/png\0\3", 11); memcpy(b + n + 23, RED, sizeof RED); n += 23 + sizeof RED;
+    b[64] = (unsigned char)((n - 66) >> 7); b[65] = (n - 66) & 127; b[52] = (unsigned char)(n - 56); b[4] = (unsigned char)(n - 8);
+    snprintf(p, sizeof p, "Music\\%s", folder); CreateDirectoryA(p, NULL);
+    snprintf(p, sizeof p, "Music\\%s\\%s.wav", folder, album); put(p, b, n);
+}
+static bool shows(const char *folder, const char *album, bool blue)   /* the colour the library has for its cover */
+{
+    static char all[100000];
+    char id[100];
+    FILE *f = fopen("ETA\\library.txt", "rb");
+    all[f ? fread(all, 1, sizeof all - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    snprintf(id, sizeof id, "\\Music\\%s\t%s\t", folder, album);
+    const char *at = strstr(all, id);
+    double hue = at ? atof(at + strlen(id)) : -1;
+    return blue ? hue > 0.55 && hue < 0.75 : (hue >= 0 && hue < 0.1) || hue > 0.9;
+}
+static void folder_covers(void)   /* a blue cover.png beside songs with a red picture inside */
+{
+    unsigned char chosen[sizeof BLUE + sizeof CHOSEN];
+    memcpy(chosen, BLUE, 33); memcpy(chosen + 33, CHOSEN, sizeof CHOSEN); memcpy(chosen + 33 + sizeof CHOSEN, BLUE + 33, sizeof BLUE - 33);
+    song_in("Alone", "one"); put("Music\\Alone\\cover.png", BLUE, sizeof BLUE);
+    song_in("Broken", "one"); put("Music\\Broken\\cover.png", BLUE, 20);
+    song_in("Shared", "one"); song_in("Shared", "two"); put("Music\\Shared\\cover.png", BLUE, sizeof BLUE);
+    song_in("Picked", "one"); song_in("Picked", "two"); put("Music\\Picked\\cover.png", chosen, sizeof chosen);
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(shows("Alone", "one", true)), "cover.png in an album's folder goes before the picture in the song");
+    check(UNTIL(shows("Broken", "one", false)), "but not one that can't be opened");
+    check(UNTIL(shows("Shared", "one", false) && shows("Shared", "two", false)), "nor where albums share the folder");
+    check(UNTIL(shows("Picked", "one", true) && shows("Picked", "two", true)), "there only one chosen in Album Art does");
+    song_in("Alone", "two");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(shows("Alone", "one", false) && shows("Alone", "two", false)), "and an album is looked at again once another one shares its folder");
+}
 static void lost(void)   /* the mouse is taken away in the middle of a drag, as by Alt+Tab */
 {
     #define KEY(k) PostMessageW(FindWindowW(MAIN, NULL), WM_KEYDOWN, k, 0)
@@ -288,7 +334,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
