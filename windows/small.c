@@ -1,4 +1,4 @@
-/* The small player: a little window over the other programs, in place of the large one (the Mac's SmallPlayer.swift). SPDX-License-Identifier: MIT */
+/* The small player: a little window over the other programs, in place of the large one. SPDX-License-Identifier: MIT */
 #include "app.h"
 #include <dwmapi.h>
 

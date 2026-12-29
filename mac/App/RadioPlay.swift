@@ -87,7 +87,7 @@ extension Player {
     /// A command for the player while a station is on: false if it isn't, or if it goes on to the player.
     func radio(_ cmd: String) -> Bool {
         guard let s = (starting ?? playing ?? quiet)?.station else { return false }
-        let held = starting == nil && (paused || player == nil)   // paused: by the widget or `eta`, so the player still has it
+        let held = starting == nil && (paused || player == nil)   // paused: by `eta`, so the player still has it
         switch cmd {
         case "play toggle" where held, "play resume" where held: play(s)
         case "play pause" where held: break
