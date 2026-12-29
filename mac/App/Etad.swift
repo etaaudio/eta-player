@@ -1,4 +1,4 @@
-// Talking to etad, for ETA Player and its widget. SPDX-License-Identifier: MIT
+// Talking to etad, for ETA Player. SPDX-License-Identifier: MIT
 import Foundation
 import XPC
 

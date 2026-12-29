@@ -4,7 +4,7 @@
 
 ![The library in ETA Player: Miles Davis albums as a row of covers](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-library.png)
 
-<p align="center"><img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-search.png" alt="The search with the color wheel on blue, and the blue covers below it" width="74%"> <img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-small.png" alt="The small player: the cover, the song, and the buttons" width="24%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-search.png" alt="The search with the color wheel on blue, and the blue covers below it"></p>
 
 ![The playlist, with the receiver panel open: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
 
@@ -13,7 +13,7 @@
 - **Your library as a row of covers,** by color, tempo, key, genre, format, artist or decade, with a search that forgives typos.
 - **Four play modes:** Quick, Everyday, Smooth and Stored, which sends whole songs ahead.
 - **The path at a glance:** your computer, the receiver and the DAC. The line is green while music plays.
-- **A small player,** and on the Mac a widget for the desktop.
+- **A small player** on Windows.
 
 The pictures show the app on a Mac, with sample data; the color wheel is new in 2.0.6. Under the [MIT licence](LICENSE); `windows/dsd.h`, `windows/stage.c` and `mac/App/Crossfeed.swift` are from [BAE Sender](https://github.com/etaaudio/bae-sender), under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
 
@@ -23,7 +23,7 @@ The pictures show the app on a Mac, with sample data; the color wheel is new in 
 
 | Part | What it does here |
 |---|---|
-| `mac/App`, `mac/Installer` | The app, its widget, and the script that installs ETA's parts |
+| `mac/App`, `mac/Installer` | The app and the script that installs ETA's parts |
 | `windows` | The app for Windows 10 and 11, in C; `app.h` says which file has what |
 | [eta-library](https://github.com/etaaudio/eta-library) | The covers, the search and the index; its C reads and sorts music for both apps |
 | [eta-radio](https://github.com/etaaudio/eta-radio) | Internet radio on the Mac: your stations, the search, and the stream |
