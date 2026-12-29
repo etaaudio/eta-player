@@ -72,6 +72,8 @@ static void test_odd(void)   /* the album's folder without "CD 1"; another sum w
         if (o.kind != ETA_ODD_HIGH) continue;
         assert(o.number == 1407 && !strcmp(dir, "M:\\a\\high"));
         was = mark; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark == was);
+        song *x = s->a[i].songs[0]; s->a[i].songs[0] = s->a[i].songs[2]; s->a[i].songs[2] = x;
+        album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark == was);   /* in another order too */
         s->a[i].songs[0]->track++; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark != was);
     }
     shelf_free(s); end(&k);

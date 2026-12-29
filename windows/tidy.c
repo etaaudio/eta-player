@@ -2635,7 +2635,10 @@ bool tidy_rest(void)
 void tidy_show_rest(const char *in)
 {
     tidy_show();
-    if (!tidy_win || is != IDLE || page || key_page) return;
+    if (!tidy_win || is != IDLE) return;
+    if (key_page) { if (eng && key_did != K_LOOK) return; key_close(); }   /* a key being saved or removed goes on */
+    if (page == DATES && job) return;   /* a search goes on */
+    if (page) { finish(L"", L""); d_forget(); }   /* as Done on Album Art or Release Dates */
     wide(in, folder, N(folder));
     for (int i = 0; i < STEPS; i++) { on[i] = i == REST; result[i][0] = 0; }   /* the switches the user chose are kept as they were */
     wcscpy(head, L""); wcscpy(count, L""); note[0] = 0;

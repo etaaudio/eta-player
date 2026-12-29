@@ -395,8 +395,9 @@ eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
             track[n] = s->track;
             for (title[n] = 0; strcmp(name[title[n]], name[n]); title[n]++) {}
             const char *all[] = { s->title, s->artist, s->album_artist, s->album };
-            *mark = sum_of(&s->track, sizeof s->track, *mark);
-            for (int k = 0; k < 4; k++) *mark = sum_of(all[k], strlen(all[k]) + 1, *mark);
+            uint64_t one = sum_of(&s->track, sizeof s->track, 0);
+            for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
+            *mark += one;   /* added, so that the same songs in another order have the same sum */
             n++;
         }
         odd = eta_odd_tracks(track, title, (size_t)n);
