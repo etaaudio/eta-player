@@ -575,7 +575,7 @@ struct ContentView: View {
         Group {
             beside
         }
-        .frame(minWidth: 1140, minHeight: 560)
+        .frame(minWidth: 1178, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
@@ -669,7 +669,7 @@ struct ContentView: View {
     private var crossWide: CGFloat { max(300, min(480, (height - 380) / 0.5 + 52)) }   // 380: all but the drawing, 288, and the player with what lies between them
 
     private var search: some View {
-        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - 702 - (panel ? 430 : 210))
+        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - 748 - (panel ? 430 : 210))
     }
 
     /// The search, crossfeed and the More menu in one glass: open, the field grows between the first two.
@@ -685,10 +685,10 @@ struct ContentView: View {
         }.background { End { fieldEnd = $0 - 4 } }.padding(.horizontal, 4).modifier(Pill())   // 4: to the glass's end
     }
 
-    /// In every mode. From an open album, the playlist or the radio a click leads to the covers in that order.
+    /// In every mode. From an open album, the playlist or the radio a click on an order leads to the covers in that order. Beside them, whether all editions of an album are one: a click there stays where you are. 46 wide with the room between: 1178 is 702 for the bar, that and 430 for the receiver.
     private var orders: some View {
         let away = !browsing || library.opened != nil
-        return OrderSlider(away: away) { if away { toCovers() } }
+        return HStack(spacing: 12) { OrderSlider(away: away) { if away { toCovers() } }; EditionsButton(on: $library.editions) }
     }
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
