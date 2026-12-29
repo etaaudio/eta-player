@@ -1,5 +1,5 @@
 /* For a song an output can't take as it is, when the user wants it to play anyway: another sample rate, and fewer bits with dither; the volume; and, as BAE has them,
- * crossfeed and DSD. Both players use it
+ * crossfeed, the BAE add-on and DSD. Both players use it
  * (output.c, mac/App/Output.c). Plain C: tests/test_convert.c. SPDX-License-Identifier: MIT */
 #ifndef CONVERT_H
 #define CONVERT_H
@@ -8,8 +8,9 @@
 #include "device.h"
 #include "dsd.h"
 #include "eta_feed.h"
+#include "../bae/tone.h"
 
-enum { CONV_PIECE = 512 };   /* frames made at a time */
+enum { CONV_PIECE = BAE_PIECE };   /* frames made at a time */
 
 enum { CONV_RATES = 11 };
 static const uint32_t CONV_RATE[CONV_RATES] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000 };
@@ -73,6 +74,7 @@ typedef struct {
     double gain;     /* the volume now; below 0: none yet */
     bool whole;      /* the same rate, and room for all of the song's bits: at full volume every sample stays as it is */
     eta_cross cross; /* crossfeed (eta_feed.h) */
+    bae_tone *tone;  /* the BAE add-on (bae/tone.h), or NULL */
     bool dsd;
     uint8_t mark;    /* DoP's last */
     bae_sdm sdm[2];
@@ -175,23 +177,31 @@ static inline void conv_run(conv *c, const uint8_t *in, uint32_t fresh, uint8_t 
         c->x[2 * (size_t)c->have + i] = (int32_t)(u << left) / 2147483648.0;
     }
     c->have += fresh;
+    double v[2 * CONV_PIECE];
+    bool whole[CONV_PIECE];   /* every bit of the song so far */
     for (uint32_t i = 0; i < n; i++) {
         const double *h = c->h + (size_t)c->phase * c->taps, *x = c->x + 2 * (size_t)at;
-        double s[2] = { 0, 0 };
+        double *s = v + 2 * i;
+        s[0] = s[1] = 0;
         for (uint32_t k = 0; k < c->taps; k++) { s[0] += h[k] * x[2 * k]; s[1] += h[k] * x[2 * k + 1]; }
+        if (c->cross.on || c->cross.fade > 0) eta_cross_frame(&c->cross, c->out, ways, s);
+        whole[i] = c->whole && c->cross.fade == 0;
+        uint64_t next = (uint64_t)c->phase + c->m;
+        at += (uint32_t)(next / c->l);
+        c->phase = (uint32_t)(next % c->l);
+    }
+    if (c->tone) bae_run(c->tone, v, whole, n);
+    for (uint32_t i = 0; i < n; i++) {   /* the volume last: BAE's effects sound the same at each, and nothing after its guard makes a peak */
+        double *s = v + 2 * i;
         if (c->gain != gain) c->gain = fabs(gain - c->gain) <= step ? gain : c->gain + (gain > c->gain ? step : -step);
         s[0] *= c->gain; s[1] *= c->gain;
-        if (c->cross.on || c->cross.fade > 0) eta_cross_frame(&c->cross, c->out, ways, s);
-        bool as_is = c->whole && c->gain == 1 && c->cross.fade == 0;
+        bool as_is = whole[i] && c->gain == 1;
         c->still = s[0] == 0 && s[1] == 0 ? c->still + (c->still < 1u << 30) : 0;
         if (c->dsd) out = conv_dop(c, s, out);
         else for (int e = 0; e < 2; e++) {
             int32_t y = (int32_t)eta_round(!as_is && c->still < 1000 ? &c->dice : NULL, s[e] * top, top);   /* the dither (eta_format.h). None in long silence */
             for (uint32_t k = 0; k < w; k++) *out++ = (uint8_t)((uint32_t)y >> 8 * k);
         }
-        uint64_t next = (uint64_t)c->phase + c->m;
-        at += (uint32_t)(next / c->l);
-        c->phase = (uint32_t)(next % c->l);
     }
     c->have -= at;
     memmove(c->x, c->x + 2 * (size_t)at, 2 * (size_t)c->have * sizeof *c->x);

@@ -52,7 +52,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc make
+          install: mingw-w64-ucrt-x86_64-gcc make openssl
       - run: make -C windows
       - uses: actions/upload-artifact@v4   # to try it on a PC that has ETA
         with:
@@ -67,6 +67,8 @@ jobs:
             if [ -s d.wav ] && [ $is = "${f%%:*}" ]; then echo "ok   $f ($says)"; else echo "FAIL: $f: $is ($says)"; bad=1; fi
           done
           rm -f d.wav; exit $bad
+      - name: The BAE add-on is taken only with ETA's signature
+        run: CC=gcc sh tests/bae_signed.sh
       - name: Our WMA decoder, to the last bit, and beside Windows' own
         run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" . && mkdir windows-own && ./wma_check.exe -keep windows-own tests/wma/*.wma >/dev/null
       - uses: actions/upload-artifact@v4   # to try it on a PC's own files

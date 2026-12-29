@@ -15,6 +15,7 @@
 #include <stdarg.h>
 #include "../eta-sender/linux/eta-send/player.h"
 #include "convert.h"
+#include "../bae/command.h"
 
 static const wchar_t ASIO[] = L"asio:";
 enum { ASIO_N = 5 };
@@ -150,6 +151,8 @@ static bool barred(uint32_t rate) { return only && !conv_is_dsd(only) && rate !=
 static volatile int modulator;   /* how DSD is made: BAE_SDM_STANDARD or BAE_SDM_PRECISION */
 static volatile bool fed;        /* crossfeed, */
 static eta_feed cross;        /* like this; `turn` guards it */
+static bae_tone T;              /* the BAE add-on, T.on: heard. `toning` guards all of it that the sound's thread doesn't use */
+static CRITICAL_SECTION toning;
 static volatile uint32_t to_rate, to_dsd; static volatile int to_bits;   /* for the window; 0: nothing is converted */
 static volatile bool whole;     /* C.whole: at full volume it is as it was */
 
@@ -174,9 +177,11 @@ static void command(const char *cmd, char *reply, size_t cap)
 #define FAIL(...) do { char r_[200]; say(__VA_ARGS__); command("play stop", r_, sizeof r_); } while (0)   /* the output itself: no other song would play either */
 
 static bool is_dop(void) { char j[2048]; player_json(j, sizeof j); return strstr(j, "\"dop\":true"); }
+static void tone_open(uint32_t rate) { EnterCriticalSection(&toning); if (rate) bae_open(&T, rate); else bae_close(&T); LeaveCriticalSection(&toning); }   /* 0: nothing plays */
 static void begin(eta_phys p, uint32_t rate)
 {
     conv_close(&C);
+    tone_open(0);
     S.p = S.q = p; S.rate = S.out = rate; S.silent = 0; S.other = false; S.only = only; S.order = modulator;
     S.lead = (int32_t)(rate / 5);
     S.mark = p == ETA_PHYS_S24_3 && is_dop() ? 0xFA : 0;
@@ -189,6 +194,8 @@ static bool begin_as(eta_phys p, uint32_t rate, eta_phys q, uint32_t out, bool d
     S.mark = 0;
     if (!conv_open(&C, p, rate, q, out)) return false;
     if (dsd) { conv_to_dsd(&C, S.order); S.mark = 0xFA; }
+    tone_open(out);
+    C.tone = &T;
     return true;
 }
 static bool turned(void) { return convert && loud < 100; }
@@ -197,7 +204,7 @@ static volatile bool by_dop;     /* the user says that the device knows DoP */
 /* WASAPI: DSD as DoP at this rate, only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
 static void dsd_changed(void) { if (!out_is_asio(dev_id)) player_dsd_changed(); }   /* the next DSD song asks again. An ASIO driver gets DSD as it is, whatever is set */
-static bool altered(void) { return turned() || (convert && (fed || conv_is_dsd(only))); }
+static bool altered(void) { return turned() || (convert && (fed || T.on || conv_is_dsd(only))); }
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
 static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
@@ -234,7 +241,7 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
 static bool over(void) { return quit || S.only != only || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered()) || (S.other && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
 static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
-static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed); }
+static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed && !T.on); }
 static void started(void) { EnterCriticalSection(&turn); trouble[0] = 0; shows(); LeaveCriticalSection(&turn); }
 static volatile uint32_t rates;   /* bits of CONV_RATE, from an ASIO driver */
 static uint32_t refused;   /* a rate the driver doesn't have: no need for a second try */
@@ -496,12 +503,22 @@ static bool converted(eta_phys p, uint32_t rate, bool by_asio)
 
 /* ---- the second process: its life ---- */
 
-/* The beginning of the player's object, with what the song is converted to. j: player_json's answer, "null" or "{...". */
-static const char *with_form(const char *j)
+static const char *tone_now(void)
 {
-    static char t[140];
+    EnterCriticalSection(&toning);
+    bool failed = T.failed;
+    const char *is = bae_now(&T);
+    failed = T.failed && !failed;
+    LeaveCriticalSection(&toning);
+    if (failed) say("BAE was turned off: the add-on made a sound that isn't one. The music plays on without it.");
+    return is;
+}
+/* The beginning of the player's object, with what the song is converted to. j: player_json's answer, "null" or "{...". */
+static const char *with_form(const char *j, const char *tone)
+{
+    static char t[160];
     if (j[0] != '{') return "";
-    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,\"to_dsd\":%u,\"crossfeed\":%s,", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100, (unsigned)to_dsd, to_rate && fed ? "true" : "false");
+    snprintf(t, sizeof t, "{\"to_rate\":%u,\"to_bits\":%d,\"loud\":%d,\"to_dsd\":%u,\"crossfeed\":%s,\"bae\":\"%s\",", changed() ? (unsigned)to_rate : 0, (int)to_bits, to_rate ? (int)loud : 100, (unsigned)to_dsd, to_rate && fed ? "true" : "false", tone);
     return t;
 }
 static DWORD WINAPI answers(void *arg)
@@ -517,9 +534,10 @@ static DWORD WINAPI answers(void *arg)
         line[n - 1] = 0;
         n = 0;
         if (!strcmp(line, "status")) {
+            const char *tone = tone_now();
             EnterCriticalSection(&turn);
             player_json(j, sizeof j);
-            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%lu,\"rates\":%u,\"player\":%s%s}", awake_ms() - beat > 10000 ? "true" : "false", trouble, trouble[0] ? trouble_at : 0ul, (unsigned)rates, with_form(j), j[0] == '{' ? j + 1 : j);
+            snprintf(r, sizeof r - 1, "{\"ok\":true,\"stuck\":%s,\"trouble\":\"%s\",\"trouble_at\":%lu,\"rates\":%u,\"player\":%s%s}", awake_ms() - beat > 10000 ? "true" : "false", trouble, trouble[0] ? trouble_at : 0ul, (unsigned)rates, with_form(j, tone), j[0] == '{' ? j + 1 : j);
             LeaveCriticalSection(&turn);
         } else if (!strncmp(line, "play convert ", 13)) {
             bool on = !strcmp(line + 13, "on");
@@ -534,6 +552,7 @@ static DWORD WINAPI answers(void *arg)
         else if (!strncmp(line, "play only ", 10)) { only = (uint32_t)atoi(line + 10); dsd_changed(); strcpy(r, "{\"ok\":true}"); }
         else if (!strncmp(line, "play dsd ", 9)) { by_dop = !strcmp(line + 9, "dop"); dsd_changed(); strcpy(r, "{\"ok\":true}"); }   /* else auto. From the next song */
         else if (!strncmp(line, "play modulator ", 15)) { modulator = !strcmp(line + 15, "7") ? BAE_SDM_PRECISION : BAE_SDM_STANDARD; strcpy(r, "{\"ok\":true}"); }
+        else if (!strncmp(line, "play bae ", 9)) { EnterCriticalSection(&toning); bae_command(&T, line + 9, r, sizeof r - 1, NULL); LeaveCriticalSection(&toning); }
         else if (!strncmp(line, "play feed ", 10)) {   /* off, or its db, hz and us */
             eta_feed f;
             bool on, known = eta_feed_parse(line + 10, &on, &f);
@@ -559,6 +578,7 @@ int out_process(const wchar_t *id)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   /* a driver that crashes: the window says it */
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);   /* as ASIO drivers want it */
     InitializeCriticalSection(&turn);
+    InitializeCriticalSection(&toning);
     lstrcpynW(dev_id, id, N(dev_id));
     name_by_id(id, name, N(name));
     utf8(name, dev, sizeof dev);
@@ -583,7 +603,7 @@ int out_process(const wchar_t *id)
         }
         LeaveCriticalSection(&turn);
         if (no_way) say("%s", convert ? "ETA Player couldn't convert this DSD song. It was skipped." : "This DSD song was skipped. To play it, turn on Convert When Needed under Play To, or choose DoP if your DAC supports it.");
-        if (!due) { pump(20); continue; }
+        if (!due) { tone_open(0); pump(20); continue; }
         bool dop = is_dop(), dsd = dop || p == ETA_PHYS_DSD32, full = dsd ? !turned() : !altered(), by_c = convert && !dsd;
         if (by_c && song_bits(p) <= 24 && converted(p, r, by_asio)) continue;   /* also what the device takes as it is, which stays so at full volume: then the volume turns without a gap */
         if (full && !barred(r) && !(by_c && song_bits(p) <= 24)) { begin(p, r); if (by_asio ? asio_play() : wasapi_play()) continue; }

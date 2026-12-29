@@ -12,15 +12,20 @@ import Foundation
         func put(_ d: Data) { try? FileManager.default.removeItem(at: exe); try! d.write(to: exe); chmod(exe.path, 0o755) }
         let anyone = "identifier \"addon_test\"", word = Data("\0options-online\0".utf8)
         ck("none there", MetaEngine.usable(exe, by: anyone) == nil)
-        // This test itself, as the linker signed it, has the word.
-        try! FileManager.default.copyItem(at: me, to: exe)
+        // This test itself has the word. Its copy is signed by nobody, whoever signed the test: ETA's own key, where the Mac has that.
+        func copy() {
+            try? FileManager.default.removeItem(at: exe); try! FileManager.default.copyItem(at: me, to: exe)
+            let p = Process(); p.executableURL = URL(filePath: "/usr/bin/codesign"); p.arguments = ["-s", "-", "-f", "-i", "addon_test", exe.path]; p.standardError = FileHandle.nullDevice
+            try! p.run(); p.waitUntilExit(); ck("codesign", p.terminationStatus == 0)
+        }
+        copy()
         ck("has the word", withExtendedLifetime(marker) { MetaEngine.knows("options-online", exe) })
         ck("the right signature", MetaEngine.usable(exe, by: anyone) == exe)
         ck("somebody else's signature", MetaEngine.usable(exe) == nil)
         var d = try! Data(contentsOf: exe); d[d.count / 3] ^= 1; put(d)
         ck("changed after it was signed", MetaEngine.usable(exe, by: anyone) == nil)
         put(word); ck("not signed at all", MetaEngine.usable(exe, by: anyone) == nil)
-        try! FileManager.default.removeItem(at: exe); try! FileManager.default.copyItem(at: me, to: exe); chmod(exe.path, 0o644)
+        copy(); chmod(exe.path, 0o644)
         ck("can't be started", MetaEngine.usable(exe, by: anyone) == nil)
         ck("without live search", MetaEngine.usable(URL(filePath: "/bin/ls"), by: "anchor apple") == nil)
         print(bad == 0 ? "ok   the add-on" : "\(bad) failed"); exit(bad == 0 ? 0 : 1)

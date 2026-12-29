@@ -19,13 +19,14 @@ COMMON  = $(SENDER)/eta-protocol/common
 PLAYER  = $(SENDER)/linux/eta-send/player.c $(COMMON)/eta_decode.c $(COMMON)/eta_flac.c $(COMMON)/eta_format.c $(COMMON)/eta_proto.c
 LIBRARY = ../eta-library
 DISC    = ../mac/App/cd.c ../mac/App/art_query.c
+BAE     = ../bae/addon.c
 comma   := ,
 LIBS    = -lws2_32 -lcomctl32 -lshell32 -lshlwapi -lole32 -loleaut32 -luuid -loleacc -ladvapi32 -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi \
-          -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lruntimeobject -lshcore -liphlpapi -lavrt
+          -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lcrypt32 -lruntimeobject -lshcore -liphlpapi -lavrt
 
-eta-player.exe: $(PARTS:%=%.c) $(PLAYER) $(DISC) $(wildcard $(LIBRARY)/*.c) $(wildcard *.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
+eta-player.exe: $(PARTS:%=%.c) $(PLAYER) $(DISC) $(BAE) $(wildcard $(LIBRARY)/*.c) $(wildcard *.h ../bae/*.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
 	$(WINDRES) eta-player.rc -o eta-player.res.o
-	$(CC) $(CFLAGS) -DPLAYER_VERSION='"$(VERSION)"' -I$(LIBRARY) -I$(COMMON) -municode -mwindows $(PARTS:%=%.c) $(PLAYER) $(DISC) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static $(foreach f,open read close,-Wl$(comma)--wrap=eta_dec_$f)
+	$(CC) $(CFLAGS) -DPLAYER_VERSION='"$(VERSION)"' -I$(LIBRARY) -I$(COMMON) -municode -mwindows $(PARTS:%=%.c) $(PLAYER) $(DISC) $(BAE) $(LIBRARY)/LibraryCore.c eta-player.res.o -o $@ $(LIBS) -static $(foreach f,open read close,-Wl$(comma)--wrap=eta_dec_$f)
 	rm -f eta-player.res.o
 
 clean:

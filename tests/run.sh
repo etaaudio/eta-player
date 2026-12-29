@@ -12,6 +12,8 @@ echo "== device"; "$OUT/test_device"
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
 $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
 echo "== convert"; "$OUT/test_convert"
+$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/bae_test.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/bae_test" -lm
+echo "== the BAE add-on"; "$OUT/bae_test"
 echo "== lossy songs in a queue"
 if [ "$(uname)" = Darwin ]; then echo "NOT TRIED: needs Linux (eta-send's player.c); GitHub runs it"; else
 L=$(mktemp -d "$OUT/lossy.XXXXXX"); P=eta-sender/eta-protocol/common
