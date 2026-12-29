@@ -540,7 +540,7 @@ struct Closed: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             guard let window else { return }   // kept when it leaves: closing may take the views away first
             MenuBarItem.shared.window = window
-            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in self?.then() }
+            seen = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window).sink { [weak self] _ in MenuBarItem.shared.gone = true; self?.then() }
         }
     }
 }

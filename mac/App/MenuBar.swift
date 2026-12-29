@@ -30,7 +30,8 @@ struct MenuBarStats: Equatable {
     static let shared = MenuBarItem()
     @Published var on = UserDefaults.standard.object(forKey: "menuBar") as? Bool ?? true { didSet { UserDefaults.standard.set(on, forKey: "menuBar"); show() } }
     var stats: MenuBarStatsSource?   // none: the panel is without them
-    weak var window: NSWindow?   // ETA Player's own, not Tidy Up Library's
+    weak var window: NSWindow? { didSet { gone = false } }   // ETA Player's own, not Tidy Up Library's
+    var gone = false   // it was closed
     private var item: NSStatusItem?, panel: NSPopover?, closed = Date.distantPast, clicks: Any?
 
     /// Puts it in the menu bar, or takes it away. At launch, and when the setting changes.
@@ -57,14 +58,15 @@ struct MenuBarStats: Equatable {
         if e?.type == .rightMouseUp || e?.type == .leftMouseUp && e?.modifierFlags.contains(.control) == true { controls() } else { toggle() }
     }
 
-    /// In front: minimizes ETA Player's window to the Dock, and the music plays on. Anywhere else, in the Dock or closed: brings it to the front.
+    /// While ETA Player's window can be seen, also beside another app's: minimizes it to the Dock, and the music plays on. Covered, hidden, in the Dock or closed: brings it to the front.
     func toggle() {
         panel?.close()
-        if NSApp.isActive, let window, window.isVisible, !window.isMiniaturized, window.isOnActiveSpace {
+        if let window, window.isVisible, window.occlusionState.contains(.visible) {
             return window.styleMask.contains(.fullScreen) ? NSApp.hide(nil) : window.miniaturize(nil)   // macOS doesn't minimize a full-screen window
         }
+        let hidden = NSApp.isHidden && !gone   // its window isn't visible then, but it is there
         NSApp.unhide(nil)
-        guard let window, window.isVisible || window.isMiniaturized else { NSWorkspace.shared.open(Bundle.main.bundleURL); return }   // it was closed: macOS opens it again, as Show Window does
+        guard let window, hidden || window.isVisible || window.isMiniaturized else { NSWorkspace.shared.open(Bundle.main.bundleURL); return }   // it was closed: macOS opens it again, as Show Window does
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -74,7 +76,10 @@ struct MenuBarStats: Equatable {
         guard let b = item?.button, panel == nil, closed.timeIntervalSinceNow < -0.3 else { panel?.close(); return }   // the press of this very click may have closed it
         let new = NSPopover()
         new.behavior = .transient; new.delegate = self
-        new.contentViewController = NSHostingController(rootView: MenuBarPanel(p: .shared, stats: stats))
+        new.appearance = NSApp.effectiveAppearance   // else the menu bar's, which goes by the desktop picture
+        let host = NSHostingController(rootView: MenuBarPanel(p: .shared, stats: stats))
+        host.sizingOptions = .preferredContentSize   // it grows and shrinks with Up Next
+        new.contentViewController = host
         panel = new
         new.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         new.contentViewController?.view.window?.makeKey()
@@ -119,13 +124,13 @@ struct MenuBarPanel: View {
     @AppStorage("albumArt") private var art = true
 
     var body: some View {
-        let t = p.shown, next = p.upNext(3), plays = p.player != nil && !p.paused
+        let t = p.starting ?? p.shown, next = p.upNext(3), plays = p.player != nil && !p.paused
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 if art { CoverView(url: t?.url, side: 56) }
                 names(t?.title ?? p.player?["track"] as? String ?? "Not Playing", t?.artist ?? "").font(.body)
                 HStack(spacing: 14) {
-                    Button { p.playPause(selected: nil) } label: {
+                    Button { p.message = nil; p.playPause(selected: nil) } label: {   // the last error is over
                         Label(plays ? "Pause" : "Play", systemImage: plays ? "pause.fill" : "play.fill").font(.system(size: 24)).frame(width: 26, height: 30).contentShape(Rectangle())
                     }.help("Play or pause").disabled(!p.busy && t == nil && p.tracks.isEmpty)
                     Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 18)).frame(width: 22, height: 30).contentShape(Rectangle()) }
