@@ -212,6 +212,36 @@ static void lost(void)   /* the mouse is taken away in the middle of a drag, as 
     place(L"Sort by Tempo", WM_LBUTTONDOWN, 0.5); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.2); place(L"Sort by Tempo", WM_MOUSEMOVE, 1.6); LOST();
     check(UNTIL(still() == was), "nor the switch for the order");
 }
+static bool chosen(const wchar_t *name)
+{
+    thing t;
+    VARIANT v = { .lVal = 0 };
+    if (!see(MAIN, name, &t)) return false;
+    IAccessible_get_accState(t.a, t.c, &v);
+    IAccessible_Release(t.a);
+    return v.lVal & STATE_SYSTEM_CHECKED;
+}
+static void orders(void)   /* in the bar over an open album and the playlist too, where a click on one leads to the covers. Only the covers have the slab */
+{
+    KEY(VK_RETURN);
+    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "an open album has the orders over it");
+    press(MAIN, L"Sort by Genre");
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on one leads from there to the covers in that order");
+    press(MAIN, L"Playlist");
+    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "so has the playlist");
+    press(MAIN, L"Sort by Genre");
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on the order that is chosen already leads to the covers too");
+    press(MAIN, L"Sort by Tempo"); UNTIL(chosen(L"Sort by Tempo"));
+    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    press(MAIN, L"Sort by Tempo");
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Tempo"), "from the playlist Tempo stays Tempo");
+    press(MAIN, L"Sort by Tempo");
+    check(UNTIL(chosen(L"Sort by Key")), "and over the covers another click on it changes it to Key");
+    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    place(L"Sort by Color", WM_LBUTTONDOWN, 0.5); place(L"Sort by Color", WM_MOUSEMOVE, 1.5); place(L"Sort by Artist", WM_MOUSEMOVE, 0.5); place(L"Sort by Artist", WM_LBUTTONUP, 0.5);
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Artist"), "so does the switch, drawn to another order with the mouse");
+    press(MAIN, L"Sort by Color"); UNTIL(chosen(L"Sort by Color"));
+}
 static void moves(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -288,7 +318,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); moves(); release_dates(); key(); album_art(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); moves(); release_dates(); key(); album_art(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
