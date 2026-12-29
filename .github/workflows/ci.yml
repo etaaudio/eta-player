@@ -169,10 +169,20 @@ jobs:
           rm -f d.wav; exit $bad
       - name: Our WMA decoder, to the last bit, and beside Windows' own
         run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" . && mkdir -p windows-own && ./wma_check.exe -keep windows-own tests/wma/*.wma >/dev/null
+      - name: Is an ETA Player already open in the user's session?
+        id: player-open
+        shell: powershell
+        run: |
+          # player_test and tidy_windows_test refuse to run while any ETA Player window is open, and this job never closes the owner's player.
+          $open = [bool](Get-Process -Name eta-player -ErrorAction SilentlyContinue)
+          "open=$($open.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding ascii
+          if ($open) { Write-Host '::notice::An ETA Player is open on this PC, so the two window tests are skipped this time. The build and the decode tests still ran.' }
       - name: Quick clicks, keys, menus and message boxes in the real window
+        if: steps.player-open.outputs.open != 'true'
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/player_test.c -o player_test.exe -lws2_32 -lole32 -loleaut32 -luuid -loleacc -static && ./player_test.exe windows/eta-player.exe
         timeout-minutes: 3
       - name: The library and Tidy Up in the real windows
+        if: steps.player-open.outputs.open != 'true'
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static && ./tidy_windows_test.exe windows/eta-player.exe
         timeout-minutes: 3
       - name: Record it on the commit
