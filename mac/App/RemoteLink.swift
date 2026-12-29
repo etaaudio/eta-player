@@ -97,6 +97,26 @@ enum Shelved {
     static func open<T: Decodable>(_ d: Data) -> T? { (try? (d as NSData).decompressed(using: .lzfse) as Data).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 }
 
+/// What travels: the songs of every album, and the looks of their covers by folder.
+struct Shelf: Codable { var songs: [LibrarySong], looks: [String: Look] }
+
+extension Shelf {
+    /// Of the library's folders. The small covers, which tell what is one album, stay here: the folders of an album all get its look instead, and so are one on the phone too.
+    /// A loose song that is in Singles or stands behind an album keeps its own: with the other look the phone would put it into an album.
+    init(parts: [Album]) {
+        let a = parts.sorted { $0.id < $1.id }, (one, home) = Album.together(a), albums = one.filter { !$0.isSingles }
+        let shared = Dictionary(albums.map { ($0.id, $0.look) }) { a, _ in a }, inside = Set(albums.flatMap { $0.songs.map(\.path) })
+        songs = a.flatMap(\.songs)
+        looks = [:]
+        for p in a {
+            guard var look = p.look else { continue }   // without a picture: its cover would be asked for
+            if !eta_loose(p.songs[0].path) || p.songs.contains(where: { inside.contains($0.path) }), let id = home[p.id], let its = shared[id] ?? nil { look = its }
+            look.small = nil
+            looks[p.id] = look
+        }
+    }
+}
+
 /// Phone to Mac. This list is all a phone can do: no pairing, updates, settings or files.
 struct Press: Codable {
     enum Key: String, Codable { case play, pause, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
