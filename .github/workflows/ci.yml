@@ -93,11 +93,14 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.mac == 'false' && github.event.pull_request.head.repo.full_name == github.repository }}
     name: Nothing for a Mac
-    permissions: { statuses: write }
+    permissions: { contents: read, statuses: write }
     runs-on: ubuntu-latest
     steps:
-      - env: { GH_TOKEN: '${{ github.token }}', SHA: '${{ github.event.pull_request.head.sha }}' }
-        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=Mac -f state=success -f description="Nothing changed that a Mac uses" --silent
+      - uses: actions/checkout@v5   # report-sha looks at it
+      - id: report-sha
+        uses: etaaudio/eta-protocol/.github/actions/report-sha@841d5eb60d0fc4cb78f3d627754d752510b7bdb1
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state=success -f description="Nothing changed that a Mac uses" --silent
 
   macos:
     needs: scope
