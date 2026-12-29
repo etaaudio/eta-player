@@ -57,21 +57,27 @@ typedef struct {
     song **songs;
     int n, year, day;               /* of the first song to come out */
     char *filed;                    /* the artist as it is sorted: "beatles" */
-    int *versions, nversions;       /* where each begins in `songs`; more than one: the same songs in several formats */
+    int *versions, nversions;       /* where each begins in `songs`; more than one: the same songs in several formats, or several editions */
     int key;                        /* the one most of its songs have, or NO_KEY */
     look l;
     const uint8_t *small;           /* NULL: no cover, or not known yet */
+    const char *face; double dated; /* the song whose cover it shows, and that file's date. Not always one of `songs` */
     double bpm, worth;
     bool heard;
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
-/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that have the same cover put together: only of the same artist or with the same title, as a shop's logo on everything must not make one
- * album of it all. away: it can't be played now, so another copy goes first; may be NULL. */
-shelf *shelf_make(const keep *k, bool (*away)(const song *, void *), void *arg);
+/* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: when they are is at eta_together in LibraryCore.h.
+ * Without `editions`,
+ * "Ultramarine" and "Ultramarine [2009 Mono Remaster]" are two. Loose songs that are still alone then share one album, Singles; one that an album has already, as good or better, stands behind that. away: it can't be played now, so another copy goes
+ * first; may be NULL. */
+shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void *), void *arg);
+bool album_singles(const album *a);
 void shelf_free(shelf *s);
+void shelf_shared(const shelf *parts, map *out);   /* the folders with songs of several albums */
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
+const char *album_heading(const album *a, int song, char *out, size_t cap);   /* what stands above the version that begins with this song */
 void album_id(const song *s, char *out, size_t cap);
 int disc_of(const song *s);   /* 0: not known */
 
@@ -95,6 +101,12 @@ enum { F_COLOUR, F_GENRE, F_YEAR, F_TEMPO, F_ARTIST, F_FORMAT, F_COMPOSER, F_ALB
 int search_hints(const char *query, const shelf *all, order o, hint *out, int cap);
 int search_boxes(const char *query);   /* bytes of the query, from its start, that are finished filters: they show as boxes */
 void plain_text(const char *s, char *out, size_t cap);   /* without capitals and accents */
+
+/* What Album Art searches for, as the Mac's AlbumInside.swift. songs: their paths; by: the artist in each one's tags, or "". artist, title: what the album's tags say, or "", and then the songs' and the folder's names are asked.
+ * other: the folder's name, if the title was guessed and is another. */
+typedef struct { char artist[800], title[800], other[800]; bool guessed; } album_names;   /* guessed: from names, not from tags */
+void album_named(const char *folder, const char *const *songs, const char *const *by, int n, const char *artist, const char *title, album_names *out);
+bool album_is(const char *tag, const char *title);   /* is a song with this album tag of the album ETA Meta calls that? It leaves "(Disc 1)" off */
 
 /* Where each album is on the slab below the covers, 0 to 1. Each has the same share, so a colour, a genre, a format, a key or 10 BPM is as long as the part of the albums that have it. */
 typedef struct { double *at; int n, *from, nshelves; } strip;   /* from[i]: the first album of shelf i, from[nshelves] = n; none by colour */
