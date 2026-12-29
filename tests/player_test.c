@@ -176,7 +176,7 @@ static void at_start(void)
 {
     check(UNTIL(library_has("Song 9.wav")), "the library reads its folder, which nobody had time for before");
     bool wma = check(UNTIL(library_has("\tWMA\t44100\t0\t2\t")), "a WMA has the format Windows knows");
-    if (!check(UNTIL(library_has("Invader\tNingen\tSekai\t")), "and its tags") || !wma) library_line("tagged.wma");
+    if (!check(UNTIL(library_has("Lattice\tOdalys\tEmber\t")), "and its tags") || !wma) library_line("tagged.wma");
     check(UNTIL(access("ETA\\decoded\\0.wav.1.tmp", 0)), "half a decoded song from before is gone");
 }
 static void close_settings(void)   /* on GitHub's computers the press is lost now and then, and nobody knows why yet: the log says when */
