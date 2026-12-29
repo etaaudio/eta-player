@@ -116,7 +116,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 @MainActor final class Player: ObservableObject {
     static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
     @Published var tracks: [Track] = []
-    @Published var status: [String: Any] = [:] { didSet { if let t = playing, t != last { last = t } } }
+    @Published var status: [String: Any] = [:] { didSet { if let t = playing { if t != last { last = t }; mark(t) }; keepPlace() } }
     @Published var peers: [String: Any] = [:]
     @Published var interfaces: [String: Any] = [:]
     @Published var message: String?
@@ -134,6 +134,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var stopped: Track? { didSet { rests = false; if let stopped { last = stopped } } }   // the music ended during this song: Play starts it again,
     @Published private(set) var last: Track? { didSet { keep(); if last?.url != oldValue?.url { away = false } } }   // the song that played last, also before a restart: it shows while nothing plays, and Play starts it
     @Published private(set) var away = false   // its file can't be reached
+    struct Place: Codable, Equatable { var path: String, at: Double }
+    private(set) var place: Place?   // where the last file is or was, also before a restart: it goes on there. One for all songs, not one each. A station leaves it alone, so that the song goes on after the radio
+    private var saved: Place?
     private var wanted: String?   // Play was pressed for a song of the saved playlist that isn't read yet, for as long as `opening` is `asked`
     var picked = false            // unless another row was selected since a song was started
     private(set) var rests = false   // it is a station that was paused, not stopped: the media keys are still its
@@ -146,6 +149,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     init() {
         unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
         last = Self.kept()   // no didSet in here
+        place = UserDefaults.standard.data(forKey: "lastPlace").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }; saved = place
         restore()
         reach()
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
@@ -188,6 +192,22 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         var t = Track(url: URL(fileURLWithPath: l.path, isDirectory: false), title: l.title, artist: l.artist, format: l.format)
         t.album = l.album; t.seconds = l.seconds
         return t
+    }
+
+    private func mark(_ t: Track) {
+        guard t.station == nil, let pl = player, pl["state"] as? String != "loading" else { return }
+        let at = pl["position_s"] as? Double ?? 0
+        if at > 0 || place?.path != t.url.path { place = Place(path: t.url.path, at: at) }   // 0 in the same song: etad says so until it has gone to the place it was sent to
+    }
+    /// Not every second: a playlist of thousands of paths is saved with it.
+    private func keepPlace() {
+        guard let place, player == nil ? place != saved : place.path != saved?.path || abs(place.at - (saved?.at ?? 0)) >= 5, let d = try? JSONEncoder().encode(place) else { return }
+        UserDefaults.standard.set(d, forKey: "lastPlace"); saved = place
+    }
+    /// Where this song starts, in seconds. Not behind its end: another file may have its name by now.
+    func startsAt(_ t: Track) -> Double {
+        guard let place, place.path == t.url.path, t.seconds <= 0 || place.at < t.seconds else { return 0 }
+        return place.at
     }
 
     /// Asks whether the last song's file is there, when that may have changed: not all the time, or a NAS never sleeps. One that doesn't answer for 3 seconds counts as away until it does.
@@ -241,9 +261,9 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                     if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil { self.remember() } } }
                 }
                 // redraw only on a change: an idle status is the same poll after poll
-                let was = self.player
+                let was = self.player, song = self.playing
                 if !(s as NSDictionary).isEqual(to: self.status) { self.status = s }
-                if !s.isEmpty { self.goOn(after: was) }
+                if !s.isEmpty { self.goOn(after: was, song) }
                 if let p, !(p as NSDictionary).isEqual(to: self.peers) { self.peers = p }
                 if let i, !(i as NSDictionary).isEqual(to: self.interfaces) { self.interfaces = i }
             }
@@ -251,9 +271,10 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     /// etad gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than etad takes.
-    private func goOn(after was: [String: Any]?) {
-        guard player == nil, starting == nil, stopped == nil, let was, was["state"] as? String == "playing", let i = was["index"] as? Int, i > 0, i == queue.count, let last = tracks.firstIndex(where: { $0.id == queue[i - 1].id }),
-              let at = was["position_s"] as? Double, let long = was["duration_s"] as? Double, long > 0, at > long - 3,   // not when it was stopped
+    private func goOn(after was: [String: Any]?, _ song: Track?) {
+        guard player == nil, stopped == nil, let was, was["state"] as? String == "playing", let at = was["position_s"] as? Double, let long = was["duration_s"] as? Double, long > 0, at > long - 3 else { return }   // not when it was stopped
+        if let song, song.url.path == place?.path { place?.at = 0; keepPlace() }   // it ended by itself: the next time it starts anew
+        guard starting == nil, let i = was["index"] as? Int, i > 0, i == queue.count, let last = tracks.firstIndex(where: { $0.id == queue[i - 1].id }),
               let next = tracks.indices.first(where: { $0 > last && tracks[$0].playable }) else { return }
         play(row: next)
     }
@@ -338,31 +359,32 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// With the files still to be read: a change made meanwhile must not lose them.
     func save() { UserDefaults.standard.set(tracks.map(\.url.path) + unread, forKey: "playlist") }
 
-    /// Play from this row. etad takes up to 200 tracks: a window around it.
-    func play(row: Int, at: Double = 0) {
+    /// Play from this row, the last song from its place. etad takes up to 200 tracks: a window around it.
+    func play(row: Int) {
         guard tracks.indices.contains(row) else { return }
-        if starting?.id == tracks[row].id, at == 0 { return }   // a third click: it is on its way
+        if starting?.id == tracks[row].id { return }   // a third click: it is on its way
+        if starting == nil, radio == nil, let i = player?["index"] as? Int, queue.indices.contains(i - 1), queue[i - 1].id == tracks[row].id, paused || here != nil || status["state"] as? String == "STREAMING" {   // it plays already. Not if another computer took the receiver: etad's player says "playing" all the same, and only a new start takes it back
+            asked += 1; stopped = nil; picked = false   // the last click counts: an album that is still being read doesn't come after it
+            if paused { run("play resume") }
+            return
+        }
         let lo = max(0, row - 50)
         let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        let songs = rows.map { tracks[$0] }
-        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; status["player"] = pl } }   // until then the old song plays, from the old queue
+        let songs = rows.map { tracks[$0] }, at = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
+        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
         asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
-        let mine = asked, send = send, here = here, moving = moving
+        let mine = asked, send = send, ask = ask, here = here, moving = moving
         Task.detached {
             await moving?.value
             if here != nil {   // it opens them itself: it is this user's
-                guard let t = await self.sending(mine, { Here.shared.play(urls, start: start) }) else { return }
-                let e = await t.value
-                if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }
-                return await self.done(mine, e, started)
+                guard let t = await self.sending(mine, { let e = Here.shared.play(urls, start: start); if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }; return e }) else { return }   // in one go: a stop comes after both
+                return await self.done(mine, t.value, started)
             }
             let files = Etad.opened(urls)
-            guard let t = await self.sending(mine, { send(files, start) }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
-            let e = await t.value
-            if e == nil, at > 0 { _ = Etad.ask("play seek \(at)") }
-            await self.done(mine, e, started)
+            guard let t = await self.sending(mine, { let e = send(files, start); if e == nil, at > 0 { _ = ask("play seek \(at)") }; return e }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
+            await self.done(mine, t.value, started)
         }
     }
     /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
@@ -1126,7 +1148,7 @@ struct NowPlaying: View {
 
     var body: some View {
         let pl = p.player
-        let pos = pl?["position_s"] as? Double ?? 0, dur = pl?["duration_s"] as? Double ?? (pl == nil ? track?.seconds : nil) ?? 0
+        let pos = pl?["position_s"] as? Double ?? (pl == nil ? track.map { p.startsAt($0) } : nil) ?? 0, dur = pl?["duration_s"] as? Double ?? (pl == nil ? track?.seconds : nil) ?? 0
         HStack(spacing: 18) {
             HStack(spacing: 18) {
                 Button { p.run("play prev") } label: { Label("Previous", systemImage: "backward.fill") }.help("Previous")
