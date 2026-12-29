@@ -203,13 +203,13 @@ static void quick_clicks(void)
     check(UNTIL(asked(from, "group aa,bb,cc")), "two receivers clicked one after the other both play");
 
     from = nheard;
-    twice_on(L"Crossfeed"); UNTIL(asked(from, "dither on") && there(MAIN, L"Crossfeed. The sound modes are on"));
-    twice_on(L"Crossfeed");
-    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on the headphones, and off again at once, are off");
+    twice_on(L"DSP"); UNTIL(asked(from, "dither on") && there(MAIN, L"DSP. The sound modes are on"));
+    twice_on(L"DSP");
+    check(UNTIL(asked(from, "dither auto") && asked(from, "play feed off")), "the sound modes switched on with a double-click on DSP, and off again at once, are off");
     Sleep(500);
     check(!FindWindowW(MENU, NULL), "a double-click doesn't open crossfeed's window");
-    mouse(WM_LBUTTONDOWN, L"Crossfeed", 0.5); mouse(WM_LBUTTONUP, L"Crossfeed", 0.5);
-    check(UNTIL(there(MENU, L"Medium")), "a click on the headphones does");
+    mouse(WM_LBUTTONDOWN, L"DSP", 0.5); mouse(WM_LBUTTONUP, L"DSP", 0.5);
+    check(UNTIL(there(MENU, L"Medium")), "a click on DSP does");
     static const struct { const wchar_t *mode; const char *says; } MODES[] = { { L"Low", "play feed 9.500 700 280" }, { L"Strong", "play feed 4.500 700 280" }, { L"Custom", "play feed 4.500 700 280" }, { L"Resistor", "play feed 6.021 0 0" }, { L"Low", "play feed 9.500 700 280" } };
     for (int i = 0; i < 5; i++) {
         char what[80];

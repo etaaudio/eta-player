@@ -198,7 +198,7 @@ void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
 bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
 void sound_switch(void);
-void sound_show(float right, float top, float room);   /* the glass window with crossfeed: its upper right corner in the window, and how much height there is */
+void sound_show(float right, float top, float room);   /* the glass window with every effect and crossfeed: its upper right corner in the window, and how much height there is */
 void panel_show(bool on);
 extern bool panel_open;
 float panel_room(void);                              /* 0 closed, 1 open, and between while it moves */
