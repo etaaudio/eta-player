@@ -371,14 +371,11 @@ static void mode_slider(view *v, box b, bool can)
         float a = !can || no[0] ? 0.4f : 1;
         int weight = i == on ? SEMIBOLD : REGULAR;
         ink tint = dark ? rgba(0.45f, 0.7f, 1, a) : rgba(0, 0.42f, 0.9f, a);
-        float ix, iy, tw = 0;
-        if (n > 3) { ix = c.x + w / 2; iy = c.y + 13; }
-        else { tw = text_width(MODES[i], 14, weight); ix = c.x + (w - tw - 21) / 2 + 8; iy = c.y + c.h / 2; }
-        circle(v, ix, iy, 8, grey(1, (dark ? 0.10f : 0.40f) * a));
-        ring(v, ix, iy, 8, 1, grey(1, 0.30f * a));
-        icon(v, ix, iy, MODE_ICONS[i], 15, i == on ? tint : fg(a));
-        if (n > 3) { text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
-        text(v, at(ix + 13, c.y, tw + 4, c.h), MODES[i], 14, weight, LEFT, fg(a));
+        ink icon_c = i == on ? tint : fg(a);
+        if (n > 3) { icon(v, c.x + w / 2, c.y + 13, MODE_ICONS[i], 15, icon_c); text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
+        float tw = text_width(MODES[i], 14, weight), x = c.x + (w - tw - 21) / 2;
+        icon(v, x + 8, c.y + c.h / 2, MODE_ICONS[i], 15, icon_c);
+        text(v, at(x + 21, c.y, tw + 4, c.h), MODES[i], 14, weight, LEFT, fg(a));
     }
 }
 
