@@ -7,6 +7,7 @@
  * ALAC comes out bit-exact (16- and 24-bit samples survive float); MP3, AAC and WMA are lossy, and the
  * window says so. ponytail: skipping ahead faster than the decoder (about 1 s a track) skips a track. */
 #include "app.h"
+#include <shlwapi.h>
 #include "modes.h"
 #include "lossy.h"
 #include <mfapi.h>
@@ -203,7 +204,7 @@ static DWORD WINAPI decoder(void *arg)
     return 0;
 }
 
-typedef struct { char *cmd; wchar_t *first; LONG turn, at; double from; bool passes; } play_job;
+typedef struct { char *cmd; wchar_t *first; LONG turn, at; double from; } play_job;
 static volatile LONG first_gen;   /* moves on when another song is to play first */
 
 /* `play files`, once the first track exists. eta-send waits for the next one's file (the decoder
@@ -211,9 +212,12 @@ static volatile LONG first_gen;   /* moves on when another song is to play first
 static DWORD WINAPI play_thread(void *arg)
 {
     play_job *j = arg;
-    if (j->passes && GetFileAttributesW(j->first) == INVALID_FILE_ATTRIBUTES) {   /* gone since Mix chose it: the window takes the next one */
+    if (GetFileAttributesW(j->first) == INVALID_FILE_ATTRIBUTES) {   /* eta-send would pass over it and say nothing */
+        wchar_t root[LONG_PATH];
+        lstrcpynW(root, j->first, LONG_PATH);
+        bool away = !PathStripToRootW(root) || (PathAddBackslashW(root), GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES);
+        PostMessageW(win, WM_APP_GONE, (WPARAM)j->turn, away ? DRIVE_AWAY : FILE_GONE);
         turn_done(j->turn);
-        PostMessageW(win, WM_APP_GONE, (WPARAM)j->turn, 0);
         free(j->first); free(j->cmd); free(j);
         return 0;
     }
@@ -232,7 +236,7 @@ static DWORD WINAPI play_thread(void *arg)
 }
 
 /* `play files` with these, starting with number `start`, `from` seconds into it. */
-LONG play_files(const char *const *paths, int n, int start, double from, bool passes)
+LONG play_files(const char *const *paths, int n, int start, double from)
 {
     size_t cap = 32, at;
     wchar_t w[LONG_PATH], q[LONG_PATH + 24];
@@ -247,7 +251,7 @@ LONG play_files(const char *const *paths, int n, int start, double from, bool pa
         at += strlen(c + at);
     }
     j->cmd = c;
-    j->from = from; j->passes = passes;
+    j->from = from;
     j->first = _wcsdup(wide(paths[start], w, N(w)));
     static uint64_t last;
     uint64_t this = j->first ? fnv(j->first) : 0;

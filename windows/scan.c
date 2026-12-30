@@ -460,12 +460,12 @@ static DWORD WINAPI library(void *arg)
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
         told = j;   /* also when the order came just as the time was over */
-        bool look = due || !told;
+        bool look = due || !told, removed = false;
         while (j) {
             job *n = j->next;
             look |= j->what != 'e';
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
-            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
+            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = removed = true; }
             else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
@@ -473,6 +473,7 @@ static DWORD WINAPI library(void *arg)
             free(j->folder); free(j);
             j = n;
         }
+        if (removed) save();   /* first: Mix asks the add-on, which reads the file, once the window knows */
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
         if (!look) continue;   /* no file is different */
         anew |= what == LOOK_EVERYTHING;

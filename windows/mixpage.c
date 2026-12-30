@@ -336,14 +336,14 @@ static void row(view *v, int i, box b)
 {
     const mix_row *r = &mix_list.rows[i];
     const song *t = r->s;
-    bool now = r->id == playing_id(), can = playable(t), hot = is_hot(v, M_ROW, i);
+    bool now = r->id == playing_id(), can = playable(t), hot = is_hot(v, M_ROW, r->id);
     wchar_t len[16];
     char q[40];
     double last = 0;
     if (t->seconds > 0) mmss(t->seconds, len); else len[0] = 0;
-    spot *s = spot_add(v, b, M_ROW, i, ROLE_ROW, F(L"%ls%ls%ls%ls", W(t->title), t->artist[0] ? L", " : L"", W(t->artist), now ? paused ? L", paused" : L", playing" : L""));
+    spot *s = spot_add(v, b, M_ROW, r->id, ROLE_ROW, F(L"%ls%ls%ls%ls", W(t->title), t->artist[0] ? L", " : L"", W(t->artist), now ? paused ? L", paused" : L", playing" : L""));
     if (!now) wcscpy(s->tip, L"Play this song. The list goes on from here");
-    if (hot || (v->ring && v->focus_id == M_ROW && v->focus_arg == i)) round_box(v, at(b.x - 10, b.y + 1, b.w + 20, b.h - 2), 8, fg(is_down(v, M_ROW, i) ? 0.12f : 0.06f));
+    if (hot || (v->ring && v->focus_id == M_ROW && v->focus_arg == r->id)) round_box(v, at(b.x - 10, b.y + 1, b.w + 20, b.h - 2), 8, fg(is_down(v, M_ROW, r->id) ? 0.12f : 0.06f));
     fill(v, at(b.x + 40, b.y + b.h - 1, b.w - 40, 1), fg(0.08f));
     float x = b.x, e = b.x + b.w, m = b.y + b.h / 2;
     if (now) icon(v, x + 13, m, paused ? 0xE769 : 0xE767, 15, fg(1)); else if (r->from == FROM_MIX) rings(v, x + 13, m, 14, 1.2f, fg(0.6f), 0);   /* Mix picked this song */
@@ -410,7 +410,7 @@ void mix_page(view *v, box b, float below)
 void mix_press(int id, int arg, bool again)
 {
     switch (id) {
-    case M_ROW: if (!again) { play_row(arg); scroll = 0; } break;   /* the page begins with it now: the second click of a double-click is on another song */
+    case M_ROW: if (!again) { play_row(list_row(&mix_list, arg)); scroll = 0; } break;   /* the page begins with it now: the second click of a double-click is on another song */
     case M_TOP: to_covers(); break;
     case M_PLAY: play_pause(); break;
     case M_ADD: add_menu(); break;
@@ -430,7 +430,7 @@ void mix_wheel(float notches) { scroll -= notches * 90; redraw(); }
 bool mix_key(WPARAM k, float see)   /* up and down through the songs; Enter plays one (tab_key) */
 {
     view *v = main_view();
-    int first = list_at(&mix_list) < 0 ? 0 : list_at(&mix_list), last = mix_list.n - 1, at_ = v->ring && v->focus_id == M_ROW ? v->focus_arg : -1, page = (int)(see / ROW) - 1;
+    int first = list_at(&mix_list) < 0 ? 0 : list_at(&mix_list), last = mix_list.n - 1, at_ = v->ring && v->focus_id == M_ROW ? list_row(&mix_list, v->focus_arg) : -1, page = (int)(see / ROW) - 1;
     if (last < first) return false;
     switch (k) {
     case VK_DOWN: at_ = at_ < 0 ? first : at_ + 1; break;
@@ -442,7 +442,7 @@ bool mix_key(WPARAM k, float see)   /* up and down through the songs; Enter play
     default: return false;
     }
     at_ = at_ < first ? first : at_ > last ? last : at_;
-    v->focus_id = M_ROW; v->focus_arg = at_; v->ring = true;
+    v->focus_id = M_ROW; v->focus_arg = mix_list.rows[at_].id; v->ring = true;
     float y = rows_at + ROW * (float)(at_ - first);
     if (at_ != first && y < scroll) scroll = y; else if (y + ROW > scroll + see) scroll = y + ROW - see;
     redraw();

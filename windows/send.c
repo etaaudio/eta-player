@@ -137,6 +137,26 @@ void run_turn(char *cmd, LONG n, double from)
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
 }
+/* Next and Previous are for the queue that was there when they were pressed: after a play that came since, one that is late would pass over a song of the new queue. */
+typedef struct { LONG n; char cmd[20]; } move;
+static DWORD WINAPI move_thread(void *arg)
+{
+    move *m = arg;
+    AcquireSRWLockExclusive(&one_by_one);
+    char *c = m->n == asked ? _strdup(m->cmd) : NULL;
+    if (c) run_now(c);
+    ReleaseSRWLockExclusive(&one_by_one);
+    free(m);
+    return 0;
+}
+void run_move(const char *cmd)
+{
+    move *m = malloc(sizeof *m);
+    if (!m) return;
+    m->n = asked; snprintf(m->cmd, sizeof m->cmd, "%s", cmd);
+    HANDLE t = CreateThread(NULL, 0, move_thread, m, 0, NULL);
+    if (t) CloseHandle(t); else free(m);
+}
 static DWORD WINAPI run_thread(void *arg) { run_now(arg); return 0; }
 static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n, 0); return 0; }
 
@@ -200,7 +220,7 @@ static DWORD WINAPI poller(void *arg)
         else {
             at = now;
             snprintf(last, sizeof last, "%s", s ? s : "");
-            if (!PostMessageW(win, WM_APP_STATUS, 0, (LPARAM)s)) free(s);
+            if (!PostMessageW(win, WM_APP_STATUS, (WPARAM)now, (LPARAM)s)) free(s);   /* now: what was carried out before it was asked for */
         }
         if (tick % 2 == 0) {   /* the receivers heard: every 2 s, as on the Mac */
             char *p = malloc(8192);
@@ -209,8 +229,8 @@ static DWORD WINAPI poller(void *arg)
         }
         if (out_here) {
             char *h = malloc(8192);
-            LONG n = asked;
-            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, (WPARAM)n, (LPARAM)h)) free(h); }
+            LONG seen = done, n = asked;
+            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, (WPARAM)(DWORD)seen << 32 | (DWORD)n, (LPARAM)h)) free(h); }
         }
         for (LONG ms = 0; ms < poll_ms; ms += 50) Sleep(50);   /* each status redraws the window: once a second is enough, but at the end of a song */
     }

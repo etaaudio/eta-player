@@ -65,6 +65,7 @@ void play_row(int row);                              /* of mix_list */
 void play_songs(song *const *s, int n, int from, source kind);   /* what the listener chose: it plays whole and in order, then Mix goes on */
 void play_album(const album *a, int from);
 void play_next(void);
+void play_prev(void);
 void songs_came(void);                               /* Mix has chosen songs, or found none */
 void list_changed(void);                             /* it is saved, and what plays is looked for in it */
 int  playing_id(void);                               /* the row's id; 0: none */
@@ -107,6 +108,7 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void run_move(const char *cmd);                      /* Next and Previous */
 bool turn_ok(LONG n);                               /* it was carried out, and nothing went wrong */
 void poll_often(bool on);                           /* a song is about to end: the next one is to follow at once */
 void hold_song(bool on);                             /* the song on its way waits, paused, or plays after all: the last press counts */
@@ -155,7 +157,8 @@ bool playable(const song *s);
 void decode_start(void);
 bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
-LONG play_files(const char *const *paths, int n, int start, double from, bool passes);   /* from: so many seconds into that one. passes: if its file is gone, WM_APP_GONE says so and nothing starts. Returns its turn */
+LONG play_files(const char *const *paths, int n, int start, double from);
+enum { FILE_GONE = 1, DRIVE_AWAY };   /* from: so many seconds into that one. if its file is gone, WM_APP_GONE says so, with the turn and a FILE_..., and nothing starts. Returns its turn */
 int  decode_check(const wchar_t *from, const wchar_t *to);
 bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
@@ -251,6 +254,7 @@ void mix_choose(mood m);
 void mix_refresh(void);
 void mix_more(void);
 void mix_left(const song *s, mood by, bool skipped, double played);
+void mix_library_came(void);                         /* another shelf: songs of a folder that was removed go, and more may come */
 void mix_came(void *job);                            /* WM_APP_MIX */
 extern bool mix_counted;                             /* mix_numbers (insights.h) are there */
 void mix_count(void);
