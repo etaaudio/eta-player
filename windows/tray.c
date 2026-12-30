@@ -42,14 +42,14 @@ static float row(view *v, float y, int id, const wchar_t *name)
 static float panel(pane *p)
 {
     view *v = &p->v;
-    const song *s = now_song(), *next[NEXT];
+    const song *s = asked_song(), *next[NEXT];
     const int n = up_next(next, NEXT);
     int plays;
     double today;
     float x = EDGE, y = EDGE, keys = v->w - EDGE - 72;
     if (art) { cover_box(v, s ? s->path : NULL, s ? s->changed : 0, at(x, y, 56, 56)); x += 68; }
-    two_lines(v, at(x, y + 10, keys - 8 - x, 36), s, now_title, 14, L"");
-    round_key(v, keys + 17, y + 28, P_PLAY, playing && !paused ? L"Pause" : L"Play", playing && !paused ? 0xF8AE : 0xF5B0, 22, playing || ntracks);
+    two_lines(v, at(x, y + 10, keys - 8 - x, 36), s, s ? W(s->title) : now_title, 14, L"");
+    round_key(v, keys + 17, y + 28, P_PLAY, playing && !paused ? L"Pause" : L"Play", playing && !paused ? 0xF8AE : 0xF5B0, 22, playing || s || mix_list.n);
     round_key(v, keys + 55, y + 28, P_STOP, stop_name(), 0xE71A, 15, can_stop());
     y += 56 + 12;
     if (n) {

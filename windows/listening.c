@@ -67,13 +67,42 @@ char *listening_key(const char *path, const char *title, const char *artist, con
 }
 
 static void drop(play *p) { free(p->key); free(p->title); free(p->artist); free(p->album); memset(p, 0, sizeof *p); }
+static void drop_choice(log_choice *c) { free(c->path); }
+typedef struct { int plays; double last; } times;
+static void count(listening *l, const play *p)
+{
+    times **t = (times **)map_at(&l->times, p->key, true);
+    if (!*t && !(*t = calloc(1, sizeof **t))) abort();
+    (*t)->plays++; (*t)->last = p->start;
+}
+static void add_choice(listening *l, log_choice c)   /* takes it over */
+{
+    if (l->nchoices == l->choices_cap && !(l->choices = realloc(l->choices, (size_t)(l->choices_cap = l->choices_cap ? 2 * l->choices_cap : 64) * sizeof *l->choices))) abort();
+    l->choices[l->nchoices++] = c;
+}
 static void add(listening *l, play p)   /* takes it over */
 {
+    count(l, &p);
     if (l->n == l->cap && !(l->plays = realloc(l->plays, (size_t)(l->cap = l->cap ? 2 * l->cap : 256) * sizeof *l->plays))) abort();
     l->plays[l->n++] = p;
 }
+static void forget_all(listening *l)
+{
+    for (int i = 0; i < l->n; i++) drop(&l->plays[i]);
+    for (int i = 0; i < l->nchoices; i++) drop_choice(&l->choices[i]);
+    for (size_t i = 0; i < l->times.cap; i++) if (l->times.k[i]) free(l->times.v[i]);
+    map_free(&l->times);
+    l->n = l->nchoices = 0;
+}
 static void forget_now(listening *l) { if (l->now.there && !l->now.counts) drop(&l->now.p); memset(&l->now, 0, sizeof l->now); }
 
+static void put_time(FILE *f, double t)
+{
+    struct tm d = utc_of(t);
+    char when[40];
+    strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &d);
+    fprintf(f, "\"%s\"", when);
+}
 /* Adds a line. Its end comes first: a line that was cut off spoils no other. */
 static void save(listening *l)
 {
@@ -81,11 +110,9 @@ static void save(listening *l)
     FILE *f = file_open(l->file, APPEND);
     if (!f) return;
     const play *p = &l->now.p;
-    struct tm d = utc_of(p->start);
-    char when[40];
-    strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", &d);
     fputs("\n{\"key\":", f); jput(f, p->key); fputs(",\"title\":", f); jput(f, p->title); fputs(",\"artist\":", f); jput(f, p->artist); fputs(",\"album\":", f); jput(f, p->album);
-    fprintf(f, ",\"start\":\"%s\",\"seconds\":%.6g}", when, p->seconds);
+    fputs(",\"start\":", f); put_time(f, p->start);
+    fprintf(f, ",\"seconds\":%.6g}", p->seconds);
     bool ok = !ferror(f);
     if (!fclose(f) && ok) l->now.saved = p->seconds;
 }
@@ -101,6 +128,13 @@ static bool time_of(const char *s, double *t)
 }
 static void read_line(listening *l, const char *j)
 {
+    if (jfind(j, "choice")) {
+        char *what = jtext(j, "choice"), *when = jtext(j, "time");
+        log_choice c = { jtext(j, "path"), what && !strcmp(what, "skipped"), 0, jnum_or(j, "seconds", 0) };
+        if (j[strlen(j) - 1] == '}' && c.path && time_of(when, &c.time) && what && (c.skipped || !strcmp(what, "heard"))) add_choice(l, c); else drop_choice(&c);
+        free(what); free(when);
+        return;
+    }
     char *start = jtext(j, "start");
     play p = { jtext(j, "key"), jtext(j, "title"), jtext(j, "artist"), jtext(j, "album"), 0, jnum(j, "seconds") };
     bool ok = j[strlen(j) - 1] == '}' && time_of(start, &p.start) && p.key && p.title && p.artist && p.album && isfinite(p.seconds);
@@ -139,8 +173,8 @@ void listening_close(listening *l)
 {
     listening_rest(l);
     forget_now(l);
-    for (int i = 0; i < l->n; i++) drop(&l->plays[i]);
-    free(l->plays); free(l->file);
+    forget_all(l);
+    free(l->plays); free(l->choices); free(l->file);
     memset(l, 0, sizeof *l);
 }
 
@@ -168,7 +202,28 @@ void listening_hear(listening *l, const song *s, double at, double of, double ti
     }
     l->now.at = at; l->now.seen = time;
     if (l->now.counts) l->plays[l->n - 1].seconds = l->now.p.seconds;
-    else if (l->now.p.seconds >= (of > 0 ? fmin(30, of / 2) : 30)) { add(l, l->now.p); l->now.counts = true; save(l); }
+    else if (l->now.p.seconds >= (of > 0 ? fmin(30, of / 2) : 30)) { add(l, l->now.p); l->now.counts = true; save(l); l->changes++; }
+}
+void listening_chose(listening *l, const song *s, const char *mood, bool skipped, double seconds, double time)
+{
+    if (l->paused) return;
+    add_choice(l, (log_choice){ copy(s->path), skipped, floor(time), skipped ? seconds : 0 });
+    l->changes++;
+    FILE *f = file_open(l->file, APPEND);
+    if (!f) return;
+    fprintf(f, "\n{\"choice\":\"%s\",\"path\":", skipped ? "skipped" : "heard"); jput(f, s->path);
+    fputs(",\"title\":", f); jput(f, s->title); fputs(",\"artist\":", f); jput(f, s->artist); fputs(",\"album\":", f); jput(f, s->album);
+    fprintf(f, ",\"mood\":\"%s\",\"time\":", mood); put_time(f, time);
+    if (skipped) fprintf(f, ",\"seconds\":%.6g", seconds);
+    fputs("}", f);
+    fclose(f);
+}
+bool listening_speaks(const listening *l) { return !l->paused && (l->n || l->nchoices); }
+void listening_copy(listening *to, const listening *from)
+{
+    memset(to, 0, sizeof *to);
+    for (int i = 0; i < from->n; i++) { const play *p = &from->plays[i]; add(to, (play){ copy(p->key), copy(p->title), copy(p->artist), copy(p->album), p->start, p->seconds }); }
+    for (int i = 0; i < from->nchoices; i++) { log_choice c = from->choices[i]; c.path = copy(c.path); add_choice(to, c); }
 }
 void listening_rest(listening *l) { save(l); l->now.seen = -1; }
 void listening_pause(listening *l, bool on) { listening_rest(l); l->paused = on; }
@@ -176,16 +231,17 @@ bool listening_clear(listening *l)
 {
     if (!file_gone(l->file)) return false;
     forget_now(l);
-    for (int i = 0; i < l->n; i++) drop(&l->plays[i]);
-    l->n = 0;
+    forget_all(l);
+    l->changes++;
     return true;
 }
 int listening_played(const listening *l, const song *s, double *last)
 {
-    int n = 0;
     if (l->paused || !l->n) return 0;
     char *key = listening_key(s->path, s->title, s->artist, s->album);
-    for (int i = 0; i < l->n; i++) if (!strcmp(l->plays[i].key, key)) { n++; if (last) *last = l->plays[i].start; }
+    times **t = (times **)map_at((map *)&l->times, key, false);
     free(key);
-    return n;
+    if (!t) return 0;
+    if (last) *last = (*t)->last;
+    return (*t)->plays;
 }

@@ -35,6 +35,8 @@ double jnum(const char *j, const char *key)
     return p && (*p == '-' || (*p >= '0' && *p <= '9')) ? strtod(p, NULL) : NAN;
 }
 
+double jnum_or(const char *j, const char *key, double otherwise) { double v = jnum(j, key); return isfinite(v) ? v : otherwise; }
+
 bool jbool(const char *j, const char *key)
 {
     const char *p = jfind(j, key);
@@ -99,15 +101,19 @@ static int utf8_len(const uint8_t *s)
     if ((*s == 0xE0 && s[1] < 0xA0) || (*s == 0xED && s[1] > 0x9F) || (*s == 0xF0 && s[1] < 0x90) || (*s == 0xF4 && s[1] > 0x8F)) return 0;
     return n;
 }
-void jput(FILE *f, const char *text)
+char *jquote(const char *text)
 {
-    putc('"', f);
+    char *out = malloc(6 * strlen(text) + 3), *o = out;
+    if (!out) abort();
+    *o++ = '"';
     for (const uint8_t *s = (const uint8_t *)text; *s;) {
         int n = utf8_len(s);
-        if (!n) { fputs("\xEF\xBF\xBD", f); s++; continue; }
-        if (*s < 0x20) fprintf(f, "\\u%04x", *s);
-        else { if (*s == '"' || *s == '\\') putc('\\', f); fwrite(s, 1, (size_t)n, f); }
+        if (!n) { memcpy(o, "\xEF\xBF\xBD", 3); o += 3; s++; continue; }
+        if (*s < 0x20) o += sprintf(o, "\\u%04x", *s);
+        else { if (*s == '"' || *s == '\\') *o++ = '\\'; memcpy(o, s, (size_t)n); o += n; }
         s += n;
     }
-    putc('"', f);
+    *o++ = '"'; *o = 0;
+    return out;
 }
+void jput(FILE *f, const char *text) { char *q = jquote(text); fputs(q, f); free(q); }

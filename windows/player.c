@@ -1,10 +1,9 @@
-/* ETA Player for Windows: drag-and-drop playlist and library, bit-perfect. SPDX-License-Identifier: MIT
+/* ETA Player for Windows: Mix, the library and the player, bit-perfect. SPDX-License-Identifier: MIT
  *
  * It looks and works like the Mac's (mac/App): the playing album on its cover's colour, the library as a row of covers, the player floating below and
  * the receiver at the right. It drives eta-send's own file player over the local status socket (eta-protocol/docs/status-socket.md): every track plays from
- * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window, the playlist and the player. */
+ * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window and the player; what plays next is in mix_list (mix.h). */
 #include "app.h"
-#include "listening.h"
 #include "modes.h"
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -13,14 +12,15 @@
 #define CLASS L"ETAPlayer"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define RUN_VALUE L"ETA Player"
-enum { P_LIST = ID_PLAYER, P_LIBRARY, P_SEARCH, P_ADD, P_SOUND, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_ROW, P_ROW_MORE, P_TOP_PLAY, P_ARTIST, P_TOP, P_NOTHING, P_SCROLL, P_BAR, P_ALBUM, P_STOP };
+enum { P_MIX = ID_PLAYER, P_LIBRARY, P_SEARCH, P_SOUND, P_MORE, P_PILL, P_PREV, P_PLAY, P_NEXT, P_COVER, P_SEEK, P_NOTHING, P_BAR, P_ALBUM, P_STOP };
 enum { BAR = 52, BELOW = 98 };   /* the bar's height, and the player's with the space around it */
 
 HWND win;
 bool dark, still, art = true, browsing, playing, paused;
-song **tracks;
-bool *picked;
-int ntracks, now_row = -1;
+mixlist mix_list = { .can = playable };
+const song *now_song;
+song *last_song;
+listening heard_log;
 double position, duration;
 wchar_t now_title[300], now_more[600], now_quality[300];
 order sort_by = BY_TEMPO;
@@ -30,15 +30,20 @@ static view V;
 static HWND tips;
 static HICON icon_small;
 static UINT taskbar_created;
-static int cap_tracks, anchor_row = -1, key_row, queue[200], nqueue;   /* key_row: where the arrow keys go on from; queue: the rows eta-send's queue came from; -1: removed */
-static int stopped_row = -1;   /* the song that was stopped: Play starts it again */
+static int now_id;       /* the row of mix_list that plays; 0: none, or a song that isn't in it */
+static int wanted;       /* the row that Play means, when that isn't the last song: one that didn't start */
+static bool due;         /* the next song is to play as soon as Mix has chosen one */
+static int silent;       /* so many songs in a row never made a sound */
+static LONG turn;        /* of the newest song that was asked for */
+static int going;        /* and its row */
+static LONG seen;        /* what eta-send had carried out when it was asked for the status that is looked at */
+static int lost;         /* so many songs in a row had no file */
+static struct { int from; double at; } stepped = { 0, -9 };   /* Next went to eta-send: from this place in its queue, and when. A status from before doesn't count */
 static double stopped_at = -9, stop_until;
 static bool awaited;   /* a song was asked for, and no status since says what became of it */
-static bool ours, heard;   /* what plays is from `queue`; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
+static bool ours, heard;   /* what plays is from the queue that eta-send got from here; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
 static struct { char *path; double at, saved; } place;   /* the last song that played, how far it was, and how far on the disk: Play goes on there */
 static int loading;
-static listening heard_log;   /* the listening log */
-static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
 static bool holding, ticking, over_pill, tag_on;
 static float down_x, down_y;
@@ -55,7 +60,7 @@ double now_s(void)
     QueryPerformanceCounter(&t);
     return (double)t.QuadPart / (double)f.QuadPart;
 }
-static double unix_s(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (double)((ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7 - 11644473600.0; }
+double unix_s(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (double)((ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7 - 11644473600.0; }
 void redraw(void) { InvalidateRect(win, NULL, FALSE); small_redraw(); }
 void go_on(void) { if (!ticking) { ticking = true; SetTimer(win, 1, 15, NULL); } }
 
@@ -115,7 +120,7 @@ ink wash(void)
 {
     static glide g;
     double found = 0.72;
-    if (now_row < 0 || !art || cover_hue(tracks[now_row]->path, tracks[now_row]->changed, &found)) hue = found > 1 ? 0.72 : found;   /* not read yet: the colour stays */
+    if (!now_song || !art || cover_hue(now_song->path, now_song->changed, &found)) hue = found > 1 ? 0.72 : found;   /* not read yet: the colour stays */
     return glide_to(&g, hsv(hue < 0 ? 0 : hue, hue < 0 ? 0 : dark ? 0.75 : 0.34, dark ? 0.31 : 0.92), 0, 1);
 }
 ink calm(float turn)
@@ -181,18 +186,24 @@ int menu(HWND h, const wchar_t *const *items, const int *ids, int n)
 }
 void message(const wchar_t *text) { MessageBoxW(win, text, L"ETA", MB_OK | MB_ICONWARNING); }
 
-/* ---- the playlist ---- */
+/* ---- the list ---- */
 
-static void save(void)   /* %LOCALAPPDATA%\ETA\playlist.txt, one path a line, UTF-8 */
+/* %LOCALAPPDATA%\ETA\mix.txt. playlist.txt beside it is the playlist of 2.8 and before: it stays, unread, for whoever goes back to that. */
+void list_changed(void)
 {
     wchar_t p[LONG_PATH], q[LONG_PATH];
-    FILE *f = _wfopen(app_file(L"playlist.new", q), L"wb");
+    FILE *f = _wfopen(app_file(L"mix.new", q), L"wb");
+    redraw();
     if (!f) return;
-    bool ok = true;
-    for (int i = 0; i < ntracks; i++) ok &= fprintf(f, "%s\r\n", tracks[i]->path) > 0;
-    if (!fclose(f) && ok) MoveFileExW(q, app_file(L"playlist.txt", p), MOVEFILE_REPLACE_EXISTING);
+    bool ok = list_save(&mix_list, f);
+    if (!fclose(f) && ok) MoveFileExW(q, app_file(L"mix.txt", p), MOVEFILE_REPLACE_EXISTING);
 }
-
+static void list_open_saved(void)
+{
+    wchar_t p[LONG_PATH];
+    FILE *f = _wfopen(app_file(L"mix.txt", p), L"rb");
+    if (f) { list_load(&mix_list, f); fclose(f); }
+}
 static song *unread(const char *path)   /* until its tags are read: what its name says */
 {
     tags t;
@@ -202,31 +213,12 @@ static song *unread(const char *path)   /* until its tags are read: what its nam
     eta_tags_free(&t);
     return s;
 }
-static void put(song *s)   /* takes it over */
-{
-    if (ntracks == cap_tracks) {
-        int cap = cap_tracks ? 2 * cap_tracks : 256;
-        song **t = realloc(tracks, (size_t)cap * sizeof *t);
-        if (t) tracks = t;
-        bool *p = realloc(picked, (size_t)cap * sizeof *p);
-        if (p) picked = p;
-        if (!t || !p) { song_drop(s); return; }
-        cap_tracks = cap;
-    }
-    picked[ntracks] = false;
-    tracks[ntracks++] = s;
-}
-static void load(void)
-{
-    wchar_t p[LONG_PATH];
-    char l[3 * LONG_PATH];
-    FILE *f = _wfopen(app_file(L"playlist.txt", p), L"rb");
-    if (!f) return;
-    while (fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (l[0] && is_music(l)) put(unread(l)); }
-    fclose(f);
-}
-static int place_row(void) { for (int i = 0; place.path && i < ntracks; i++) if (!strcmp(tracks[i]->path, place.path)) return i; return -1; }
-const song *last_song(void) { int i = place_row(); return i < 0 ? NULL : tracks[i]; }
+static void keep_last(song *s) { if (s != last_song) { song_drop(last_song); last_song = song_ref(s); } }
+const song *shown_song(void) { return playing ? now_song : last_song; }
+int playing_id(void) { return awaited || on_its_way() ? mix_list.now : now_id; }   /* the one that was asked for shows at once */
+bool mix_picked(void) { int i = list_row(&mix_list, playing_id()); return i >= 0 && mix_list.rows[i].from == FROM_MIX; }
+view *main_view(void) { return &V; }
+
 static void save_place(void)   /* %LOCALAPPDATA%\ETA\last.txt: seconds, a tab and the path, UTF-8. player.ini would lose names in other alphabets */
 {
     wchar_t p[LONG_PATH], q[LONG_PATH];
@@ -236,13 +228,19 @@ static void save_place(void)   /* %LOCALAPPDATA%\ETA\last.txt: seconds, a tab an
     if (!fclose(f) && ok) MoveFileExW(q, app_file(L"last.txt", p), MOVEFILE_REPLACE_EXISTING);
     place.saved = place.at;
 }
-static void load_place(void)
+static void load_place(void)   /* and the song itself, as the list has it, or read anew */
 {
     wchar_t p[LONG_PATH];
     char l[3 * LONG_PATH + 40], *t;
     FILE *f = _wfopen(app_file(L"last.txt", p), L"rb");
     if (!f) return;
-    if (fgets(l, sizeof l, f) && (t = strchr(l, '\t'))) { t[strcspn(t, "\r\n")] = 0; place.path = _strdup(t + 1); place.at = place.saved = strtod(l, NULL); stopped_row = place_row(); }
+    if (fgets(l, sizeof l, f) && (t = strchr(l, '\t'))) {
+        t[strcspn(t, "\r\n")] = 0;
+        place.path = _strdup(t + 1); place.at = place.saved = strtod(l, NULL);
+        int at_ = list_at(&mix_list);
+        for (int i = at_; i >= 0 && i >= at_ - 1 && !last_song; i--) if (!strcmp(mix_list.rows[i].s->path, t + 1)) { keep_last(mix_list.rows[i].s); mix_list.now = mix_list.rows[i].id; }   /* the one before: it ended before the next song had begun */
+        if (!last_song) last_song = unread(t + 1);   /* its tags come once the window is there */
+    }
     fclose(f);
 }
 static void keep_place(const char *path, double at_)
@@ -253,96 +251,161 @@ static void keep_place(const char *path, double at_)
     if (place_due(same, place.at, place.saved)) save_place();
 }
 static void on_player(const char *j);
-static void list_changed(void) { if (!playing && !awaited) on_player(NULL); redraw(); }   /* the last song, which shows while nothing plays, may have come or gone, or have its name and length now */
-void add_songs(song *const *s, int n)
-{
-    for (int i = 0; i < n; i++) put(song_ref(s[i]));
-    save();
-    list_changed();
-}
-bool on_playlist(const song *s) { for (int i = 0; i < ntracks; i++) if (!strcmp(tracks[i]->path, s->path)) return true; return false; }
+static void pause_song(bool on, const char *cmd);
 
-/* Takes rows off. The song that plays goes on: the rows of eta-send's queue are counted anew. */
-static void remove_rows(bool (*gone)(int row, const void *arg), const void *arg)
-{
-    int n = 0, *to = malloc((size_t)(ntracks + 1) * sizeof *to);
-    if (!to) return;
-    for (int i = 0; i < ntracks; i++) {
-        if (gone(i, arg)) { to[i] = -1; song_drop(tracks[i]); continue; }
-        to[i] = n; picked[n] = false; tracks[n++] = tracks[i];
-    }
-    for (int i = 0; i < nqueue; i++) if (queue[i] >= 0) queue[i] = to[queue[i]];
-    if (now_row >= 0) now_row = to[now_row];
-    if (stopped_row >= 0) stopped_row = to[stopped_row];
-    free(to);
-    bool some = n < ntracks;
-    ntracks = n;
-    anchor_row = -1;
-    if (some) save();
-    list_changed();
-}
-static bool gone_picked(int r, const void *arg) { (void)arg; return picked[r]; }
-static bool gone_folder(int r, const void *arg) { return path_inside(tracks[r]->path, arg); }
-
-void play_row(int row)
-{
-    if (row < 0 || row >= ntracks) return;
-    if (row == now_row && playing && !awaited && ours && heard) { if (paused) run("play resume"); return; }   /* it plays already. Previous starts it again */
-    if (!playable(tracks[row])) {
-        wchar_t f[80];
-        char l[60];
-        eta_sound_label(tracks[row]->f, l, sizeof l);
-        message(F(L"%ls: %ls", W(tracks[row]->title), tracks[row]->f.channels && tracks[row]->f.channels != 2 ? L"not stereo" : wide(l[0] ? l : "can't be read", f, N(f))));
-        return;
-    }
-    stopped_row = row;   /* Play means it, also after the warning */
-    if (!out_may_start()) return;
-    const char *p[200];
-    int n = 0, start = 0;
-    for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
-    nqueue = n;
-    awaited = true; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
-    decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
-    play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
-}
-static void near_queue(int at_)   /* what plays and what comes next: their keys are heard while music plays */
+static void near_queue(void)   /* what plays and what comes next: their keys are heard while music plays */
 {
     static char id[NEAR_MOST][2300];
     const char *p[NEAR_MOST];
     int n = 0;
-    for (int i = at_ < 0 ? 0 : at_; i < nqueue && n < NEAR_MOST; i++) {
-        if (queue[i] < 0) continue;
-        album_id(tracks[queue[i]], id[n], sizeof id[n]);
+    for (int i = list_at(&mix_list); i >= 0 && i < mix_list.n && n < NEAR_MOST; i++) {
+        album_id(mix_list.rows[i].s, id[n], sizeof id[n]);
         if (!n || strcmp(id[n], id[n - 1])) { p[n] = id[n]; n++; }
     }
     library_near(IN_QUEUE, p, n);
 }
-/* An album from the library, in the format that song is in: it joins the end of the playlist, unless it is there already, and plays. */
+static void decode_near(int row)   /* the song before, this one and the next three stay decoded */
+{
+    const char *p[5];
+    int n = 0;
+    for (int i = row > 0 ? row - 1 : 0; i < mix_list.n && n < 5; i++) if (playable(mix_list.rows[i].s)) p[n++] = mix_list.rows[i].s->path;
+    decode_want(p, n);
+}
+
+static bool passing;   /* if the file of the song on its way is gone, the next one plays */
+/* Gives eta-send this row, with what list_batch says. */
+static void go(int row, double from, bool passes)
+{
+    static const char *p[200];
+    int rows[200], start = 0, id = mix_list.rows[row].id;
+    wanted = id; due = false;   /* Play means it, also after the warning */
+    list_plays(&mix_list, id);
+    list_changed();
+    if (!out_may_start()) return;
+    row = list_row(&mix_list, id);
+    int n = list_batch(&mix_list, row, rows, &start);
+    for (int i = 0; i < n; i++) p[i] = mix_list.rows[rows[i]].s->path;
+    list_gave(&mix_list, rows, n);
+    awaited = true; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
+    decode_near(row);
+    going = id; passing = passes; stepped.at = -9;
+    turn = play_files(p, n, start, from);
+    near_queue();
+}
+static void say_why_not(const song *s)   /* it can't be played */
+{
+    wchar_t f[80];
+    char l[60];
+    eta_sound_label(s->f, l, sizeof l);
+    message(F(L"%ls: %ls", W(s->title), s->f.channels && s->f.channels != 2 ? L"not stereo" : wide(l[0] ? l : "can't be read", f, N(f))));
+}
+void play_row(int row)
+{
+    if (row < 0 || row >= mix_list.n) return;
+    const song *s = mix_list.rows[row].s;
+    int id = mix_list.rows[row].id;
+    if (on_its_way() && id == mix_list.now) { if (on_hold(false)) pause_song(false, "play resume"); return; }   /* it is on its way */
+    if (id == now_id && playing && !awaited && ours && heard) { due = false; if (paused) run("play resume"); return; }   /* it plays already. Previous starts it again */
+    if (!playable(s)) { say_why_not(s); return; }
+    go(row, place.path && !strcmp(place.path, s->path) ? place.at : 0, false);
+    mix_more();
+}
+void play_songs(song *const *s, int n, int from, source kind)
+{
+    if (from < 0 || from >= n) return;
+    int at_ = list_stands(&mix_list, s, n);
+    if (at_ >= 0) { play_row(at_ + from); return; }
+    if (!playable(s[from])) { say_why_not(s[from]); return; }
+    int row = list_choose(&mix_list, s, n, from, kind);
+    list_changed();
+    play_row(row);
+}
+/* An album from the library, in the format that song is in. */
 void play_album(const album *a, int song_)
 {
-    int from, n;
-    album_version(a, song_, &from, &n);
-    song *const *s = a->songs + from;
-    n -= from;
-    for (int i = 0; i + n <= ntracks; i++) {
-        int k = 0;
-        while (k < n && !strcmp(tracks[i + k]->path, s[k]->path)) k++;
-        if (k == n) { play_row(i + song_ - from); return; }
-    }
-    int at_ = ntracks;
-    add_songs(s, n);
-    play_row(at_ + song_ - from);
+    int from, to;
+    album_version(a, song_, &from, &to);
+    play_songs(a->songs + from, to - from, song_ - from, FROM_ALBUM);
 }
-static int first_picked(void) { for (int i = 0; i < ntracks; i++) if (picked[i]) return i; return -1; }
+
+/* The list's next song. */
+typedef enum { ENDED, SKIPPED, NEITHER } leaving;   /* the one before was heard to its end; Next was pressed; something else */
+static void next_song(leaving how)
+{
+    if (how == SKIPPED && due) return;   /* it was pressed before */
+    int at_ = list_at(&mix_list), r = list_following(&mix_list);
+    bool chosen = at_ >= 0 && mix_list.rows[at_].from == FROM_MIX && how != NEITHER, skipped = how == SKIPPED && (awaited || on_its_way() || outcome_skips(position, duration));
+    double played = awaited || on_its_way() ? 0 : position;
+    song *s = chosen ? song_ref(mix_list.rows[at_].s) : NULL;
+    mood by = chosen ? mix_list.rows[at_].by : SHUFFLE;
+    if (r >= 0) go(r, 0, true); else due = true;   /* what plays goes on until there is one */
+    if (chosen) { mix_left(s, by, skipped, played); song_drop(s); } else mix_more();
+}
+void songs_came(void)
+{
+    if (!due) return;
+    due = false;
+    int r = list_following(&mix_list);
+    if (r >= 0) go(r, 0, true);
+}
+/* Only Next is a skip. If eta-send has the next song, it goes on to it without a gap; that shows at once, so that another Next goes on from there. */
+void play_next(void)
+{
+    bool coming = awaited || on_its_way();
+    int i = 0;
+    if (coming || (playing && now_id && now_id == mix_list.now && !list_led(&mix_list))) { next_song(SKIPPED); return; }
+    run_move("play next");
+    while (i < mix_list.ngiven && mix_list.given[i] != now_id) i++;
+    if (!playing || !now_id || i + 1 >= mix_list.ngiven) return;
+    stepped.from = i; stepped.at = now_s();
+    now_id = mix_list.given[i + 1];
+    list_plays(&mix_list, now_id);
+    keep_last(mix_list.rows[list_row(&mix_list, now_id)].s);
+    now_song = last_song;
+    position = 0;
+    list_changed();
+}
+void play_prev(void) { stepped.at = -9; run_move("play prev"); }
+/* The song never made a sound: eta-send passed over it, as over any that can't be played there. So does the list, if it was Mix's choice, but not for ever. */
+static void skip_silent(void)
+{
+    int at_ = list_at(&mix_list);
+    if (at_ < 0 || mix_list.rows[at_].from != FROM_MIX || silent >= 5 || list_following(&mix_list) < 0) return;
+    silent++;
+    next_song(NEITHER);
+}
+static bool is_going(const mix_row *r, const void *arg) { (void)arg; return r->id == going; }
+static void gone(LONG n, int what)   /* the file of the song on its way isn't there */
+{
+    if (!still_so(n)) return;
+    bool held = on_hold(false);
+    int row = list_row(&mix_list, going);
+    awaited = false; mix_list.ngiven = 0;
+    if (row < 0) return;
+    if (!passing || what == DRIVE_AWAY || ++lost > 5) {   /* Mix keeps its songs: the drive may come back */
+        lost = 0; wanted = going;
+        on_player(NULL);
+        message(F(L"%ls can't be reached. Connect the disk it is on, then press Play again.", W(mix_list.rows[row].s->title)));
+        return;
+    }
+    list_plays(&mix_list, going);   /* a late status may have gone back to the song before */
+    list_lose(&mix_list, is_going, NULL);
+    list_changed();
+    next_song(NEITHER);
+    if (held && on_its_way()) { hold_song(true); paused = true; }   /* Pause was for whatever comes */
+}
+static bool in_folder_(const mix_row *r, const void *arg) { return path_inside(r->s->path, arg); }
+
 /* The Stop button is there while a song is loaded, playing or paused, or on its way. It also stays between two queues: the bar must not jump. */
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
-bool can_stop(void) { return playing || awaited || now_s() < stop_until; }
+bool can_stop(void) { return playing || awaited || due || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
 void stop_music(void)
 {
     if (!can_stop()) return;   /* it ended while the button was held down */
-    if (now_row >= 0 && !awaited) stopped_row = now_row;   /* else the song that was about to play */
-    awaited = false;
+    if (awaited || on_its_way()) wanted = mix_list.now; else wanted = 0;   /* the song that was about to play, or the last one */
+    awaited = due = false;
+    mix_list.ngiven = 0;
     stopped_at = now_s(); stop_until = 0;
     run("play stop");
     save_place();
@@ -365,43 +428,44 @@ static void pause_song(bool on, const char *cmd)
 void play_pause(void)
 {
     if (playing) { pause_song(!paused, "play toggle"); return; }
-    int r = stopped_row >= 0 || browsing ? stopped_row : first_picked();
-    for (int i = 0; r < 0 && i < ntracks; i++) if (playable(tracks[i])) r = i;
-    if (r >= 0) play_row(r);
+    int r = list_row(&mix_list, wanted);
+    if (r < 0 && last_song) {
+        r = list_at(&mix_list);
+        if (r < 0 || strcmp(mix_list.rows[r].s->path, last_song->path)) { r = list_choose(&mix_list, &last_song, 1, 0, PICKED); list_changed(); }   /* of an earlier version, say */
+    }
+    if (r < 0) r = list_following(&mix_list);
+    if (r >= 0) play_row(r); else { due = true; mix_more(); }
 }
 void show_artist(const char *name) { if (covers_artist(name)) { browsing = true; set_setting(L"library", 1); redraw(); } }
 static void browse(bool on) { browsing = on; set_setting(L"library", on); V.focus_id = 0; search_open(false); redraw(); }
+/* To where the song in the play bar came from: its album, or Mix. */
+static void to_origin(void)
+{
+    const song *s = shown_song();
+    int i = list_row(&mix_list, playing ? now_id : mix_list.now);
+    if (!s) return;
+    if ((i < 0 || strcmp(mix_list.rows[i].s->path, s->path) || mix_list.rows[i].from == FROM_ALBUM) && covers_has_playing()) { browse(true); covers_show_playing(); }
+    else { browse(false); mix_to_playing(); }
+}
 void to_covers(void) { int id = V.ring ? V.focus_id : 0; covers_open(NULL); browse(true); V.focus_id = id; }   /* the keyboard stays where it is in the bar */
 
-static void added_here(added *a)
+static void added_here(added *a)   /* songs play right away, and folders join the library, where Mix can choose from them later. Mix stays as it is */
 {
-    char id[2300] = "", other[2300];
-    int albums = 0;
     loading--;
-    for (int i = 0; i < a->n && albums < 2; i++) { album_id(a->s[i], other, sizeof other); if (!albums || strcmp(id, other)) { albums++; strcpy(id, other); } }
-    if (!a->n) message(a->folders ? L"ETA Player found no music it can play in this folder." : L"ETA Player can't play this file.");
-    else if (a->dropped == ON_PLAYLIST && a->folders) {   /* the songs join it as they were dropped; then the folders that have any join the library, in the background */
-        add_songs(a->s, a->n);
-        for (int i = 0; i < a->ndirs; i++) for (int k = 0; k < a->n; k++) if (path_inside(a->s[k]->path, a->dirs[i])) { library_add(a->dirs[i]); break; }
-    } else if (a->dropped && a->folders) {   /* folders join the library: one album shows there, several are a playlist too */
+    if (a->ndirs) {
+        const char *name = strrchr(a->dirs[0], '\\');
         for (int i = 0; i < a->ndirs; i++) library_add(a->dirs[i]);
-        if (albums == 1 && !a->files) { covers_open(id); browse(true); } else { add_songs(a->s, a->n); browse(false); }
-    } else { add_songs(a->s, a->n); if (a->dropped) browse(false); }
+        mix_told(a->ndirs == 1 ? F(L"%.150ls joins your library. ETA can choose from it once it is read.", W(name && name[1] ? name + 1 : a->dirs[0])) : F(L"%d folders join your library. ETA can choose from them once they are read.", a->ndirs));
+    } else if (!a->n) message(a->folders ? L"ETA Player found no music it can play in this folder." : L"ETA Player can't play this file.");
+    if (a->n) play_songs(a->s, a->n, 0, PICKED);
     added_free(a);
     redraw();
 }
-static void read_here(added *a, bool last)
+static void read_here(song *s)   /* the last song's tags */
 {
-    int r = 0;
-    for (int i = 0; i < a->n; i++) {
-        while (r < ntracks && strcmp(tracks[r]->path, a->s[i]->path)) r++;
-        if (r == ntracks) { r = 0; continue; }   /* taken off meanwhile */
-        song_drop(tracks[r]);
-        tracks[r++] = song_ref(a->s[i]);
-    }
-    if (last) loading--;
-    added_free(a);
-    list_changed();
+    if (last_song && !strcmp(last_song->path, s->path) && !now_song) { keep_last(s); if (!playing && !awaited) on_player(NULL); }
+    song_drop(s);
+    redraw();
 }
 
 int pick_paths(int what, char ***out)
@@ -434,7 +498,7 @@ static void add(bool folders)
 {
     char **p = NULL;
     int n = pick_paths(folders, &p);
-    if (n) { loading++; add_paths(p, n, folders ? ON_PLAYLIST : 0); redraw(); } else free(p);
+    if (n) { loading++; add_paths(p, n); redraw(); } else free(p);
 }
 static void dropped(HDROP d)
 {
@@ -446,7 +510,7 @@ static void dropped(HDROP d)
     DragFinish(d);
     SetForegroundWindow(win);
     if (k == 1 && rx_file(p[0])) { free(p[0]); k = 0; }
-    if (k) { loading++; add_paths(p, k, browsing ? ON_LIBRARY : ON_PLAYLIST); } else free(p);
+    if (k) { loading++; add_paths(p, k); } else free(p);
 }
 
 /* ---- what plays ---- */
@@ -454,25 +518,28 @@ static void dropped(HDROP d)
 static void on_player(const char *j)
 {
     static double was_at, was_long;
-    static int was_index = -1;
-    static bool was_playing;
+    static int was_index = -1, was_id;
+    static bool was_playing, was_there;
     static skip skipped;
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
-    if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
+    if (j && (on_its_way() || (awaited && seen < turn))) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
         if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = on_hold(!strcmp(jraw(pl, "state", k, sizeof k), "paused")); }
         return;
     }
+    if (j && now_s() - stepped.at < 2 && pl[0] == '{' && (int)jnum_or(pl, "index", -1) == stepped.from) return;   /* from before Next */
+    bool waited = awaited;
     awaited = false;
     playing = pl[0] == '{' && !stopping();
-    int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1;   /* 0-based on Linux and Windows */
+    int idx = playing ? (int)jnum_or(pl, "index", -1) : -1, row = -1, id = idx >= 0 && idx < mix_list.ngiven ? mix_list.given[idx] : 0;   /* 0-based on Linux and Windows */
     jraw(pl, "track", t, sizeof t);
-    ours = idx >= 0 && idx < nqueue && (queue[idx] < 0 || !t[0] || plays_as(tracks[queue[idx]]->path, t));
-    if (ours) row = queue[idx];
-    else if (playing) {   /* it played on while ETA Player was closed, or another program such as eta-tui plays: by the file's name */
+    row = list_row(&mix_list, id);
+    ours = id && (row < 0 || !t[0] || plays_as(mix_list.rows[row].s->path, t));
+    if (playing && !ours) {   /* it played on while ETA Player was closed, or another program such as eta-tui plays: by the file's name */
         int many = 0;   /* 01.flac may be in several albums: then it isn't known */
-        for (int i = 0; t[0] && i < ntracks; i++) if (plays_as(tracks[i]->path, t) && (!many || strcmp(tracks[i]->path, tracks[row]->path))) { row = i; many++; }
+        row = -1;
+        for (int i = 0; t[0] && i < mix_list.n; i++) if (plays_as(mix_list.rows[i].s->path, t) && (!many || strcmp(mix_list.rows[i].s->path, mix_list.rows[row].s->path))) { row = i; many++; }
         if (many > 1) row = -1;
     }
     jraw(pl, "state", k, sizeof k);
@@ -480,23 +547,19 @@ static void on_player(const char *j)
     paused = pausing || !strcmp(k, "paused");
     bool runs = playing && !paused && strcmp(k, "loading");
     heard = paused || out_here || !strcmp(jraw(j, "state", t, sizeof t), "STREAMING");
-    if (row != now_row && row >= 0 && ours) {   /* decoded songs: what is kept moves along */
-        const char *p[5];
-        int n = 0;
-        for (int i = idx > 0 ? idx - 1 : 0; i < nqueue && n < 5; i++) if (queue[i] >= 0) p[n++] = tracks[queue[i]]->path;
-        decode_want(p, n);
-        near_queue(idx);
+    now_id = row >= 0 ? mix_list.rows[row].id : 0;
+    if (row >= 0) {
+        keep_last(mix_list.rows[row].s);
+        if (now_id != mix_list.now) { list_plays(&mix_list, now_id); list_changed(); }
+        if (now_id != was_id && ours) { decode_near(list_row(&mix_list, now_id)); near_queue(); }   /* decoded songs: what is kept moves along */
+        was_id = now_id;
     }
-    if (!playing && now_row >= 0) {
-        if (j && queue_over(was_playing, 0, was_at, was_long)) { place.at = 0; save_place(); }   /* it played to its end, in any queue: 0. Before the next row starts, which may be the same file */
-        if (stopped_row < 0) stopped_row = now_row;   /* the bar goes on showing this song: Play means it */
-    }
-    now_row = row;
-    int shown = playing ? row : place_row();   /* while nothing plays the last song shows, and where it goes on */
-    const song *s = shown >= 0 ? tracks[shown] : NULL;
+    now_song = row >= 0 ? last_song : NULL;
+    if (j && !playing && was_there && queue_over(was_playing, 0, was_at, was_long)) { place.at = 0; save_place(); }   /* it played to its end, in any queue: 0. Before the next row starts, which may be the same file */
+    const song *s = playing ? now_song : last_song;   /* while nothing plays the last song shows, and where it goes on */
     position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
-    if (row >= 0 && strcmp(k, "loading")) keep_place(tracks[row]->path, position);
-    if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
+    if (now_song && strcmp(k, "loading")) keep_place(now_song->path, position);
+    if (runs && position > 0) { wanted = 0; silent = lost = 0; }   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : s ? s->seconds : 0;
     if (held >= 0 && !holding && now_s() > held_until) held = -1;
     if (s) wide(s->title, now_title, N(now_title)); else if (playing) jstr(pl, "track", now_title, N(now_title)); else wcscpy(now_title, L"Not Playing");
@@ -520,12 +583,14 @@ static void on_player(const char *j)
     else if (dsd > 0 && !jbool(pl, "bit_perfect")) swprintf(now_quality, N(now_quality), L"DSD%g \u00b7 Converted to PCM, %d-bit / %g kHz", dsd / 44100, atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);   /* for a DAC that takes no such DSD */
     else if (dsd > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 DSD%g \u00b7 %ls", dsd / 44100, jbool(pl, "dop") ? L"DoP" : L"native DSD");
     else if (playing && rate > 0) swprintf(now_quality, N(now_quality), L"Bit-perfect \u00b7 %d-bit / %g kHz", atoi(jraw(pl, "format", k, sizeof k) + strcspn(k, "0123456789")), rate / 1000);
-    /* eta-send gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than eta-send takes. */
-    int last = nqueue ? queue[nqueue - 1] : -1;
-    if (j && !playing && last >= 0 && queue_over(was_playing, was_index, was_at, was_long))
-        for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
+    /* eta-send has only songs that can't change any more. When they are over, the list's next one starts. */
+    bool over = j && !playing && was_index >= 0 && queue_over(was_playing, was_index, was_at, was_long), mute = j && !playing && !over && ((waited && turn_ok(turn)) || (was_index >= 0 && was_at <= 0 && was_there));
+    bool last = ours && idx == mix_list.ngiven - 1;
+    poll_often(runs && last && duration > 0 && duration - position < 2);
     if (runs && heard && s && position > 0) listening_hear(&heard_log, s, position, duration, unix_s()); else listening_rest(&heard_log);   /* at 0 nothing was heard yet: a song that goes on where it was is there until it has been wound */
-    was_at = position; was_long = duration; was_index = ours ? idx : -1; was_playing = runs;
+    was_at = position; was_long = duration; was_index = ours ? idx : -1; was_playing = runs; was_there = playing && !paused;
+    if (j && !playing && !over && !stopping() && now_s() - stepped.at < 3) { stepped.at = -9; next_song(NEITHER); }   /* the queue was over already when Next came */
+    else if (over) { next_song(ENDED); stop_stays(3); } else if (mute && !stopping()) skip_silent();
     keys_tell();
 }
 
@@ -554,112 +619,6 @@ void seek_drag(int phase, box b, float x)
 
 /* ---- drawing ---- */
 
-static float header(view *v, float y, const song *t)
-{
-    float x = 28, h = art ? 262 : 206;
-    bool one = true;
-    for (int i = 0; one && i < ntracks; i++) one = strcmp(tracks[i]->album, t->album) || !strcmp(tracks[i]->artist, t->artist);
-    spot_add(v, at(0, y, v->w, h), P_TOP, 0, ROLE_AREA, L"");
-    if (art) {
-        shadow(v, at(28, y + 16, 230, 230), 0, 14, 8, 0.35f);
-        cover_box(v, t->path, t->changed, at(28, y + 16, 230, 230));
-        spot_add(v, at(28, y + 16, 230, 230), P_NOTHING, 0, ROLE_AREA, L"");
-        x += 262;
-    }
-    float w = v->w - x - 28;
-    const wchar_t *name = W(t->album[0] ? t->album : t->title), *who = one ? W(t->artist) : L"Various Artists";
-    float th = para(NULL, 0, 0, w, name, 28, BOLD, LEFT, art ? 2 : 1, fg(1)), all = th + 4 + (who[0] ? 34 : 0) + 22 + 20 + 36, q = y + (h - all) / 2;
-    para(v, x, q, w, name, 28, BOLD, LEFT, art ? 2 : 1, fg(1));
-    q += th + 4;
-    if (who[0]) {
-        float ww = fminf(text_width(who, 22, REGULAR), w);
-        spot *s = spot_add(v, at(x, q, ww, 32), P_ARTIST, 0, ROLE_BUTTON, who);
-        wcscpy(s->tip, L"Show only this artist in the library");
-        text(v, at(x, q, w, 32), who, 22, REGULAR, LEFT, fg(is_hot(v, P_ARTIST, 0) ? 0.7f : 1));
-        q += 34;
-    }
-    char l[60];
-    eta_sound_label(t->f, l, sizeof l);
-    text(v, at(x, q, w, 20), W(l), 13, SEMIBOLD, LEFT, fg(0.6f));
-    q += 42;
-    bool on = playing && !paused;
-    box b = at(x, q, 130, 36);
-    spot_add(v, b, P_TOP_PLAY, 0, ROLE_BUTTON, on ? L"Pause" : L"Play");
-    round_box(v, b, 18, fg(is_hot(v, P_TOP_PLAY, 0) ? 0.85f : 1));
-    ink back = dark ? grey(0, 1) : grey(1, 1);
-    icon(v, b.x + 36, b.y + 18, on ? 0xE769 : 0xF5B0, 15, back);
-    text(v, at(b.x + 54, b.y, 70, 36), on ? L"Pause" : L"Play", 16, SEMIBOLD, LEFT, back);
-    b = at(x + 142, q, 36, 36);
-    round_box(v, b, 18, fg(0.12f));
-    click_button(v, b, P_ADD, 1, L"Add files or folders");
-    icon(v, b.x + 18, b.y + 18, 0xE710, 15, fg(1));
-    return h;
-}
-
-static void row(view *v, int i, box b, bool mixed)
-{
-    const song *t = tracks[i];
-    bool now = i == now_row, can = playable(t);
-    wchar_t len[16];
-    char q[40];
-    if (t->seconds > 0) mmss(t->seconds, len); else len[0] = 0;
-    spot *s = spot_add(v, b, P_ROW, i, ROLE_ROW, F(L"%ls%ls%ls%ls%ls", W(t->title), t->artist[0] ? L", " : L"", W(t->artist), now ? L", " : L"", now ? paused ? L"paused" : L"playing" : L""));
-    s->on = picked[i];
-    bool hot = is_hot(v, P_ROW, i) || is_hot(v, P_ROW_MORE, i);
-    if (picked[i] || hot) round_box(v, at(b.x - 14, b.y + 1, b.w + 28, b.h - 2), 8, fg(picked[i] ? 0.16f : 0.06f));
-    else if (i) fill(v, at(b.x + 40, b.y, b.w - 40, 1), fg(0.08f));
-    float x = b.x, r = b.x + b.w;
-    if (now) icon(v, x + 13, b.y + b.h / 2, paused ? 0xE769 : 0xE767, 15, fg(1)); else text(v, at(x - 6, b.y, 32, b.h), F(L"%d", i + 1), 14, REGULAR, RIGHT, fg(0.55f));
-    x += 40;
-    if (mixed && art) { cover_box(v, t->path, t->changed, at(x, b.y + (b.h - 40) / 2, 40, 40)); x += 54; }
-    r -= 26;
-    if (hot || picked[i]) { if (click_button(v, at(r, b.y + b.h / 2 - 14, 28, 28), P_ROW_MORE, i, L"More")) {} icon(v, r + 14, b.y + b.h / 2, 0xE712, 14, fg(0.8f)); }
-    r -= 66;
-    text(v, at(r, b.y, 58, b.h), len, 14, REGULAR, RIGHT, fg(0.6f));
-    r -= 106;
-    eta_sound_quality(t->f, q, sizeof q);
-    text(v, at(r, b.y, 98, b.h), t->f.kind[0] && !can ? L"can't play" : W(q), 14, REGULAR, LEFT, fg(can ? 0.6f : 0.4f));
-    if (mixed) { float w = fminf(190, (r - x) * 0.4f); r -= w + 14; text(v, at(r, b.y, w, b.h), W(t->album), 14, REGULAR, LEFT, fg(0.6f)); }
-    if (mixed && t->artist[0]) {
-        text(v, at(x, b.y + b.h / 2 - 20, r - x - 14, 20), W(t->title), 14, now ? SEMIBOLD : REGULAR, LEFT, fg(can ? 1 : 0.5f));
-        text(v, at(x, b.y + b.h / 2, r - x - 14, 18), W(t->artist), 13, REGULAR, LEFT, fg(0.6f));
-    } else text(v, at(x, b.y, r - x - 14, b.h), W(t->title), 14, now ? SEMIBOLD : REGULAR, LEFT, fg(can ? 1 : 0.5f));
-}
-
-static bool several_albums(void) { for (int i = 1; i < ntracks; i++) if (strcmp(tracks[i]->album, tracks[0]->album)) return true; return false; }
-static float row_height(void) { return several_albums() ? 52 : 42; }
-
-static void playlist(view *v, box b)
-{
-    if (!ntracks) {
-        float y = b.y + (b.h - BELOW) / 2 - 90;
-        if (loading) { text(v, at(0, y + 60, v->w, 30), L"Loading playlist\u2026", 16, REGULAR, CENTRE, fg(0.6f)); return; }
-        icon(v, v->w / 2, y + 24, 0xEC4F, 44, fg(0.5f));
-        text(v, at(0, y + 62, v->w, 34), L"Drop music here", 22, BOLD, CENTRE, fg(1));
-        para(v, v->w / 2 - 260, y + 100, 520, L"Add songs or whole folders. ETA Player plays FLAC, Apple Lossless, WAV, AIFF, MP3, AAC and WMA. DSF and DFF are in beta.", 14, REGULAR, CENTRE, 4, fg(0.6f));
-        box a = at(v->w / 2 - 75, y + 176, 150, 34);
-        spot_add(v, a, P_ADD, 1, ROLE_BUTTON, L"Add Music\u2026");
-        round_box(v, a, 17, fg(is_hot(v, P_ADD, 1) ? 0.2f : 0.12f));
-        text(v, a, L"Add Music\u2026", 14, SEMIBOLD, CENTRE, fg(1));
-        return;
-    }
-    bool mixed = several_albums();
-    float rh = row_height(), top = art ? 262 : 206;
-    double sum = 0;
-    tall = top + rh * (float)ntracks + 52 + BELOW;
-    clip_push(v, b);
-    scroll = fminf(fmaxf(scroll, 0), fmaxf(tall - b.h, 0));
-    float y = b.y - scroll;
-    if (y + top > b.y) header(v, y, tracks[now_row >= 0 ? now_row : 0]);
-    y += top;
-    int from = (int)fmaxf((b.y - y) / rh, 0);
-    for (int i = from; i < ntracks && y + rh * (float)i < b.y + b.h; i++) row(v, i, at(28, y + rh * (float)i, v->w - 56, rh), mixed);
-    for (int i = 0; i < ntracks; i++) sum += tracks[i]->seconds;
-    text(v, at(28, y + rh * (float)ntracks + 10, v->w - 56, 30), F(L"%d song%ls, %d minutes", ntracks, ntracks == 1 ? L"" : L"s", (int)(sum / 60)), 14, REGULAR, LEFT, fg(0.6f));
-    scroll_bar(v, at(v->w - 14, b.y, 14, b.h - BELOW), &scroll, tall - BELOW, P_SCROLL);
-    clip_pop(v);
-}
-
 static void capsule(view *v)   /* it grows to the right when Stop comes, and is in the middle then: the other buttons stay where they are */
 {
     static glide_x grown;
@@ -679,10 +638,10 @@ static void capsule(view *v)   /* it grows to the right when Stop comes, and is 
         icon(v, x + 123 + g / 2, m, 0xE71A, 16, fg(g / 40));
     }
     x += 134 + g;
-    const song *s = now_row >= 0 ? tracks[now_row] : NULL;
+    const song *s = shown_song();
     if (art) {
         spot *q = spot_add(v, at(x, m - 20, 40, 40), P_COVER, 0, ROLE_BUTTON, L"Small Player");
-        wcscpy(q->tip, L"Small player");
+        wcscpy(q->tip, L"Click for the small player. Double-click for where this song plays from");
         cover_box(v, s ? s->path : NULL, s ? s->changed : 0, at(x, m - 20, 40, 40));
         x += 58;
     }
@@ -736,27 +695,27 @@ static void bar(view *v)
 {
     spot_add(v, at(0, 0, v->w, BAR), P_BAR, 0, ROLE_AREA, L"");
     round_box(v, at(16, 9, 170, 34), 17, fg(0.09f));
-    segment(v, at(19, 12, 82, 28), P_LIST, L"Playlist", !browsing);
+    segment(v, at(19, 12, 82, 28), P_MIX, L"Mix", !browsing);
     segment(v, at(101, 12, 82, 28), P_LIBRARY, browsing && covers_album() ? L"Album" : L"Library", browsing);
     float x = pill_right() - PILL - 12;
     float ends = x;
-    int ids[] = { P_MORE, P_ADD, P_SOUND };
-    float places[3] = { 0 };
-    for (int i = 0; i < 3; i++) if (ids[i] != P_ADD || !browsing) places[i] = x -= 38;
+    int ids[] = { P_MORE, P_SOUND, ID_MIX };   /* ID_MIX: the rings, in every mode */
+    float places[3];
+    for (int i = 0; i < 3; i++) places[i] = x -= 38;
     search_right = x - 2;
     float edge = fminf(198 + ORDERS_WIDE, x - 46), l = search_place(search_right, edge);
     round_box(v, at(l, 8, ends - l, 36), 18, fg(0.09f));   /* one glass for all of them; the open field grows in it */
     for (int i = 0; i < 3; i++) {
-        if (ids[i] == P_ADD && browsing) continue;
         box b = at(places[i], 8, 36, 36);
         if (ids[i] == P_SOUND) {
             bool on = sound_on();
             click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
             wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn %ls", on ? L"every effect off" : L"crossfeed and what you chose before on"));
             dsp_sine(v, b.x + 18, 26, on, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
-        } else {
-            click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
-            icon(v, b.x + 18, 26, ids[i] == P_ADD ? 0xE710 : 0xE712, 17, fg(1));
+        } else if (ids[i] == ID_MIX) mix_bar_rings(v, b);
+        else {
+            click_button(v, b, P_MORE, 0, browsing ? L"More: music folders and settings" : L"More");
+            icon(v, b.x + 18, 26, 0xE712, 17, fg(1));
         }
     }
     if (l >= edge) covers_order(v, 198, 9, x - 46);   /* the open field needs its place in a narrow window */
@@ -785,7 +744,7 @@ static void paint(void)
     caption();
     if (!view_begin(v, browsing ? covers_floor() : wash())) return;
     box in = at(0, BAR, v->w, v->h_ - BAR);
-    if (browsing) covers_draw(v, in, BELOW); else playlist(v, in);
+    if (browsing) covers_draw(v, in, BELOW); else mix_page(v, in, BELOW);
     bar(v);
     capsule(v);
     if (tag_on && !panel_open && panel_room() <= 0) panel_tag(v, v->w - 12, BAR);
@@ -827,11 +786,11 @@ static void show_tray(bool on)   /* without the icon nothing can keep running be
     set_setting(L"tray", on);
     if (on) tray(NIM_ADD, NULL, NULL); else if (tray_wanted()) set_tray(false); else tray(NIM_DELETE, NULL, NULL);
 }
-const song *now_song(void) { int i = awaited ? stopped_row : playing ? now_row : place_row(); return i >= 0 && i < ntracks ? tracks[i] : NULL; }
+const song *asked_song(void) { int i = awaited || on_its_way() ? list_row(&mix_list, playing_id()) : -1; return i < 0 ? shown_song() : mix_list.rows[i].s; }
 int up_next(const song **out, int most)
 {
     int n = 0;
-    for (int i = awaited ? stopped_row : playing ? now_row : -1; i >= 0 && n < most && ++i < ntracks;) if (playable(tracks[i])) out[n++] = tracks[i];
+    for (int i = playing || awaited ? list_row(&mix_list, playing_id()) : -1; i >= 0 && n < most && ++i < mix_list.n;) if (playable(mix_list.rows[i].s)) out[n++] = mix_list.rows[i].s;
     return n;
 }
 bool log_numbers(const song *s, int *plays, double *today)
@@ -885,6 +844,7 @@ static void log_open(void)   /* %LOCALAPPDATA%\ETA\listening.jsonl */
     char p[3 * LONG_PATH];
     listening_open(&heard_log, utf8(app_file(L"listening.jsonl", w), p, sizeof p), setting(L"listeningLogPaused", 0));
 }
+void log_pause(bool on) { listening_pause(&heard_log, on); set_setting(L"listeningLogPaused", on); redraw(); }
 static void log_clear(void)
 {
     if (MessageBoxW(win, L"This deletes the list of songs you played, which is only on this PC. Your music stays as it is.\n\nClear the listening log?", L"Listening Log", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
@@ -893,7 +853,7 @@ static void log_clear(void)
 /* The three dots, as on the Mac: over the library they start with its folders. What the Mac has in its menu bar comes last. */
 static void more(void)
 {
-    enum { ADD = 1, CHANGED, AGAIN, ART, SMALL, FEED, LOG_PAUSE, LOG_CLEAR, SHOW, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 20, MOST = 30, AWAY = 10 };
+    enum { ADD = 1, CHANGED, AGAIN, MUSIC, REFRESH, ORIGIN, ART, SMALL, FEED, LOG_PAUSE, LOG_CLEAR, SHOW, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 30, MOST = 30, AWAY = 10 };
     static wchar_t doing[200], away[AWAY][300], names[MOST][300];   /* copies: the library goes on while the menu is open */
     const wchar_t *t[80];
     int ids[80], k = 0, n = lib ? lib->nfolders : 0, gone = lib ? lib->nmissing : 0;
@@ -917,6 +877,7 @@ static void more(void)
         }
         if (tidy_there()) { PUT(L"Tidy Up Library (Beta)\u2026", ID_TIDY); PUT(NULL, 0); }
     }
+    PUT(L"Add Music\u2026", MUSIC); PUT(L"Refresh Mix", list_renews(&mix_list) || !mix_list.n ? 0 : REFRESH); PUT(L"Go to Where This Plays From", shown_song() ? ORIGIN : 0); PUT(NULL, 0);
     PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"DSP\u2026", FEED); PUT(NULL, 0);
     PUT(L"Listening Log", HEADING); PUT(L"Pause", heard_log.paused ? -LOG_PAUSE : LOG_PAUSE); PUT(L"Clear\u2026", LOG_CLEAR); PUT(NULL, 0);
     PUT(L"Show in Notification Area", tray_there() ? -SHOW : SHOW); PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
@@ -935,78 +896,53 @@ static void more(void)
     case CHANGED: library_look(LOOK_CHANGED); break;
     case AGAIN: library_look(LOOK_EVERYTHING); break;
     case ID_TIDY: tidy_show(); break;
+    case MUSIC: add_menu(); break;
+    case REFRESH: mix_refresh(); break;
+    case ORIGIN: to_origin(); break;
     case ART: art = !art; set_setting(L"art", art); redraw(); break;
     case SMALL: small_show(true); break;
     case FEED: crossfeed(); break;
-    case LOG_PAUSE: listening_pause(&heard_log, !heard_log.paused); set_setting(L"listeningLogPaused", heard_log.paused); break;
+    case LOG_PAUSE: log_pause(!heard_log.paused); break;
     case LOG_CLEAR: log_clear(); break;
     case SHOW: show_tray(!tray_there()); break;
     case KEEP: set_tray(!kept); break;
     case UPDATES: update_check(); break;
     case UNINSTALL: uninstall(); break;
     case EXIT: leave(); break;
-    default: if (r >= FOLDER && lib && r - FOLDER < lib->nfolders) { char *f = _strdup(lib->folders[r - FOLDER]); if (f) { library_remove(f); remove_rows(gone_folder, f); free(f); } }
+    default: if (r >= FOLDER && lib && r - FOLDER < lib->nfolders) { char *f = _strdup(lib->folders[r - FOLDER]); if (f) { library_remove(f); if (list_lose(&mix_list, in_folder_, f)) list_changed(); free(f); } }
     }
 }
-static void add_menu(void)
+void add_menu(void)
 {
     const wchar_t *const t[] = { L"Add Files\u2026\tCtrl+O", L"Add Folder\u2026" };
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r) add(r == 2);
 }
-static void pick_row(int i)
-{
-    bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
-    if (i < 0 || i >= ntracks) return;
-    key_row = i;
-    if (stopped_row >= 0) stopped_row = i;
-    if (shift && anchor_row >= 0) { int a = anchor_row < i ? anchor_row : i, z = anchor_row < i ? i : anchor_row; for (int k = 0; k < ntracks; k++) picked[k] = k >= a && k <= z; }
-    else if (ctrl) { picked[i] = !picked[i]; anchor_row = i; }
-    else { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; }
-    redraw();
-}
-static void row_menu(int i)
-{
-    if (i < 0 || i >= ntracks) return;
-    key_row = anchor_row = i;
-    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; if (stopped_row >= 0) stopped_row = i; redraw(); }
-    const wchar_t *const t[] = { L"Play", L"Remove from Playlist\tDel" };
-    int r = menu(win, t, (const int[]){ 1, 2 }, 2);
-    if (r == 1) play_row(i); else if (r == 2) remove_rows(gone_picked, NULL);
-}
-
 void press_id(view *v, int id, int arg, bool again)
 {
+    if (id >= ID_MIX) { mix_press(id, arg, again); return; }
     if (id >= ID_TIDY) { tidy_press(id, arg); return; }
     if (id >= ID_SMALL) { small_press(id); return; }
     if (id >= ID_PANEL) { panel_click(v, id, arg); return; }
     if (id >= ID_COVERS) { covers_click(v, id, arg, again); return; }
     switch (id) {
-    case P_LIST: browse(false); break;
-    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from the playlist closes nothing */
+    case P_MIX: browse(false); break;
+    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from Mix closes nothing */
     case P_SEARCH: search_open(!finding); break;
-    case P_ADD: add_menu(); break;
     case P_SOUND:   /* the window waits a moment for the second click, so that a double-click doesn't make it flash */
         if (again) { KillTimer(win, 5); sound_switch(); } else if (V.ring) crossfeed(); else SetTimer(win, 5, 250, NULL);
         break;
     case P_MORE: more(); break;
     case P_PILL: panel_show(true); break;
-    case P_PREV: run("play prev"); break;
-    case P_PLAY: case P_TOP_PLAY: play_pause(); break;
-    case P_NEXT: run("play next"); break;
+    case P_PREV: play_prev(); break;
+    case P_PLAY: play_pause(); break;
+    case P_NEXT: play_next(); break;
     case P_STOP: stop_music(); break;
-    case P_COVER: small_show(true); break;
+    case P_COVER:   /* waits for the second click, as DSP does */
+        if (again) { KillTimer(win, 7); to_origin(); } else if (V.ring) small_show(true); else SetTimer(win, 7, 250, NULL);
+        break;
     case P_ALBUM: if (covers_has_playing()) { browse(true); covers_show_playing(); if (V.ring) { V.focus_id = P_ALBUM; V.focus_arg = 0; } } break;   /* the keyboard stays there: another Enter would play the album from its start */
-    case P_ROW: if (again) play_row(arg); break;
-    case P_ROW_MORE: row_menu(arg); break;
-    case P_ARTIST: if (ntracks) {
-        const song *t = tracks[now_row >= 0 ? now_row : 0];
-        bool one = true;
-        for (int i = 0; one && i < ntracks; i++) one = strcmp(tracks[i]->album, t->album) || !strcmp(tracks[i]->artist, t->artist);
-        show_artist(one ? t->artist : "Various Artists");
-    }
-    break;
-    case P_TOP: case P_BAR: if (browsing || ntracks) to_covers(); break;
+    case P_BAR: to_covers(); break;
     }
 }
 
@@ -1016,7 +952,7 @@ static void drag(view *v, int phase, float x, float y)
     int id = v->down_id, arg = v->down_arg;
     spot *s = find(v, id, arg);
     if (id == P_SEEK && s) seek_drag(phase, s->b, x);
-    else if (id == P_SCROLL && s) scroll_drag(s->b, &scroll, tall - BELOW, y);
+    else if (id >= ID_MIX && s) mix_drag(id, s->b, y);
     else if (id >= ID_COVERS && id < ID_PANEL) covers_drag(v, phase, id, arg, down_x, x, y, moved);
     else if (id >= ID_PANEL && id < ID_SMALL) panel_drag(v, phase, id, arg, x);
 }
@@ -1048,9 +984,10 @@ static void mouse(UINT msg, LPARAM lp)
     case WM_LBUTTONDBLCLK: {
         static int first;
         twice = msg == WM_LBUTTONDBLCLK;
-        if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
+        if (!twice) first = id; else if (id != first && (on_bar(id) || id >= ID_MIX)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop, or the top of Mix, after a song */
         if (covers_twice(twice)) id = 0;
-        if (twice && id == P_SOUND) KillTimer(win, 5);   /* also when the second click is held longer than the wait */
+        if (twice && id == P_SOUND) KillTimer(win, 5);
+        if (twice && id == P_COVER) KillTimer(win, 7);   /* also when the second click is held longer than the wait */
         v->ring = false;
         bool in_search = finding && s && search_holds(s->id);
         if (GetFocus() != win && !in_search) SetFocus(win);
@@ -1061,14 +998,12 @@ static void mouse(UINT msg, LPARAM lp)
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
-        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else { key_row = anchor_row = arg; if (stopped_row >= 0) stopped_row = arg; } }
-        else if (id) drag(v, PRESS, x, y);
+        if (id) drag(v, PRESS, x, y);
         redraw();
         break;
     }
     case WM_RBUTTONUP:
-        if (id == P_ROW || id == P_ROW_MORE) row_menu(arg);
-        else if (id >= ID_PANEL && id < ID_SMALL) panel_drag(v, PRESS + 10, id, arg, x);   /* 10: the right button */
+        if (id >= ID_PANEL && id < ID_SMALL) panel_drag(v, PRESS + 10, id, arg, x);   /* 10: the right button */
         break;
     case WM_MOUSEMOVE: {
         if (v->down_id) {
@@ -1095,7 +1030,7 @@ static void mouse(UINT msg, LPARAM lp)
         bool click = v->down_id == was;   /* the covers say when it was a drag */
         v->down_id = 0;
         ReleaseCapture();
-        bool slides = was == P_SEEK || was == P_SCROLL;
+        bool slides = was == P_SEEK || mix_slides(was);
         if (click && id == was && arg == a && !slides && !(shut && covers_beside(id)) && (twice || !covers_only_twice(id))) press_id(v, id, arg, twice);
         redraw();
         break;
@@ -1134,17 +1069,6 @@ bool tab_key(view *v, WPARAM key)
     return false;
 }
 
-static void to_row(int i)
-{
-    if (!ntracks) return;
-    i = i < 0 ? 0 : i >= ntracks ? ntracks - 1 : i;
-    int anchor = anchor_row;
-    pick_row(i);
-    if (GetKeyState(VK_SHIFT) < 0 && anchor >= 0) anchor_row = anchor;
-    float y = (art ? 262 : 206) + row_height() * (float)i, see = V.h_ - BAR - BELOW;
-    if (y < scroll) scroll = y; else if (y + row_height() > scroll + see) scroll = y + row_height() - see;
-    V.focus_id = P_ROW; V.focus_arg = i; V.ring = false;
-}
 static bool key(WPARAM k)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
@@ -1159,21 +1083,7 @@ static bool key(WPARAM k)
     if (tab_key(&V, k)) return true;
     if (k == VK_SPACE) { play_pause(); return true; }
     if (browsing) return covers_key(k);
-    int page = (int)((V.h_ - BAR - BELOW) / row_height());
-    if (anchor_row < 0) key_row = -1;
-    switch (k) {
-    case VK_DOWN: to_row(key_row = key_row + 1 < ntracks ? key_row + 1 : ntracks - 1); return true;
-    case VK_UP: to_row(key_row = key_row > 0 ? key_row - 1 : 0); return true;
-    case VK_NEXT: to_row(key_row = key_row + page < ntracks ? key_row + page : ntracks - 1); return true;
-    case VK_PRIOR: to_row(key_row = key_row > page ? key_row - page : 0); return true;
-    case VK_HOME: to_row(key_row = 0); scroll = 0; return true;
-    case VK_END: to_row(key_row = ntracks - 1); return true;
-    case VK_RETURN: play_row(first_picked()); return true;
-    case VK_DELETE: remove_rows(gone_picked, NULL); return true;
-    case VK_APPS: row_menu(first_picked()); return true;
-    case 'A': if (ctrl) { for (int i = 0; i < ntracks; i++) picked[i] = true; redraw(); return true; }
-    }
-    return false;
+    return mix_key(k, V.h_ - BAR - BELOW);
 }
 
 /* ---- the window ---- */
@@ -1221,7 +1131,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SIZE: redraw(); return 0;
     case WM_GETMINMAXINFO: {
         int d = (int)GetDpiForWindow(h);
-        if (d) ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ MulDiv(1000, d, 96), MulDiv(600, d, 96) };
+        if (d) ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){ MulDiv(1040, d, 96), MulDiv(600, d, 96) };
         return 0;
     }
     case WM_DPICHANGED: {
@@ -1238,6 +1148,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == 5 && !pane_open()) crossfeed();
         if (wp == 3) covers_wheel(-1, -1, 0);   /* the wheel came to rest */
         if (wp == 4) redraw();   /* Stop may go */
+        if (wp == 6) redraw();   /* what became of a drop was said long enough */
+        if (wp == 7 && !pane_open()) small_show(true);
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE: case WM_RBUTTONUP: mouse(msg, lp); return 0;
     case WM_CAPTURECHANGED: if ((HWND)lp != h && V.down_id) { V.down_id = 0; covers_lost(); seek_free(); } return 0;
@@ -1249,7 +1161,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_MOUSEHWHEEL) d = -d;
         if (panel_wheel(x, y, d)) return 0;
         if (browsing || finding) { if (covers_wheel(x, y, d) || browsing) return 0; }
-        if (msg == WM_MOUSEWHEEL) { scroll -= d * 90; redraw(); }
+        if (msg == WM_MOUSEWHEEL) mix_wheel(d);
         return 0;
     }
     case WM_KEYDOWN:
@@ -1268,23 +1180,28 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return (LRESULT)b;
     }
     case WM_GETOBJECT: { LRESULT r = access_object(&V, wp, lp); if (r) return r; break; }
-    case WM_APP_PRESS: { const spot *s = find(&V, (int)wp, (int)lp); press_id(&V, (int)wp, (int)lp, s && s->role == ROLE_ROW); return 0; }   /* a screen reader */
-    case WM_APP_STATUS: on_status((char *)lp); free((char *)lp); return 0;
+    case WM_APP_PRESS: { const spot *s = find(&V, (int)wp, (int)lp); press_id(&V, (int)wp, (int)lp, (s && s->role == ROLE_ROW && wp < ID_MIX) || mix_twice((int)wp)); return 0; }   /* a screen reader */
+    case WM_APP_STATUS: seen = (LONG)wp; on_status((char *)lp); free((char *)lp); return 0;
     case WM_APP_PEERS: panel_peers((char *)lp); free((char *)lp); redraw(); return 0;
     case WM_APP_ERROR: message((wchar_t *)lp); free((wchar_t *)lp); return 0;
     case WM_APP_COVER: redraw(); if (tidy_win) InvalidateRect(tidy_win, NULL, FALSE); keys_tell(); return 0;
-    case WM_APP_READ: read_here((added *)lp, wp); return 0;
+    case WM_APP_READ: read_here((song *)lp); return 0;
     case WM_APP_ADDED: added_here((added *)lp); return 0;
-    case WM_APP_SHELF: covers_news((news *)lp); redraw(); return 0;
+    case WM_APP_SHELF: covers_news((news *)lp); mix_library_came(); redraw(); return 0;
     case WM_APP_DOING: covers_doing((wchar_t *)lp); redraw(); return 0;
+    case WM_APP_MIX: mix_came((void *)lp); redraw(); return 0;
+    case WM_APP_NUMBERS: mix_numbers_came((void *)lp); redraw(); return 0;
+    case WM_APP_GONE: gone((LONG)wp, (int)lp); redraw(); return 0;
     case WM_APP_RELEASE: update_answer(lp); redraw(); return 0;
     case WM_APP_OUTS: if (!pane_open()) panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
     case WM_APP_RATES: if (!pane_open()) panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:
-        if (lp && (!*(char *)lp || (out_here && still_so((LONG)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
+        if (lp && (!*(char *)lp || (out_here && still_so((LONG)(DWORD)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
             static double told;
             wchar_t t[600];
             double at_ = jnum_or((char *)lp, "trouble_at", 0);
+            seen = (LONG)(wp >> 32);
+            if (!*(char *)lp) due = false;   /* nothing starts by itself on another output, which may be much louder */
             on_player(*(char *)lp ? (char *)lp : NULL);
             panel_here((char *)lp);
             redraw();
@@ -1295,7 +1212,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_NETS: if (pane_open()) free((char *)lp); else panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
-        if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
+        if (wp == 6) play_next(); else if (wp == 7) play_prev(); else if (wp == 2) stop_music();
         else if (wp == 0 && paused) pause_song(false, "play resume"); else if (wp == 1 && !paused) pause_song(true, "play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
@@ -1355,10 +1272,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     sort_by = (order)setting(L"order", BY_TEMPO);
     if (sort_by < BY_COLOUR || sort_by > BY_DATE) sort_by = BY_TEMPO;
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
-    load();
-    load_place();
-    if (last_song() && library_kept()) browsing = true;   /* as on the Mac: it opens with the covers, at the last song's album */
     log_open();
+    list_open_saved();
+    load_place();
+    if (last_song && library_kept()) browsing = true;   /* as on the Mac: it opens with the covers, at the last song's album */
+    mix_start();
     out_start();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);
@@ -1374,7 +1292,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     keys_start();
     library_start(editions);
     poll_start();
-    if (ntracks) { loading++; read_list(tracks, ntracks); }
+    if (last_song && !last_song->changed) read_later(last_song->path);
     MSG m;
     while (GetMessageW(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     return 0;

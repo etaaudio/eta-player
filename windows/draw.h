@@ -123,6 +123,7 @@ void picture_free(picture *p);
 bool picture_look(const uint8_t *file, size_t n, uint8_t px[24 * 24 * 4]);   /* shrunk, for eta_look; for a thread */
 void picture_fit(const picture *p, float *w, float *h);          /* half of its width and height, the larger one 0.5 */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
+void draw_round(view *v, picture *p, float x, float y, float r);   /* cut to a circle */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
 lean leaning_box(float x, float y, float size, float tilt, float w, float h);   /* its middle at x, y; tilt: how far it is turned; w, h: half of its width and height, for a size of 1 */

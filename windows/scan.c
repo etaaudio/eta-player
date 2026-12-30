@@ -88,11 +88,11 @@ song *read_song(const char *path, double changed)
     return s;
 }
 
-/* ---- files for the playlist ---- */
+/* ---- files to play, and folders for the library ---- */
 
 void added_free(added *a) { for (int i = 0; i < a->n; i++) song_drop(a->s[i]); for (int i = 0; i < a->ndirs; i++) free(a->dirs[i]); free(a->s); free(a->dirs); free(a); }
 
-typedef struct { char **p; int n, dropped; } paths;
+typedef struct { char **p; int n; } paths;
 static DWORD WINAPI add_thread(void *arg)
 {
     paths *j = arg;
@@ -100,12 +100,17 @@ static DWORD WINAPI add_thread(void *arg)
     files all = { 0 };
     wchar_t w[LONG_PATH];
     if (!a || !(a->dirs = calloc((size_t)j->n + 1, sizeof(char *)))) abort();
-    a->dropped = j->dropped;
     for (int i = 0; i < j->n; i++) {
         DWORD at = GetFileAttributesW(wide(j->p[i], w, N(w)));
-        if (at == INVALID_FILE_ATTRIBUTES) { free(j->p[i]); continue; }
-        if (at & FILE_ATTRIBUTE_DIRECTORY) { a->folders = true; list_folder(&all, w); a->dirs[a->ndirs++] = j->p[i]; continue; }
-        if (is_music(j->p[i])) { a->files = true; put_file(&all, j->p[i], changed_at(j->p[i])); }
+        if (at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY) {
+            files in = { 0 };
+            a->folders = true;
+            list_folder(&in, w);
+            if (in.n) a->dirs[a->ndirs++] = j->p[i]; else free(j->p[i]);
+            files_free(&in);
+            continue;
+        }
+        if (at != INVALID_FILE_ATTRIBUTES && is_music(j->p[i])) put_file(&all, j->p[i], changed_at(j->p[i]));
         free(j->p[i]);
     }
     if (!(a->s = calloc((size_t)all.n + 1, sizeof *a->s))) abort();
@@ -115,37 +120,27 @@ static DWORD WINAPI add_thread(void *arg)
     if (!PostMessageW(win, WM_APP_ADDED, 0, (LPARAM)a)) added_free(a);
     return 0;
 }
-void add_paths(char **p, int n, int dropped)
+void add_paths(char **p, int n)
 {
     paths *j = malloc(sizeof *j);
     if (!j) abort();
-    *j = (paths){ p, n, dropped };
+    *j = (paths){ p, n };
     HANDLE t = CreateThread(NULL, 0, add_thread, j, 0, NULL);
     if (t) CloseHandle(t);
 }
 
-static DWORD WINAPI list_thread(void *arg)
+static DWORD WINAPI read_thread(void *arg)
 {
-    added *all = arg, *a = NULL;
-    ULONGLONG since = GetTickCount64();
-    for (int i = 0; i < all->n; i++) {
-        if (!a) { a = calloc(1, sizeof *a); if (!a || !(a->s = calloc((size_t)(all->n - i), sizeof *a->s))) abort(); a->from = i; }
-        a->s[a->n++] = read_song(all->s[i]->path, changed_at(all->s[i]->path));
-        if (i + 1 < all->n && GetTickCount64() - since < 400) continue;
-        PostMessageW(win, WM_APP_READ, i + 1 == all->n, (LPARAM)a);
-        a = NULL;
-        since = GetTickCount64();
-    }
-    added_free(all);
+    song *s = read_song(arg, changed_at(arg));
+    free(arg);
+    if (!PostMessageW(win, WM_APP_READ, 0, (LPARAM)s)) song_drop(s);
     return 0;
 }
-void read_list(song *const *s, int n)
+void read_later(const char *path)
 {
-    added *a = calloc(1, sizeof *a);
-    if (!a || !(a->s = calloc((size_t)n + 1, sizeof *a->s))) abort();
-    for (int i = 0; i < n; i++) a->s[a->n++] = song_ref(s[i]);
-    HANDLE t = CreateThread(NULL, 0, list_thread, a, 0, NULL);
-    if (t) CloseHandle(t); else added_free(a);
+    char *p = _strdup(path);
+    HANDLE t = p ? CreateThread(NULL, 0, read_thread, p, 0, NULL) : NULL;
+    if (t) CloseHandle(t); else free(p);
 }
 
 /* ---- the library ---- */
@@ -636,12 +631,12 @@ static DWORD WINAPI library(void *arg)
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
         told = j;   /* also when the order came just as the time was over */
-        bool look = due || !told;
+        bool look = due || !told, removed = false;
         while (j) {
             job *n = j->next;
             look |= j->what != 'e';
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
-            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
+            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = removed = true; }
             else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
@@ -649,6 +644,7 @@ static DWORD WINAPI library(void *arg)
             free(j->folder); free(j);
             j = n;
         }
+        if (removed) save();   /* first: Mix asks the add-on, which reads the file, once the window knows */
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
         if (!look) continue;   /* no file is different */
         anew |= what == LOOK_EVERYTHING;

@@ -79,7 +79,7 @@ static bool see(const wchar_t *in, const wchar_t *name, thing *t)
         IAccessible_get_accName(t->a, t->c, &s);
         lstrcpynW(t->name, s ? s : L"", 200);
         SysFreeString(s);
-        if (t->name[0] && !wcsncmp(t->name, name, wcslen(name))) return true;
+        if (t->name[0] && (*name == '=' ? !wcscmp(t->name, name + 1) : !wcsncmp(t->name, name, wcslen(name)))) return true;   /* "=Mix": all of the name, as others begin so */
     }
     IAccessible_Release(t->a);
     return false;
@@ -309,23 +309,23 @@ static bool chosen(const wchar_t *name)
     IAccessible_Release(t.a);
     return v.lVal & STATE_SYSTEM_CHECKED;
 }
-static void orders(void)   /* in the bar over an open album and the playlist too, where a click on one leads to the covers. Only the covers have the slab */
+static void orders(void)   /* in the bar over an open album and Mix too, where a click on one leads to the covers. Only the covers have the slab */
 {
     KEY(VK_RETURN);
     check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "an open album has the orders over it");
     press(MAIN, L"Sort by Genre");
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on one leads from there to the covers in that order");
-    press(MAIN, L"Playlist");
-    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "so has the playlist");
+    press(MAIN, L"=Mix");
+    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "so has Mix");
     press(MAIN, L"Sort by Genre");
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on the order that is chosen already leads to the covers too");
     press(MAIN, L"Sort by Tempo"); UNTIL(chosen(L"Sort by Tempo"));
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    press(MAIN, L"=Mix"); UNTIL(!there(MAIN, SLAB));
     press(MAIN, L"Sort by Tempo");
-    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Tempo"), "from the playlist Tempo stays Tempo");
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Tempo"), "from Mix Tempo stays Tempo");
     press(MAIN, L"Sort by Tempo");
     check(UNTIL(chosen(L"Sort by Key")), "and over the covers another click on it changes it to Key");
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    press(MAIN, L"=Mix"); UNTIL(!there(MAIN, SLAB));
     place(L"Sort by Color", WM_LBUTTONDOWN, 0.5); place(L"Sort by Color", WM_MOUSEMOVE, 1.5); place(L"Sort by Artist", WM_MOUSEMOVE, 0.5); place(L"Sort by Artist", WM_LBUTTONUP, 0.5);
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Artist"), "so does the switch, drawn to another order with the mouse");
     press(MAIN, L"Sort by Color"); UNTIL(chosen(L"Sort by Color"));
@@ -383,6 +383,16 @@ static wchar_t in_middle(double along)   /* '3' for "Album 3", whose cover is in
 }
 static void box_ok(void) { HWND h = box(); if (h) answer(GetDlgCtrlID(FindWindowExW(h, NULL, L"Button", NULL))); }   /* the only button of a box isn't always IDOK */
 static void no_eta(void) { UNTIL(box()); box_ok(); Sleep(500); box_ok(); }   /* a song plays through ETA, which isn't here: the player says so */
+static bool chose(wchar_t n)   /* the song that Mix stands at is that album's. Mix has more songs, any of them */
+{
+    char l[2000], want[40];
+    bool is = false;
+    FILE *f = fopen("ETA\\mix.txt", "rb");
+    snprintf(want, sizeof want, "\\Album %c\\", (char)n);
+    while (f && fgets(l, sizeof l, f)) is |= l[0] == 'N' && l[1] == '\t' && strstr(l, want);
+    if (f) fclose(f);
+    return is;
+}
 static void double_clicks(void)
 {
     wchar_t beside[] = L"Album 0", middle[] = L"Album 0";
@@ -391,23 +401,20 @@ static void double_clicks(void)
     beside[6] = in_middle(0);
     no_eta();
     check(beside[6] != middle[6] && there(MAIN, SLAB), "a double-click on a cover beside the middle brings it there");
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
-    check(UNTIL(there(MAIN, beside)) && !there(MAIN, middle), "and plays its album");
-    press(MAIN, L"Library"); UNTIL(there(MAIN, SLAB)); KEY(VK_HOME); KEY(VK_RIGHT); still();
+    check(UNTIL(chose(beside[6])), "and plays its album");
+    KEY(VK_HOME); KEY(VK_RIGHT); still();
     in_middle(0.5); no_eta();
     check(UNTIL(!there(MAIN, SLAB)), "a double-click on the cover in the middle opens its album");
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, L"Play Album"));
-    check(UNTIL(there(MAIN, middle)), "and plays it");
+    check(UNTIL(chose(middle[6])), "and plays it");
     press(MAIN, L"Sort by Color"); UNTIL(there(MAIN, SLAB));
 }
 static bool begins(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
 #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-static void last_song(void)   /* it was closed with the playlist open, after a song of Album 7 */
+static void last_song(void)   /* it was closed with Mix open, after a song of Album 7 */
 {
-    char list[2 * MAX_PATH + 80], at[MAX_PATH + 60];
+    char at[MAX_PATH + 60];
     PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0);
     if (!check(WaitForSingleObject(it.hProcess, 8000) == WAIT_OBJECT_0, "it closes")) return;
-    snprintf(list, sizeof list, "%s\\Music\\Album 2\\Album 2.wav\r\n%s\\Music\\Album 7\\Album 7.wav\r\n", dir, dir); put("ETA\\playlist.txt", list, strlen(list));
     snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 7\\Album 7.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
     put("ETA\\player.ini", "[player]\nlibrary=0\norder=0\n", 27);
     check(begins() && OPEN && UNTIL(there(MAIN, SLAB)), "it opens with the covers");
@@ -595,7 +602,7 @@ static void covers_step(void)
 }
 static void large_covers(void)
 {
-    char at[MAX_PATH + 60], list[MAX_PATH + 60];
+    char at[MAX_PATH + 60];
     PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(TIDY, NULL));   /* it lies over the covers */
     CreateDirectoryA("Music\\Zebra", NULL); silence("Music\\Zebra\\Zebra.wav"); stripes("Music\\Zebra\\cover.png");
     press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
@@ -604,7 +611,6 @@ static void large_covers(void)
     check(UNTIL(sharp()), "its cover is sharp once the row stands still");
     Sleep(500);
     PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);
-    snprintf(list, sizeof list, "%s\\Music\\Zebra\\Zebra.wav\r\n", dir); put("ETA\\playlist.txt", list, strlen(list));
     snprintf(at, sizeof at, "1.0\t%s\\Music\\Zebra\\Zebra.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
     check(MoveFileA("Music", "Away"), "the disk with the music goes away");
     check(begins() && OPEN && UNTIL(there(MAIN, L"Zebra, ")) && UNTIL(sharp()), "and after a start the cover is still sharp");
@@ -648,10 +654,9 @@ static void notification_area(void)   /* what a click and a right-click on the i
     #define ICON(what) PostMessageW(FindWindowW(MAIN, NULL), WM_APP + 3, 1, what)
     HWND h = FindWindowW(MAIN, NULL), over = NULL;
     RECT r;
-    char log[600], list[2 * MAX_PATH + 80], at[MAX_PATH + 60];
+    char log[600], at[MAX_PATH + 60];
     SYSTEMTIME t;
-    PostMessageW(h, WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);   /* Album 3 played last, and was played twice today; Album 4 comes next */
-    snprintf(list, sizeof list, "%s\\Music\\Album 3\\Album 3.wav\r\n%s\\Music\\Album 4\\Album 4.wav\r\n", dir, dir); put("ETA\\playlist.txt", list, strlen(list));
+    PostMessageW(h, WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);   /* Album 3 played last, and was played today */
     snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 3\\Album 3.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
     GetSystemTime(&t);
     #define PLAY "{\"key\":\"%s\",\"title\":\"Album 3\",\"artist\":\"\",\"album\":\"Album 3\",\"start\":\"%04d-%02d-%02dT%02d:%02d:%02dZ\",\"seconds\":%d}\n"

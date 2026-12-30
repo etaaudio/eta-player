@@ -87,7 +87,7 @@ void keys_tell(void)
     static bool told_art;
     static double at_, since, of;
     if (!controls || !shows) return;
-    const song *s = now_row >= 0 && now_row < ntracks ? tracks[now_row] : NULL;
+    const song *s = now_song;
     int st = !playing ? 0 : paused ? 4 : 3;
     wchar_t what[1000];
     swprintf(what, N(what), L"%.299ls\n%.599ls", now_title, now_more);

@@ -79,6 +79,7 @@ static void test_lines(void)   /* the same lines as the Mac's */
     FILE *f = fopen(file, "wb"); fputs(MAC, f); fclose(f);
     listening l;
     listening_open(&l, file, false);
+    assert(l.nchoices == 1 && l.choices[0].skipped && l.choices[0].seconds == 3 && l.choices[0].time == 1796156190 && !strcmp(l.choices[0].path, "/x"));
     assert(SECS(&l, 61) && !strcmp(l.plays[0].title, "Tide \"9\"") && !strcmp(l.plays[0].album, "A/B") && l.plays[0].start == 1796156130);   /* the last line of a play counts; a choice isn't one */
     song *s = made("D:\\1.flac", "TIDE \"9\"", "BL\xC3\x96MA", "a/B");
     assert(listening_played(&l, s, NULL) == 1);
@@ -86,6 +87,16 @@ static void test_lines(void)   /* the same lines as the Mac's */
     now_ = 1796156130; play_song(&l, s, 0, 31, 200); listening_rest(&l);
     assert(!strcmp(text_of(file), "\n{\"key\":\"bl\xC3\xB6ma\\u001fa/b\\u001ftide \\\"9\\\"\",\"title\":\"TIDE \\\"9\\\"\",\"artist\":\"BL\xC3\x96MA\",\"album\":\"a/B\",\"start\":\"2026-12-01T20:15:30Z\",\"seconds\":30}"
                                   "\n{\"key\":\"bl\xC3\xB6ma\\u001fa/b\\u001ftide \\\"9\\\"\",\"title\":\"TIDE \\\"9\\\"\",\"artist\":\"BL\xC3\x96MA\",\"album\":\"a/B\",\"start\":\"2026-12-01T20:15:30Z\",\"seconds\":31}"));
+    listening_clear(&l);
+    assert(!listening_speaks(&l) && !l.nchoices);
+    int was = l.changes;
+    listening_chose(&l, s, "calm", true, 3.5, 1796156130); listening_chose(&l, s, "shuffle", false, 0, 1796156131);
+    assert(!strcmp(text_of(file), "\n{\"choice\":\"skipped\",\"path\":\"D:\\\\1.flac\",\"title\":\"TIDE \\\"9\\\"\",\"artist\":\"BL\xC3\x96MA\",\"album\":\"a/B\",\"mood\":\"calm\",\"time\":\"2026-12-01T20:15:30Z\",\"seconds\":3.5}"
+                                  "\n{\"choice\":\"heard\",\"path\":\"D:\\\\1.flac\",\"title\":\"TIDE \\\"9\\\"\",\"artist\":\"BL\xC3\x96MA\",\"album\":\"a/B\",\"mood\":\"shuffle\",\"time\":\"2026-12-01T20:15:31Z\"}"));
+    again(&l);
+    assert(l.nchoices == 2 && !l.n && l.choices[0].seconds == 3.5 && !l.choices[1].skipped && listening_speaks(&l) && was >= 0);   /* a choice is no play */
+    listening other; listening_copy(&other, &l); assert(other.nchoices == 2); listening_close(&other);
+    listening_pause(&l, true); listening_chose(&l, s, "calm", false, 0, 1); assert(l.nchoices == 2 && !listening_speaks(&l)); listening_pause(&l, false);
     song_drop(s); listening_clear(&l); listening_close(&l);
     printf("ok   listening log: the Mac's lines\n");
 }
