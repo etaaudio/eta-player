@@ -665,6 +665,22 @@ static void test_release(void)
     printf("ok   library: which release to offer, and its checksum\n");
 }
 
+static void test_folders(void)   /* one song of each, also where a copy stands for them */
+{
+    static const char *const P[] = { "/m/A/2.flac", "/m/A/1.flac", "/m/Copy of A/1.flac", "/m/Copy of A/2.flac", "/m/3.flac", "/away/B/1.flac" };
+    keep k = { 0 };
+    int n = 0;
+    keep_add(&k, "/m");
+    for (size_t i = 0; i < NEL(P); i++) { tags t = { .seconds = 100, .year = 1970 }; eta_tags_from_name(P[i], &t); keep_put(&k, song_new(P[i], 1, &t, false)); eta_tags_free(&t); }
+    song **s = keep_folders(&k, &n);
+    bool a = false, copy = false, top = false;
+    for (int i = 0; i < n; i++) { a |= !strcmp(s[i]->path, P[1]); copy |= !strcmp(s[i]->path, P[2]); top |= !strcmp(s[i]->path, P[4]); song_drop(s[i]); }
+    assert(n == 3 && a && copy && top);
+    free(s);
+    for (size_t i = 0; i < k.songs.cap; i++) if (k.songs.k[i]) song_drop(k.songs.v[i]);
+    map_free(&k.songs); free(k.folders[0]); free(k.folders);
+    printf("ok   library: a song of each folder\n");
+}
 static void test_samples(void)
 {
     char a[SAMPLE_NAME], b[SAMPLE_NAME];
@@ -783,4 +799,4 @@ static void test_names(void)   /* what Album Art searches for: the Mac's album_i
     printf("ok   album art: names from the files and the folder\n");
 }
 
-int main(void) { test_names(); test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+int main(void) { test_names(); test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); test_folders(); }

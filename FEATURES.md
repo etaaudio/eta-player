@@ -79,7 +79,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Plays along with Apple's Music app | yes | no |
 | A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
-| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | yes |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
 | An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |

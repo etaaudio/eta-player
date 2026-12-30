@@ -1,7 +1,7 @@
 /* The library and Tidy Up of the real ETA Player on Windows, in a folder of its own, for what only shows with their windows. It presses what a screen reader finds, and is ETA Meta's
  * stand-in itself: nothing goes to the internet. It waits for what should happen, up to 8 s each. SPDX-License-Identifier: MIT
  *     x86_64-w64-mingw32-gcc -std=gnu11 -Wall -Wextra tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static
- *     tidy_windows_test.exe <eta-player.exe>, while no other ETA Player runs */
+ *     tidy_windows_test.exe <eta-player.exe> [parts, as in PARTS], while no other ETA Player runs */
 #define COBJMACROS
 #include <windows.h>
 #include <winioctl.h>
@@ -525,6 +525,29 @@ static bool sharp(void)   /* the lines on the cover in the middle can be seen: t
     ReleaseDC(h, c);
     return changes > 25;
 }
+static bool is_red(const char *name)   /* the very bytes that song_in puts inside */
+{
+    unsigned char b[200];
+    FILE *f = fopen(name, "rb");
+    size_t n = f ? fread(b, 1, sizeof b, f) : 0;
+    if (f) fclose(f);
+    return n == sizeof RED && !memcmp(b, RED, n);
+}
+static void covers_step(void)
+{
+    static const wchar_t *const OFF[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort" };
+    song_in("Inside", "one"); song_in("Several", "one"); song_in("Several", "two");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    UNTIL(shows("Inside", "one", false) && shows("Several", "two", false)); Sleep(1500);
+    if (!there(TIDY, L"Start")) { press(MAIN, L"More"); press(MENU, L"Tidy Up Library"); }
+    for (int i = 0; i < 5; i++) press(TIDY, OFF[i]);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Save 1 Cover")) && there(TIDY, L"one"), "the Covers step finds a cover that is only inside the songs, where the folder has one album");
+    check(access("Music\\Inside\\cover.png", 0), "it isn't beside them before the user says so");
+    press(TIDY, L"Save 1 Cover"); UNTIL(there(TIDY, L"Start"));
+    check(is_red("Music\\Inside\\cover.png") && access("Music\\Inside\\cover.new", 0) && access("Music\\Several\\cover.png", 0), "and saves it there, as it is, and no other");
+    for (int i = 0; i < 5; i++) press(TIDY, OFF[i]);
+}
 static void large_covers(void)
 {
     char at[MAX_PATH + 60], list[MAX_PATH + 60];
@@ -558,6 +581,8 @@ static void many_files(void)   /* one that hangs holds up only itself: whoever o
     check(UNTIL(total() == was + 2), "and that one once it can be read");
 }
 
+static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "many_files", many_files } };   /* each goes on from what the ones before left */
+
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)
 {
@@ -580,7 +605,11 @@ int main(int argc, char **argv)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!begins()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); large_covers(); many_files(); }
+    if (check(OPEN || OPEN, "the window is there")) for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {   /* the first one always: it makes the library */
+        bool wanted = argc < 3 || !i;
+        for (int k = 2; k < argc; k++) wanted |= !strcmp(argv[k], PARTS[i].name);
+        if (wanted) PARTS[i].run();
+    }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

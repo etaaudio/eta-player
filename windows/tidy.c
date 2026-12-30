@@ -20,8 +20,8 @@ enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies of MP3s to another folder", L"tidyDoubles" },
     { L"Merge", L"Joins albums split over several folders", L"tidyMerge" }, { L"Fix tags", L"Asks MusicBrainz for missing names", L"tidyFix" },
-    { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Asks MusicBrainz for missing covers", L"tidyCovers" } };
-typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick */
+    { L"Sort", L"Puts songs in folders: Artist / Album / Song", L"tidySort" }, { L"Covers", L"Finds missing covers, and puts those inside songs beside them", L"tidyCovers" } };
+typedef struct { int number, songs, under; bool on, doubt; double bytes; wchar_t head[300], sub[600]; char *folder, *song; double changed; uint8_t *pic; size_t size; ID2D1Bitmap *bmp; unsigned target; } item;   /* under: this row says more about row `under` - 1, and has no tick. song: its cover is inside this one already; the engine knows nothing of it */
 enum { MOST_SONGS = 200, MOST_TITLES = 6 };
 typedef struct { int n, nothers; bool guessed; wchar_t artist[150], title[150], others[MOST_TITLES][150]; struct { wchar_t name[200], file[160]; double seconds; } song[MOST_SONGS]; } album_inside;   /* an album's songs, and what to search for. guessed: from names, as its tags don't say. others: more titles it could have */
 typedef struct { char **f; int n; uint8_t *body; size_t size; bool own; double changed; picture *big, *tiny; int w, h; album_inside *inside; } answer;   /* own: from a thread of this window's */
@@ -112,7 +112,7 @@ static void hears(void *with, char **f, int n, const uint8_t *body, size_t size)
 #define ORDER(...) do { if (engine_send(eng, __VA_ARGS__, NULL)) wait_for++; } while (0)
 static void items_free(void)
 {
-    for (int i = 0; i < nitems; i++) { free(items[i].folder); free(items[i].pic); if (items[i].bmp) ID2D1Bitmap_Release(items[i].bmp); }
+    for (int i = 0; i < nitems; i++) { free(items[i].folder); free(items[i].song); free(items[i].pic); if (items[i].bmp) ID2D1Bitmap_Release(items[i].bmp); }
     free(items);
     items = NULL; nitems = 0; scrolled = 0;
 }
@@ -133,8 +133,67 @@ static DWORD WINAPI left(void *process)
     library_look(LOOK_CHANGED);   /* only now the songs are where they stay */
     return 0;
 }
+
+/* The engine's `covers` are only the albums without any cover. Those with one that is only inside the songs are the player's own work, on a thread of its own, which counts as an order. */
+typedef struct { char *song, *title, *artist; double changed; } copy;
+typedef struct { copy *c; int n; bool save; LONG turn; HWND to; } copies;
+static volatile LONG copies_turn;   /* another one: nobody waits for what an earlier thread has to say */
+static volatile LONG copies_off;    /* Stop was pressed */
+static DWORD WINAPI copies_thread(void *arg)
+{
+    copies *c = arg;
+    char turn[12], n[12];
+    int bad = 0;
+    snprintf(turn, sizeof turn, "%ld", c->turn);
+    for (int i = 0; i < c->n && !copies_off && c->turn == copies_turn; i++) {
+        const copy *o = &c->c[i];
+        bool ok = c->save ? cover_copy(o->song) : cover_only_inside(o->song);
+        answer *a = ok ? answer_new((char *[]){ c->save ? "copied" : "copy", turn, o->song, o->title, o->artist }, 5) : NULL;
+        if (a) { a->own = true; a->changed = o->changed; answer_post(c->to, a); }
+        bad += !ok;
+    }
+    snprintf(n, sizeof n, "%d", c->save ? bad : 0);
+    answer *a = answer_new((char *[]){ "copies", turn, n }, 3);
+    if (a) { a->own = true; answer_post(c->to, a); }
+    for (int i = 0; i < c->n; i++) { free(c->c[i].song); free(c->c[i].title); free(c->c[i].artist); }
+    free(c->c); free(c);
+    return 0;
+}
+static copies *copies_new(int most, bool save)
+{
+    copies *c = calloc(1, sizeof *c);
+    if (!c || !(c->c = calloc((size_t)most + 1, sizeof *c->c))) abort();
+    c->save = save; c->turn = copies_turn; c->to = tidy_win;
+    return c;
+}
+static void copies_add(copies *c, const char *song, double changed, const char *title, const char *artist)
+{
+    copy *o = &c->c[c->n++];
+    if (!(o->song = _strdup(song)) || !(o->title = _strdup(title)) || !(o->artist = _strdup(artist))) abort();
+    o->changed = changed;
+}
+static void copies_start(copies *c)
+{
+    InterlockedExchange(&copies_off, 0);
+    wait_for++;
+    HANDLE t = CreateThread(NULL, 0, copies_thread, c, 0, NULL);
+    if (t) CloseHandle(t); else copies_thread(c);
+}
+static void copies_find(void)   /* in the library: the folders that one album has to itself */
+{
+    char f[LONG_PATH * 3];
+    copies *c = copies_new(lib ? lib->neach : 0, false);
+    utf8(folder, f, sizeof f);
+    for (int i = 0; lib && i < lib->neach; i++) {
+        const song *g = lib->each[i];
+        if (path_inside(g->path, f) && cover_alone(g->path)) copies_add(c, g->path, g->changed, g->album, g->album_artist[0] ? g->album_artist : g->artist);
+    }
+    copies_start(c);
+}
 static void engine_stop(void)
 {
+    InterlockedIncrement(&copies_turn);
+    InterlockedIncrement(&copies_turn);
     engine *e = eng;
     eng = NULL;
     HANDLE p = engine_end(e), t = NULL;
@@ -173,7 +232,7 @@ static void finish(const wchar_t *title, const wchar_t *more)
 static bool step_online(int i) { return i == FIX || i == COVERS; }
 static void step_order(void)
 {
-    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); }
+    if (step == UNPACK) ORDER("archives"); else if (step == FIX) ORDER("tags"); else if (step == DOUBLES) ORDER("dupes"); else if (step == MERGE) ORDER("merges"); else if (step == SORT) ORDER(LIST[part]); else { ORDER("covers"); ORDER("search", "musicbrainz"); copies_find(); }
 }
 static void next_step(bool skip)
 {
@@ -287,17 +346,20 @@ static void start(void)
 static void do_it(void)
 {
     char *l = malloc((size_t)nitems * 8 + 1), n[16];
+    copies *c = NULL;
     size_t k = 0;
     int ticked = 0, rows = 0;
     if (!l) return;
     for (int i = 0; i < nitems; i++) rows += !items[i].under;
     wait_for = 0;
     note[0] = 0;
-    for (int i = 0; i < nitems; i++) if (items[i].on && !items[i].under && (step != COVERS || items[i].pic)) {
+    for (int i = 0; i < nitems; i++) if (items[i].on && !items[i].under && (step != COVERS || items[i].pic || items[i].song)) {
         ticked++;
-        if (step == COVERS) { snprintf(n, sizeof n, "%d", items[i].number); ORDER("save", n); }
+        if (items[i].song) { if (!c) c = copies_new(nitems, true); copies_add(c, items[i].song, items[i].changed, "", ""); }
+        else if (step == COVERS) { snprintf(n, sizeof n, "%d", items[i].number); ORDER("save", n); }
         else k += (size_t)sprintf(l + k, "%s%d", k ? "," : "", items[i].number);
     }
+    if (c) copies_start(c);
     if (ticked) {
         if (step == UNPACK) ORDER("unpack", l);
         else if (step == FIX) ORDER("write", l);
@@ -340,7 +402,7 @@ static void ended(char **f, int n)   /* an order did */
     }
     if (!opened) { finish(L"It didn't work", note); return; }
     int m = 0;
-    for (int i = 0; i < nitems; i++) if (step != COVERS || items[i].pic) items[m++] = items[i];   /* covers: those that were found */
+    for (int i = 0; i < nitems; i++) if (step != COVERS || items[i].pic || items[i].song) items[m++] = items[i];   /* covers: those that were found */
     nitems = m;
     if (!m && closed) { swprintf(result[step], N(result[step]), L"%d can't be opened", closed); next_step(false); return; }
     if (!m) { if (!done_n) wcscpy(result[step], missed ? L"Not everything was checked" : L"Nothing to do"); next_step(false); return; }
@@ -1644,6 +1706,24 @@ static void addon_off(const wchar_t *why)   /* it can't be used, and nothing was
     wcscpy(note, L"The live search add-on needs an update.");
     again();
 }
+static void one_saved(void) { swprintf(result[step], N(result[step]), L"%d saved", ++done_n); }
+static void copies_hear(const answer *a)
+{
+    char **f = a->f;
+    if (a->n < 3 || atol(f[1]) != copies_turn || step != COVERS) return;
+    if (!strcmp(f[0], "copied")) one_saved();
+    else if (!strcmp(f[0], "copies")) {
+        int bad = atoi(f[2]);
+        if (bad) { keep_note = true; swprintf(note, N(note), L"%d cover%ls couldn't be saved beside the songs. Is the folder write-protected?", bad, bad == 1 ? L"" : L"s"); }
+        ended((char *[]){ "done", "copies" }, 2);
+    } else if (a->n > 4) {
+        item *i = item_of(-1 - nitems, true);
+        if (!i) return;
+        if (!(i->song = _strdup(f[2]))) abort();
+        i->changed = a->changed;
+        lstrcpynW(i->head, W(f[3]), N(i->head)); lstrcpynW(i->sub, W(f[4]), N(i->sub));
+    }
+}
 static void hear(answer *a)
 {
     char **f = a->f;
@@ -1667,7 +1747,7 @@ static void hear(answer *a)
     if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
     if (page == DATES) dates_hear(a);
     else if (page) art_hear(a);
-    else if (a->own) {}
+    else if (a->own) copies_hear(a);
     else if (!strcmp(f[0], "unfinished")) { finish(L"First, press Undo", L""); lstrcpynW(note, UNFINISHED, N(note)); return; }
     else if (!strcmp(f[0], "at") && n > 3) swprintf(count, N(count), L"%ls%ls of %ls %ls", archive_at, W(f[2]), W(f[3]), !strcmp(f[1], "archives") ? L"archives" : !strcmp(f[1], "files") ? L"files" : !strcmp(f[1], "folders") ? L"folders checked" : !strcmp(f[1], "written") ? L"songs written" : !strcmp(f[1], "songs") ? L"songs read" : !strcmp(f[1], "moved") ? L"files moved" : L"MP3s compared");
     else if (!strcmp(f[0], "looks") && n > 3) swprintf(count, N(count), L"%ls of %ls albums", W(f[2]), W(f[3]));
@@ -1739,7 +1819,7 @@ static void hear(answer *a)
         item *i = item_of(atoi(f[1]), false);
         if (i) { free(i->pic); i->pic = a->body; i->size = a->size; a->body = NULL; if (i->bmp) ID2D1Bitmap_Release(i->bmp); i->bmp = NULL; }
     } else if (!strcmp(f[0], "moved") && n > 1) swprintf(result[step], N(result[step]), L"%d moved", done_n += atoi(f[1]));
-    else if (!strcmp(f[0], "saved")) { if (n > 2) new_cover(f[2]); static int k; k = wcsstr(result[step], L"saved") ? k + 1 : 1; swprintf(result[step], N(result[step]), L"%d saved", k); }
+    else if (!strcmp(f[0], "saved")) { if (n > 2) new_cover(f[2]); one_saved(); }
     else if (!strcmp(f[0], "unmoved") && n > 1) lstrcpynW(note, W(f[1]), N(note));
     else if (!strcmp(f[0], "undone") && n > 1) { if (atoi(f[1])) swprintf(count, N(count), L"%ls files moved back", W(f[1])); else wcscpy(count, L"There was nothing to undo"); }
     else if (!strcmp(f[0], "done") || !strcmp(f[0], "failed")) ended(f, n);
@@ -1950,10 +2030,13 @@ static void key_draw(view *v, box b)
 }
 static void review(view *v, box b)
 {
-    int ticked = 0, files = 0, rows = 0;
+    int ticked = 0, files = 0, rows = 0, inside_ = 0;
     bool pics = step == COVERS;
+    for (int i = 0; i < nitems; i++) inside_ += items[i].song != NULL;
     for (int i = 0; i < nitems; i++) if (items[i].under) continue; else if (rows++, items[i].on) { ticked++; files += items[i].songs; }
-    text(v, at(b.x + 8, b.y, b.w - 130, 24), pics ? F(L"%d cover%ls found. Clear the ones that are wrong.", nitems, nitems == 1 ? L"" : L"s") : step == FIX ? L"This adds only what is missing. It keeps the originals." : step == UNPACK ? L"The music goes to Unsorted/Unpacked. You can sort it next." : step == DOUBLES ? L"You have two copies of these. Nothing is deleted." : step == MERGE ? L"These folders hold parts of one album. Nothing is overwritten." : part == 0 ? L"Each album moves to its artist's folder. Nothing is overwritten." : part == 1 ? L"The albums of these covers are in another folder" : L"These folders have no music. They move to Unsorted.", 14, SEMIBOLD, LEFT, fg(1));
+    const wchar_t *say = pics ? F(L"%d cover%ls found%ls. Clear the ones that are wrong.", nitems, nitems == 1 ? L"" : L"s", inside_ ? F(L", %d of them inside the songs", inside_) : L"") : step == FIX ? L"This adds only what is missing. It keeps the originals." : step == UNPACK ? L"The music goes to Unsorted/Unpacked. You can sort it next." : step == DOUBLES ? L"You have two copies of these. Nothing is deleted." : step == MERGE ? L"These folders hold parts of one album. Nothing is overwritten." : part == 0 ? L"Each album moves to its artist's folder. Nothing is overwritten." : part == 1 ? L"The albums of these covers are in another folder" : L"These folders have no music. They move to Unsorted.";
+    if (text_width(say, 14, SEMIBOLD) < b.w - 130) text(v, at(b.x + 8, b.y, b.w - 130, 24), say, 14, SEMIBOLD, LEFT, fg(1));
+    else para(v, b.x + 8, b.y - 6, b.w - 130, say, 14, SEMIBOLD, LEFT, 2, fg(1));
     button(v, at(b.x + b.w - 108, b.y, 100, 24), T_ALL, ticked == rows ? L"Clear All" : L"Select All", false);
     box l = { b.x, b.y + 32, b.w, b.h - 32 - 44 };
     int across = pics ? (int)fmaxf(1, (l.w - 14) / 132) : 1;
@@ -1977,9 +2060,11 @@ static void review(view *v, box b)
         if (is_hot(v, T_TICK, i)) round_box(v, r, 8, fg(0.07f));
         if (pics) {
             box p = { r.x + 6, r.y + 6, 116, 116 };
-            ID2D1Bitmap *m = bitmap_of(v, t);
+            ID2D1Bitmap *m = t->song ? NULL : bitmap_of(v, t);
+            picture *own = t->song ? cover(t->song, t->changed, false, NULL) : NULL;
             D2D1_RECT_F to = { p.x, p.y, p.x + p.w, p.y + p.h };
             fill(v, p, fg(0.1f));
+            if (own) draw_picture(v, own, p, t->on ? 1 : 0.35f);
             if (m) ID2D1RenderTarget_DrawBitmap(v->t, m, &to, t->on ? 1 : 0.35f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, NULL);
             tick(v, p.x + p.w - 22, p.y + 4, t->on);
             text(v, at(r.x + 6, r.y + 126, 116, 18), t->head, 12, MEDIUM, LEFT, fg(1));
@@ -2474,7 +2559,7 @@ void tidy_press(int id, int arg)
         key_close();
         if (is == IDLE) { d_forget(); quick = false; start(); }
         else if (is == REVIEW) { wcscpy(result[step], L"Skipped"); finish(L"Stopped", L"Earlier changes stay"); }
-        else if (!stopping) { stopping = true; engine_send(eng, "stop", NULL); }
+        else if (!stopping) { stopping = true; InterlockedExchange(&copies_off, 1); engine_send(eng, "stop", NULL); }
         break;
     case T_SWITCH:
         if (arg < 0 || arg >= STEPS || !step_there(arg)) break;

@@ -167,7 +167,7 @@ static bool unsaved;
 static bool anew;     /* everything is to be read again: until a look got through the files and the covers. ponytail: after another order it starts over; a mark at each song if that ever takes too long */
 static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
-void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); for (int i = 0; i < n->nmissing; i++) free(n->missing[i]); free(n->folders); free(n->missing); free(n); }
+void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->neach; i++) song_drop(n->each[i]); free(n->each); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); for (int i = 0; i < n->nmissing; i++) free(n->missing[i]); free(n->folders); free(n->missing); free(n); }
 
 static bool is_gone(const song *s, void *arg) { (void)arg; for (int i = 0; i < ngone; i++) if (path_inside(s->path, gone[i])) return true; return false; }
 static void publish(void)
@@ -176,6 +176,7 @@ static void publish(void)
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
     n->s = shelf_make(&K, as_one, is_gone, NULL);
+    n->each = keep_folders(&K, &n->neach);
     if (ngone && !(n->missing = calloc((size_t)ngone, sizeof(char *)))) abort();
     for (int i = 0; i < ngone; i++) n->missing[n->nmissing++] = _strdup(gone[i]);
     said_missing = ngone;

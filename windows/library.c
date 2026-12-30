@@ -466,6 +466,25 @@ static void fill(album *a, struct block **m)
     free(v); free(g);
 }
 
+static bool in_library(const keep *k, const song *s) { for (int i = 0; i < k->nfolders; i++) if (path_inside(s->path, k->folders[i])) return true; return false; }
+song **keep_folders(const keep *k, int *n)
+{
+    map one = { 0 };
+    char dir[2300];
+    for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i] && in_library(k, k->songs.v[i])) {
+        song *s = k->songs.v[i];
+        snprintf(dir, sizeof dir, "%s", s->path);
+        dir[slash(dir)] = 0;
+        void **v = map_at(&one, dir, true);
+        if (!*v || strcmp(s->path, ((song *)*v)->path) < 0) *v = s;
+    }
+    song **all = malloc((one.n + 1) * sizeof *all);
+    if (!all) abort();
+    *n = 0;
+    for (size_t i = 0; i < one.cap; i++) if (one.k[i]) all[(*n)++] = song_ref(one.v[i]);
+    map_free(&one);
+    return all;
+}
 shelf *shelf_parts(const keep *k)
 {
     shelf *h = calloc(1, sizeof *h);
@@ -475,9 +494,7 @@ shelf *shelf_parts(const keep *k)
     if (!h || !f) abort();
     for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i]) {
         song *s = k->songs.v[i];
-        bool in = false;
-        for (int j = 0; j < k->nfolders && !in; j++) in = path_inside(s->path, k->folders[j]);
-        if (!in) continue;
+        if (!in_library(k, s)) continue;
         char id[2300], dir[1100];
         album_id(s, id, sizeof id);
         int cut = slash(s->path);

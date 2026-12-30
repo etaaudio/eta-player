@@ -66,6 +66,7 @@ typedef struct {
     bool heard;
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
+song **keep_folders(const keep *k, int *n);   /* one song of each folder in the library, also of those whose songs a copy stands for in a shelf: song_drop each, and free it */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
 /* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: when they are is at eta_together in LibraryCore.h.
  * Without `editions`,

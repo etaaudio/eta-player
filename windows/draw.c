@@ -344,6 +344,55 @@ static bool opens(const uint8_t *file, size_t n)
     if (own) CoUninitialize();
     return is;
 }
+uint8_t *cover_inside(const char *song, size_t *n)
+{
+    wchar_t p[LONG_PATH];
+    char ext[12];
+    uint8_t *in = NULL;
+    FILE *f = _wfopen(wide(song, p, N(p)), L"rb");
+    if (!f) return NULL;
+    tags t;
+    eta_tags_read(f, ext_of(song, ext, sizeof ext), true, &t);
+    fclose(f);
+    if (t.npic > 64) { in = t.pic; *n = t.npic; t.pic = NULL; }   /* fewer bytes are no picture */
+    eta_tags_free(&t);
+    return in;
+}
+static bool lacks_cover(const char *song)   /* one that can't be asked for may be there */
+{
+    wchar_t p[LONG_PATH], q[LONG_PATH + 20], *cut = wcsrchr(wide(song, p, N(p)), L'\\');
+    if (!cut) return false;
+    cut[1] = 0;
+    for (size_t i = 0; i < N(COVER_FILES); i++) {
+        swprintf(q, N(q), L"%ls%ls", p, COVER_FILES[i]);
+        if (GetFileAttributesW(q) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+    }
+    return true;
+}
+static uint8_t *cover_to_copy(const char *song, size_t *n)
+{
+    uint8_t *b = cover_alone(song) && lacks_cover(song) ? cover_inside(song, n) : NULL;
+    if (b && ((memcmp(b, "\xFF\xD8\xFF", 3) && memcmp(b, "\x89PNG", 4)) || !opens(b, *n))) { free(b); b = NULL; }
+    return b;
+}
+bool cover_only_inside(const char *song) { size_t n; uint8_t *b = cover_to_copy(song, &n); free(b); return b; }
+bool cover_copy(const char *song)
+{
+    wchar_t p[LONG_PATH], to[LONG_PATH + 20], new_[LONG_PATH + 20];
+    size_t n = 0;
+    uint8_t *b = cover_to_copy(song, &n);
+    if (!b) return false;
+    wide(song, p, N(p));
+    wcsrchr(p, L'\\')[1] = 0;
+    swprintf(to, N(to), L"%lscover.%ls", p, b[0] == 0xFF ? L"jpg" : L"png");
+    swprintf(new_, N(new_), L"%lscover.new", p);
+    HANDLE h = CreateFileW(new_, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD got = 0;
+    bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, b, (DWORD)n, &got, NULL) && got == n && FlushFileBuffers(h);
+    if (h != INVALID_HANDLE_VALUE) { ok = CloseHandle(h) && ok; ok = ok && MoveFileW(new_, to); if (!ok) DeleteFileW(new_); }   /* whole, or not at all; and never over one that is there, even if it came just now */
+    free(b);
+    return ok;
+}
 /* files: false if the scan knows that none of COVER_FILES is there. */
 static uint8_t *cover_of(const char *song, size_t *n, bool files)
 {
@@ -355,14 +404,7 @@ static uint8_t *cover_of(const char *song, size_t *n, bool files)
     wide(song, p, N(p));
     ext_of(song, ext, sizeof ext);
     if (!strcmp(ext, "jpg") || !strcmp(ext, "jpeg") || !strcmp(ext, "png")) return whole_file(p, false, n, &there);   /* no song but a picture: Album Art shows one that isn't chosen yet */
-    FILE *f = _wfopen(p, L"rb");
-    if (f) {
-        tags t;
-        eta_tags_read(f, ext, true, &t);
-        fclose(f);
-        if (t.npic > 64) { in = t.pic; nin = t.npic; t.pic = NULL; }   /* fewer bytes are no picture: go on to the files */
-        eta_tags_free(&t);
-    }
+    in = cover_inside(song, &nin);
     wchar_t *cut = wcsrchr(p, L'\\');
     if (cut) cut[1] = 0;
     /* Before the one inside the song go only cover.jpg and cover.png; where albums share the folder, only a chosen one: the first of the two that is there, or none */

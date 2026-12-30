@@ -154,7 +154,7 @@ void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 
 /* ---- scan.c ---- */
 song *read_song(const char *path, double changed);
 double changed_at(const char *path);
-typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; } news;   /* missing: what can't be read now */   /* WM_APP_SHELF: from the library's thread to the window */
+typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; song **each; int neach; } news;   /* missing: what can't be read now. each: keep_folders */   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
 typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
 void added_free(added *a);
