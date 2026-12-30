@@ -13,7 +13,7 @@ sender:
 
 # ETA Player (app.h says which part is where); what it reads from music files, hears in them, sorts and searches by is the Mac's own (eta-library).
 # Playing on this PC itself (output.c) uses eta-send's own player and decoders.
-PARTS   = player glass stage send decode scan covers panel small system access draw library tidy engine output lossy
+PARTS   = player glass stage send decode scan covers panel small system access draw library tidy engine output lossy json listening mix insights suggest mixpage
 SENDER  = ../eta-sender
 COMMON  = $(SENDER)/eta-protocol/common
 PLAYER  = $(SENDER)/linux/eta-send/player.c $(COMMON)/eta_decode.c $(COMMON)/eta_flac.c $(COMMON)/eta_format.c $(COMMON)/eta_proto.c
