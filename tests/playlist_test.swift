@@ -296,9 +296,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         // Pause while a song is on its way: the last press counts, whenever it comes.
         func comes(_ p: Player, _ s: Slow, _ row: Int, _ state: String, _ what: String) async throws {
             try await pause(0.9)
-            check(s.at == row && s.state == state && p.starting == nil && p.paused == (state == "paused") && p.playing?.id == p.tracks[row].id && p.message == nil, "\(what): \(s.log) \(s.state) \(p.message ?? "")")
+            check(s.at == row && s.state == state && p.starting == nil && p.paused == (state == "paused") && p.plays != p.paused && p.playing?.id == p.tracks[row].id && p.message == nil, "\(what): \(s.log) \(s.state) \(p.message ?? "")")
         }
-        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil)
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); check(p.plays, "a song on its way has a Pause button"); try await pause(0.1); p.playPause(selected: nil); check(!p.plays, "which works")
             try await comes(p, s, 2, "paused", "Pause while the first song loads: it waits at its start"); check(s.pos == 0, "at its start")
             p.playPause(selected: nil); try await comes(p, s, 2, "playing", "until Play") }
         do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil); p.playPause(selected: nil)

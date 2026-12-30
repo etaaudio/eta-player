@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Mac:** Pause works while a song loads, from the window, the menu bar, the media keys and the iPhone remote. The song then waits at its start, or where it was, until you press Play. If another song still plays, that one pauses at once. Before, the press did nothing or paused the old song, and the new one started anyway.
 - **Mac:** a music folder no longer comes back or goes missing after you close the window and open it again while the library is still being read. The window now always shows the same library.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.
 - **Mac and Windows:** Play Mode icons stay sharp. The ones that are not chosen are white in the dark look. The chosen icon keeps its colour and the pill.

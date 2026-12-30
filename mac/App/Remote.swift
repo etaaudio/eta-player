@@ -135,11 +135,11 @@ import SwiftUI
         var n = Now()
         n.music = musicNow
         if pl != nil {
-            n.files = Playing(playing: !p.paused, title: t?.title ?? pl?["track"] as? String ?? "", artist: t?.artist ?? "", album: t?.album ?? "", note: p.pausing ? "Pausing…" : p.quality ?? (pl?["rate"] as? Int == 0 ? "Loading…" : ""),
+            n.files = Playing(playing: p.plays, title: t?.title ?? pl?["track"] as? String ?? "", artist: t?.artist ?? "", album: t?.album ?? "", note: p.pausing ? "Pausing…" : p.quality ?? (pl?["rate"] as? Int == 0 ? "Loading…" : ""),
                               at: pl?["position_s"] as? Double ?? 0, of: pl?["duration_s"] as? Double ?? 0, cover: t.map { "f\($0.id)" } ?? "", song: t?.id.uuidString)
         } else if let t {   // on its way, or the last one, which Play starts where it was
             let row = p.tracks.first { $0.id == t.id } ?? p.tracks.first { $0.url.path == t.url.path }   // after a restart the last song isn't the one in the playlist
-            n.files = Playing(title: t.title, artist: t.artist, album: t.album, note: p.busy ? "Loading…" : p.away ? "Disk not connected" : t.format, at: p.startsAt(t), of: t.seconds, cover: "f\(t.id)", song: row?.id.uuidString)
+            n.files = Playing(playing: p.plays, title: t.title, artist: t.artist, album: t.album, note: p.busy ? "Loading…" : p.away ? "Disk not connected" : t.format, at: p.startsAt(t), of: t.seconds, cover: "f\(t.id)", song: row?.id.uuidString)
         }
         // One plays at a time, also when it was started on the Mac: the one that began last.
         let new = (files: n.files.playing && !was.files, music: n.music.playing && !was.music)
@@ -198,7 +198,7 @@ import SwiftUI
     private func pauseMusic() { queue.async { [music] in music.press(.pause, at: nil) } }
 
     /// A paused file keeps the Mac's own sound out of ETA (etad's source_override), so it stops. The player keeps its place.
-    private func leaveFiles() { if let p, p.player != nil { p.stop() } }
+    private func leaveFiles() { if let p, p.busy { p.stop() } }
 
     private func press(_ k: Press, _ w: Wire<Press>) {
         guard let p else { return }
@@ -231,10 +231,10 @@ import SwiftUI
             Task.detached { Here.shared.setVolume() }
         case (.play, .files):
             pauseMusic()
-            if p.player != nil { p.run("play resume") } else { p.playPause(selected: nil) }
+            if p.busy { p.run("play resume") } else { p.playPause(selected: nil) }
         case (.stop, .files): if p.busy { p.stop() }   // also a song on its way, which has no player yet
+        case (.pause, .files): if p.busy { p.run("play pause") }
         case (_, .files) where p.player == nil: break   // nothing to steer
-        case (.pause, .files): p.run("play pause")
         case (.next, .files): p.run("play next")
         case (.previous, .files): p.run("play prev")
         case (.seek, .files): if let at = k.at, at.isFinite, at >= 0 { p.run("play seek \(at)") }
