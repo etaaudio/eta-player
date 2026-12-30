@@ -15,9 +15,9 @@ import random; random.seed(5)
 out = []
 if few: out = [play(6, 232, minutes=16), end(6, "heard", minutes=12), play(0, 214, minutes=11), end(0, "heard", minutes=8), end(3, "skipped", minutes=7)]
 else:
-    for d in [n for n in range(75, 0, -1) if n in range(1, 6) or n in range(20, 29) or random.random() < 0.55]:
+    for ago in [n for n in range(75, 0, -1) if n in range(1, 6) or n in range(20, 29) or random.random() < 0.55]:
         for k in range(random.randint(2, 9)):
             n = random.choices(range(len(s)), weights=[9 if x["artist"].startswith("Copper") else 5 if x["artist"].startswith("Velvet") else 3 for x in s])[0]; m = 20 + k * 5
-            out += [play(n, L[n], days=d, minutes=m)] + ([end(n, "heard" if random.random() < 0.8 else "skipped", days=d, minutes=m - 4)] if random.random() < 0.6 else [])
+            out += [play(n, L[n], days=ago, minutes=m)] + ([end(n, "heard" if random.random() < 0.8 else "skipped", days=ago, minutes=m - 4)] if random.random() < 0.6 else [])
     out += [play(6, 232, minutes=16), end(6, "heard", minutes=12), play(0, 214, minutes=11), end(0, "heard", minutes=8), end(3, "skipped", minutes=7), play(4, 256, minutes=6), play(8, 60, minutes=1)]
 open(log, "w").write("".join("\n" + json.dumps(x) for x in out))
