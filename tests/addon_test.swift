@@ -1,10 +1,15 @@
 // mac/App/MetaEngine.swift: which file is taken as the add-on with live search. make -C mac test-app
-// With a file as argument: says whether that one is, and nothing else. SPDX-License-Identifier: MIT
+// With a file as argument: says whether that one is, and nothing else. With certificates behind it (SHA-1), for those instead of ETA's
+// (tests/certificates_test.sh). SPDX-License-Identifier: MIT
 import Foundation
 
 @main struct Test {
     static func main() {
-        if CommandLine.arguments.count > 1 { print(MetaEngine.usable(URL(filePath: CommandLine.arguments[1])) != nil ? "taken" : "not taken"); return }
+        let given = CommandLine.arguments.dropFirst(2)
+        if CommandLine.arguments.count > 1 {
+            let who = MetaEngine.signed(by: given.isEmpty ? MetaEngine.certificates : Array(given))
+            print(withExtendedLifetime(marker) { MetaEngine.usable(URL(filePath: CommandLine.arguments[1]), by: who) } != nil ? "taken" : "not taken"); return
+        }
         var bad = 0
         func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") } }
         let dir = FileManager.default.temporaryDirectory.appending(path: "eta-addon-\(getpid())"), exe = dir.appending(path: "eta-meta"), me = Bundle.main.executableURL!

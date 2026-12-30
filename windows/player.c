@@ -290,11 +290,13 @@ void play_row(int row)
         message(F(L"%ls: %ls", W(tracks[row]->title), tracks[row]->f.channels && tracks[row]->f.channels != 2 ? L"not stereo" : wide(l[0] ? l : "can't be read", f, N(f))));
         return;
     }
+    stopped_row = row;   /* Play means it, also after the warning */
+    if (!out_may_start()) return;
     const char *p[200];
     int n = 0, start = 0;
     for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
     nqueue = n;
-    awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
+    awaited = true; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
     play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
 }
@@ -347,9 +349,17 @@ const wchar_t *stop_name(void)   /* a receiver is free already when a song is pa
     if (!out_here) return L"Stop";
     return F(L"Stop and release %.120ls", out_name[0] && wcscmp(out_name, L"The output") ? out_name : L"the device");
 }
+static void pause_song(bool on, const char *cmd)
+{
+    if (!on_its_way()) { run("%s", cmd); return; }
+    paused = on;
+    hold_song(on);
+    keys_tell();
+    redraw();
+}
 void play_pause(void)
 {
-    if (playing) { run("play toggle"); return; }
+    if (playing) { pause_song(!paused, "play toggle"); return; }
     int r = stopped_row >= 0 || browsing ? stopped_row : first_picked();
     for (int i = 0; r < 0 && i < ntracks; i++) if (playable(tracks[i])) r = i;
     if (r >= 0) play_row(r);
@@ -446,7 +456,7 @@ static void on_player(const char *j)
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
     if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
-        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = !strcmp(jraw(pl, "state", k, sizeof k), "paused"); }
+        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = on_hold(!strcmp(jraw(pl, "state", k, sizeof k), "paused")); }
         return;
     }
     awaited = false;
@@ -495,10 +505,10 @@ static void on_player(const char *j)
     else if (!strcmp(k, "loading")) wcscpy(now_quality, L"Loading\u2026");
     else if (jnum_or(pl, "to_rate", 0) > 0) {
         int loud = (int)jnum_or(pl, "loud", 100);
-        bool cross = jbool(pl, "crossfeed");
-        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"";
-        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, (int)jnum_or(pl, "to_dsd", 0));
-        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, (loud < 100 || cross) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
+        bool cross = jbool(pl, "crossfeed"), filter = jbool(pl, "filter");
+        const wchar_t *from = s && lossy(s) ? F(L"%hs \u00b7 ", s->f.kind) : L"", *v = loud < 100 ? F(L"Volume %d %% \u00b7 ", loud) : L"", *c = cross ? L"Crossfeed \u00b7 " : L"", *e = filter ? L"ETA Filter \u00b7 " : L"";
+        if (jnum_or(pl, "to_dsd", 0) > 0) swprintf(now_quality, N(now_quality), L"%ls%ls%ls%lsConverted to DSD%d \u00b7 DoP", from, v, c, e, (int)jnum_or(pl, "to_dsd", 0));
+        else swprintf(now_quality, N(now_quality), L"%ls%ls%ls%ls%ls to %d-bit / %g kHz", from, v, c, e, (loud < 100 || cross || filter || (out_here && s && lossy(s))) && jnum_or(pl, "to_rate", 0) == rate && strcmp(jraw(j, "dither", k, sizeof k), "off") ? L"Dithered" : L"Converted",
                  (int)jnum_or(pl, "to_bits", 0), jnum_or(pl, "to_rate", 0) / 1000);
     }
     else if (s && lossy(s)) swprintf(now_quality, N(now_quality), L"%hs, decoded by Windows: not bit-perfect \u00b7 %g kHz", s->f.kind, rate / 1000);
@@ -694,7 +704,7 @@ static void segment(view *v, box b, int id, const wchar_t *name, bool on)
     if (on) round_box(v, b, 14, dark ? grey(1, 0.24f) : grey(1, 1)); else if (is_hot(v, id, 0)) round_box(v, b, 14, fg(0.06f));
     text(v, b, name, 14, on ? SEMIBOLD : REGULAR, CENTRE, fg(1));
 }
-/* DSP's icon around x and y: one period of a sine wave, smooth while the sound modes are on, else in steps, as a DAC holds each sample.
+/* DSP's icon around x and y: one period of a sine wave, smooth while anything is on, else in steps, as a DAC holds each sample.
    The Mac's SmoothSine and SteppedSine (mac/App/Crossfeed.swift). */
 static void dsp_sine(view *v, float x, float y, bool smooth, float thick, ink c)
 {
@@ -736,7 +746,7 @@ static void bar(view *v)
         if (ids[i] == P_SOUND) {
             bool on = sound_on();
             click_button(v, b, P_SOUND, 0, on ? L"DSP. The sound modes are on" : L"DSP");
-            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn crossfeed, dither and your DSD mode %ls", on ? L"off" : L"on"));
+            wcscpy(v->spots[v->nspots - 1].tip, F(L"Click for DSP: crossfeed, dither and more. Double-click to turn %ls", on ? L"every effect off" : L"crossfeed and what you chose before on"));
             dsp_sine(v, b.x + 18, 26, on, on ? 2 : 1.6f, on ? rgba(1, 0.42f, 0.341f, 1) : fg(sound_can() ? 1 : 0.4f));
         } else {
             click_button(v, b, ids[i], 0, ids[i] == P_ADD ? L"Add files or folders" : browsing ? L"More: music folders and settings" : L"More");
@@ -1236,7 +1246,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
         if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
-        else if (wp == 0 && paused) run("play resume"); else if (wp == 1 && !paused) run("play pause");
+        else if (wp == 0 && paused) pause_song(false, "play resume"); else if (wp == 1 && !paused) pause_song(true, "play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
     case WM_APP_TRAY:

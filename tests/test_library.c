@@ -376,6 +376,17 @@ static void test_editions(void)
     printf("ok   library: editions of an album are one, each by name, or each by itself\n");
 }
 
+/* A song that plays and isn't listed itself: 1 if the one that stands for it has its title and length, 0 if not, -1 without one. */
+static int plays(const shelf *s, const char *dir, const char *title, sound f, const char *artist, double seconds)
+{
+    char path[200];
+    snprintf(path, sizeof path, "/m/%s/9", dir);
+    song *t = song_new(path, 0, &(tags){ .title = (char *)title, .artist = (char *)artist, .seconds = seconds, .f = f }, false);
+    int j = -1, i = shelf_song(s, t, &j);
+    bool is = i >= 0 && j >= 0 && j < s->a[i].n && !strcmp(s->a[i].songs[j]->title, title) && fabs(s->a[i].songs[j]->seconds - seconds) <= 2;
+    song_drop(t);
+    return i < 0 ? -1 : is ? 1 : 0;
+}
 static void test_singles(void)
 {
 #define BELLS { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", CD, "Volt/Amp", .cover = 1 }
@@ -400,6 +411,10 @@ static void test_singles(void)
     shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", CD, 2)); assert(s->n == 1 && s->a->n == 2 && in(s, "/m/Unsorted/Missing tags/x\n") == s->a); shelf_free(s);   /* an album has it: it stands behind that one */
     s = ONE(NULL, BELLS, STRAY("Volt/Amp", CD, 2)); assert(s->n == 1 && s->a->n == 2); shelf_free(s);
+    s = ONE(NULL, { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", HI, "Volt/Amp", .cover = 1 }, STRAY("", CD, 1)); assert(s->n == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 202) == 1);   /* while it plays, its album is the open one: also with a better format, and without an artist tag */
+    assert(plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Cover Band", 202) == -1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 260) == -1); shelf_free(s);
+    s = ONE(NULL, BELLS, { "Tern/Low", "Low", "Glass Pier|Ferry", CD, "Tern", .cover = 2, .longer = 20 }, { "Unsorted/Mixes/F04", "", "Back by Dusk", CD, "Volt/Amp", .longer = 1 }, { "Unsorted/Mixes/F04", "", "Ferry", CD, "Tern", .from = 2, .longer = 20 });   /* two of one folder, each behind an album of its own */
+    assert(s->n == 2 && plays(s, "Unsorted/Mixes/F04", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Mixes/F04", "Ferry", CD, "Tern", 222) == 1); shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", HI, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);            /* a better copy */
     s = ONE(NULL, BELLS, STRAY("", CD, 60)); assert(s->n == 2 && in(s, S)); shelf_free(s);           /* another recording */
     s = ONE(NULL, BELLS, STRAY("Cover Band", CD, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);  /* another artist's */
@@ -564,13 +579,36 @@ static void test_tempo(void)
     printf("ok   library: tempo and the covers' colours\n");
 }
 
+static int looks(void *ctx, const char *version)   /* a made-up GitHub: " <version>=<what a check finds>" for each release it has */
+{
+    char key[44];
+    snprintf(key, sizeof key, " %s=", version);
+    const char *p = strstr(ctx, key);
+    return p ? atoi(p + strlen(key)) : REL_NONE;
+}
+static void offers(const char *has, const char *latest, const char *feed, const char *running, int want, const char *version, bool is_test)
+{
+    char v[40]; bool test = false;
+    int found = rel_offer(latest, feed, running, looks, (void *)has, v, &test);
+    if (found != want || strcmp(v, version) || test != is_test) { printf("FAIL running %s, GitHub has%s: %d \"%s\"%s\n", running, has, found, v, test ? " test" : ""); exit(1); }
+}
 static void test_release(void)
 {
     assert(rel_older("1.2.0-beta.3", "1.2.0-beta.10") && rel_older("1.2.0-beta.10", "1.2.0") && rel_older("1.2.0", "1.10.0") && !rel_older("1.2.0", "1.2.0") && !rel_older("1.2.1", "1.2.0"));
     char v[40]; bool test;
     static const char *const FEED = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id> <id>tag:github.com,2008:Repository/1/v1.2.0</id><id>tag:github.com,2008:Repository/1/v9;rm</id>";
-    assert(!rel_pick("1.2.0", FEED, "1.2.0", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", v, &test) && !strcmp(v, "1.2.0") && !test);
-    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    assert(!rel_pick("1.2.0", FEED, "1.2.0", "", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", "", v, &test) && !strcmp(v, "1.2.0") && !test);
+    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", "", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    /* the feed names v1.3.0-beta.3, a draft: its files are "not found" for everyone */
+    static const char *const DRAFT = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.3</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.2</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id><id>tag:github.com,2008:Repository/1/v1.2.0</id>";
+    offers(" 1.3.0-beta.3=2 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.3", true);
+    offers(" 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.2", true);
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.3.0-beta.2", REL_UP_TO_DATE, "", false);   /* only the draft is newer */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.2.0-beta.9", REL_NEW, "1.2.0", false);      /* down to the stable one, which is no test version */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.1.0", REL_NEW, "1.2.0", false);
+    offers("", "1.2.0", DRAFT, "1.1.0", REL_UP_TO_DATE, "", false);
+    offers(" 1.3.0-beta.3=3 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NO_FILE, "1.3.0-beta.3", true);   /* it is there, without a file for this PC: said, not passed over */
+    offers(" 1.3.0-beta.3=4 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_FAILED, "1.3.0-beta.3", true);    /* no answer isn't "not found" */
     char sum[65];
     static const char *const SUMS = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-1.2.0-macOS.pkg\r\n"
                                     "FEDCBA9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ETA-1.2.0-windows-setup.exe\n";
@@ -595,6 +633,26 @@ static void test_release(void)
     r = (rel_rx){ .found = REL_NEW, .version = "1.3.0" };
     w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(!strcmp(w.button, "Install") && !strcmp(w.title, "1.3.0 is available") && !w.red);
     r.found = REL_NO_FILE; w = rel_says(&r, "beta-os", "1.2.3", "", "", 0, ""); assert(strstr(w.note, "can't install it from here"));
+#define SAYS(...) (w = rel_switch_says(__VA_ARGS__))
+    SAYS("", "", "", "", 0, 100); assert(!w.button && !w.note[0]);   /* no ODE on the card, or an eta-send that doesn't know */
+    SAYS("beta-os", "", "", "", 0, 100); assert(!w.button);   /* ODE itself runs */
+    SAYS("ode-os", "", "", "", 0, 100); assert(!strcmp(w.button, "Switch to ODE") && !w.note[0]);
+    SAYS("ode-os", "sending", "", "", 0, 100); assert(!w.button);   /* an update first */
+    SAYS("ode-os", "", "restarting", "", 0, 100); assert(!w.button && w.busy && !strncmp(w.note, "Switching to ODE", 16));
+    SAYS("ode-os", "", "failed", "x", 99, 100); assert(!w.button && w.busy);   /* just asked: that is still the one before */
+    SAYS("", "", "done", "", 50, 100); assert(!strcmp(w.note, "ODE is running.") && !w.red && !w.button);
+    SAYS("ode-os", "", "done", "", 0, 100); assert(!w.note[0] && w.button);   /* an older one, and back since */
+    SAYS("ode-os", "", "failed", "ODE didn't start. \316\262ETA OS is running again.", 50, 100); assert(!strcmp(w.note, "ODE didn't start. \316\262ETA OS is running again.") && w.red && w.button);
+    SAYS("", "", "failed", "ODE doesn't answer. Switch the receiver's power off and on: the old system comes back.", 50, 100);
+    assert(!strcmp(w.note, "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: \316\262ETA OS comes back, or ODE starts again.") && w.red);
+    SAYS("ode-os", "", "failed", "The receiver doesn't answer. Check its power and the network, then try again.", 50, 100); assert(strstr(w.note, "Check its power"));   /* it was never asked */
+    r = (rel_rx){ .getting = true }; SAYS("ode-os", rel_update_for_switch(&r, "done", 100), "", "", 0, 100); assert(!w.button);   /* an update is downloaded */
+    r = (rel_rx){ 0 }; SAYS("ode-os", rel_update_for_switch(&r, "done", 100), "", "", 0, 100); assert(w.button);
+    assert(rel_switch_runs("", 99, 100) && !rel_switch_runs("done", 90, 100) && !rel_switch_runs("", 0, 1));   /* the installer waits from the click on */
+#undef SAYS
+    static const char FIRST[] = "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System \342\206\222 \316\262ETA OS.";
+    assert(!strcmp(rel_switch_ask(false), FIRST) && !strncmp(rel_switch_ask(true), FIRST, sizeof FIRST - 1));
+    assert(!strcmp(rel_switch_ask(true) + sizeof FIRST - 1, "\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and \316\262ETA OS is back."));
     unsigned char front[196] = { 0 };
     assert(!rel_brings_other(front, sizeof front, sizeof front) && rel_brings_other(front, sizeof front, 180 + (16u << 20) + 1) && !rel_brings_other(front, sizeof front, 180 + (16u << 20)));
     memcpy(front + 180, "ETA-WITH-OTHER-1", 16);

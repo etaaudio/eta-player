@@ -10,7 +10,7 @@ echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
 echo "== device"; "$OUT/test_device"
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
-$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
+$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm $([ "$(uname)" != Darwin ] || echo "-framework Security -framework CoreFoundation")
 echo "== convert"; "$OUT/test_convert"
 echo "== lossy songs in a queue"
 if [ "$(uname)" = Darwin ]; then echo "NOT TRIED: needs Linux (eta-send's player.c); GitHub runs it"; else
@@ -20,6 +20,8 @@ $C -std=gnu11 -D_GNU_SOURCE -I$P -Ieta-sender/linux/eta-send tests/lossy_test.c 
 "$OUT/lossy_test" "$L"; rm -rf "$L"
 fi
 echo "== library"; "$OUT/test_library"
+$C -std=c11 mac/App/art_query.c tests/test_art_query.c -o "$OUT/test_art_query"
+echo "== what Album Art searches for"; "$OUT/test_art_query"
 WMA_SAN="-fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all" sh tests/wma.sh
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
 echo "== an app that names the computer that built it is refused, and a build that warns"
