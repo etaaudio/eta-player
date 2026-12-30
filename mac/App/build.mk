@@ -104,7 +104,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(addprefix ../eta-library/,Albums.swift SameCover.swift WordList.swift) $(TAGS) App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MixShuffle.swift App/Versions.swift App/SuggestAddon.swift ../tests/suggest_test.swift -o $(OUT)/suggest_test
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MixShuffle.swift App/Versions.swift App/SuggestAddon.swift ../tests/suggest_test.swift -o $(OUT)/suggest_test
 	$(OUT)/suggest_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Insights.swift App/MixShuffle.swift ../tests/insights_test.swift -o $(OUT)/insights_test
 	$(OUT)/insights_test
