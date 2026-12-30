@@ -996,6 +996,36 @@ shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void 
     return h;
 }
 
+static bool same_words(const char *a, const char *b)
+{
+    char x[1100], y[1100], cut[1000];
+    snprintf(cut, sizeof cut, "%s", a); plain_text(cut, x, sizeof x);
+    snprintf(cut, sizeof cut, "%s", b); plain_text(cut, y, sizeof y);
+    return !strcmp(x, y);
+}
+/* How well one of an album's songs stands for t: 0 not at all, 4 a copy with its number too: there is an "Intro" on each disc. */
+static int stands_for(const song *o, const song *t)
+{
+    if (fabs(o->seconds - t->seconds) > 2 || !same_words(o->title, t->title)) return 0;
+    if (!same_words(o->artist, t->artist)) return t->artist[0] ? 0 : 1;
+    return !same_format(o, t) ? 2 : disc_of(o) != disc_of(t) || o->track != t->track ? 3 : 4;
+}
+int shelf_song(const shelf *s, const song *t, int *at)
+{
+    char id[2300];
+    int in = -1, best = 0;
+    for (int i = 0; i < s->n; i++) for (int j = 0; j < s->a[i].n; j++) if (!strcmp(s->a[i].songs[j]->path, t->path)) { *at = j; return i; }
+    album_id(t, id, sizeof id);
+    int home = shelf_find(s, id);
+    /* The loose songs of a folder have one ID, but each can stand behind an album of its own (find_homes): then those too, for a song that this one is no better than. */
+    for (int all = 0; all < 2 && !best && (!all || eta_loose(t->path)); all++) for (int i = all ? 0 : home; i >= 0 && i < (all ? s->n : home + 1); i++) for (int j = 0; j < s->a[i].n; j++) {
+        const song *o = s->a[i].songs[j];
+        int k = !all || eta_sound_worth(o->f) >= eta_sound_worth(t->f) ? stands_for(o, t) : 0;
+        if (k > best) { best = k; in = i; *at = j; }
+    }
+    return in;
+}
+
 /* ---- order ---- */
 
 static const char *const COLOURS[] = { "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "white", "grey", "black" };
