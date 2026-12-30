@@ -560,6 +560,9 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(row("dither").on && cross.dithering(ours) && !cross.filtering(ours) && cross.modes(ours), "a lossy song without the add-on: plain dither, which lights the button")
         ours.status = untouched
         check(!bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on && row("eta filter").ready && row("eta filter").value == "Off" && row("dither").on, "and with it: the filter is ready, and off")
+        cross.setModes(ours, false); cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(2300))
+        check(!bass.wrappedValue && Here.filter("x") == nil && cross.of(ours).wrappedValue.on, "all effects off and on again doesn't switch it on")
+        cross.of(ours).wrappedValue.on = false
         bass.wrappedValue = true; ours.status = lossy
         check(bass.wrappedValue && cross.filtering(ours) && row("eta filter").on && cross.modes(ours), "switched on, it runs")
         bass.wrappedValue = false

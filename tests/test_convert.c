@@ -112,7 +112,8 @@ static int which_test(const char *from, const char *want)
 #endif
     }
     printf("loaded: %s. %s\n", at, bad ? bad : "");
-    return !(*from ? !bad && strstr(at, from) : bad && want && strstr(bad, want) && !eta_filter_installed());
+    return !(*from ? !bad && strstr(at, from) && !filter_runs(FILTER_AUTO) && !filter_runs(FILTER_OFF) && filter_runs(FILTER_ON) :   /* whichever it is: off until it is switched on */
+              bad && want && strstr(bad, want) && !eta_filter_installed());
 }
 #endif
 static void eta_filter_loaded_test(void);

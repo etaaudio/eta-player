@@ -642,7 +642,7 @@ static float effects(view *v, float x, float y, float w)
     jsub(here_j, "player", pj, sizeof pj);
     bool installed = out_here && out_filter_there(jfind(pj, "filter_installed") ? jbool(pj, "filter_installed") : -1);
     if (installed) {
-        spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. The music is a little quieter with it")->on = filter_on();
+        spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. It is off until you switch it on. The music is a little quieter with it")->on = filter_on();
         if (sound_filtered()) circle(v, x + w - 46, y + 20, 3.5f, calm(0));   /* it changes the sound now */
         switch_box(v, x + w - 34, y + 10, filter_on());
     }

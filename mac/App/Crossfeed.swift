@@ -236,7 +236,7 @@ extension Crossfeed {
         let installed = p.here != nil && out_filter_there((p.player?["filter_installed"] as? Bool).map { $0 ? 1 : 0 } ?? -1)   // not on receivers: eta-sender makes their sound
         all.append(!installed ? Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false)
             : Effect(id: "eta filter", name: "ETA Filter", about: "A little more sub-bass.", value: filter.wrappedValue ? "On" : "Off", on: filtering(p),
-                     control: .toggle(filter, "The music is a little quieter with it, so that nothing clips.")))
+                     control: .toggle(filter, "It is off until you switch it on. The music is a little quieter with it, so that nothing clips.")))
         return all
     }
 }
