@@ -5,7 +5,7 @@ import SwiftUI
 
 // Stand-ins for ETAPlayer.swift
 enum Etad { static func ask(_ c: String) -> [String: Any] { [:] } }
-@MainActor final class Player: ObservableObject { @Published var status: [String: Any] = [:]; func poll() {} }
+@MainActor final class Player: ObservableObject { @Published var status: [String: Any] = [:]; var switches = 0; func poll() {} }
 
 let repo = "etaaudio/beta-os"
 var bad = 0
@@ -14,6 +14,8 @@ func expect(_ what: String, _ running: String, _ feed: [String], latest: String?
     if got != want { bad += 1; print("FAIL \(what): \(got), not \(want)") }
 }
 func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") } }
+
+final class Said: @unchecked Sendable { private(set) var all: [String] = []; func add(_ s: String) { all.append(s) } }   // one after another
 
 @main struct Test {
     @MainActor static func main() async {
@@ -98,6 +100,44 @@ func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") }
             u.closed(p); ck("once", u.error == nil && u.found == nil) }
         do { let (u, go) = await installs(); given = 0; p.status["rx_version"] = "1.1.0"; await go()
             ck("another receiver chosen meanwhile doesn't get it", given == 0 && !u.started && u.error != nil) }
+        // "Switch to ODE"
+        let away = "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: βETA OS comes back, or ODE starts again."
+        func ode(_ what: String, _ st: [String: Any], _ asked: ReceiverUpdate.Switch = .none, getting: Bool = false, want: String) {
+            let r = SwitchToODE.row(st, asked: asked, getting: getting), got = r.map { "\($0.note) / \($0.button ?? "-")" } ?? "nothing"
+            if got != want { bad += 1; print("FAIL Switch to ODE, \(what): \(got)") }
+        }
+        func sw(_ state: String, _ error: String? = nil, other: String = "ode-os") -> [String: Any] { ["rx_other": other, "switch": ["state": state, "system": "ode-os", "error": error ?? NSNull()] as [String: Any]] }
+        ode("an etad that doesn't know it", [:], want: "nothing")
+        ode("no ODE on the card", ["rx_other": "", "switch": NSNull()], want: "nothing")
+        ode("ODE itself runs", ["rx_other": "beta-os"], want: "nothing")
+        ode("ODE is on the card", ["rx_other": "ode-os", "switch": NSNull(), "update": NSNull()], want: " / Switch to ODE")
+        ode("during an update", up("sending").merging(["rx_other": "ode-os"]) { $1 }, want: "nothing")
+        ode("while an update is downloaded", ["rx_other": "ode-os"], getting: true, want: "nothing")
+        ode("being asked", ["rx_other": "ode-os"], .asking, want: "Switching to ODE… / -")
+        ode("restarting, also when asked elsewhere", sw("restarting"), want: "Switching to ODE… / -")
+        ode("done", sw("done", other: ""), .asked, want: "ODE is running. / -")
+        ode("it came back", sw("failed", "ODE didn't start. βETA OS is running again."), .asked, want: "ODE didn't start. βETA OS is running again. / Switch to ODE")
+        ode("nothing came back", sw("failed", "ODE doesn't answer. Switch the receiver's power off and on: the old system comes back.", other: ""), .asked, want: away + " / -")
+        ode("it was never asked: not taken for ODE's silence", sw("failed", "The receiver doesn't answer. Check its power and the network, then try again."), .asked, want: "The receiver doesn't answer. Check its power and the network, then try again. / Switch to ODE")
+        ode("how an older one ended", sw("done"), want: " / Switch to ODE")
+        ode("refused", ["rx_other": "ode-os"], .refused("No receiver is connected."), want: "No receiver is connected. / Switch to ODE")
+        let first = "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System → βETA OS."
+        ck("what it asks", SwitchToODE.question(["rx_no_way_back": false]) == first)
+        ck("and after a start that failed", SwitchToODE.question(["rx_no_way_back": true]) == first + "\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and βETA OS is back.")
+        do { let u = ReceiverUpdate(), said = Said()
+            func switches(_ reply: [String: Any], _ then: [String: Any]) async {
+                u.ask = { said.add($0); return $0 == "status" ? then : reply }
+                u.switchToODE(p); u.switchToODE(p); ck("the Installer waits while it is asked", u.switches([:]))
+                for _ in 0..<100 where u.toODE == .asking { try? await Task.sleep(nanoseconds: 10_000_000) }
+            }
+            p.status = ["rx_other": "ode-os"]
+            await switches(["ok": true], sw("asking"))
+            ck("a status read before it is dropped", p.switches == 1)
+            ck("etad is asked once, and the row knows at once", said.all == ["rx switch ode-os", "status"] && u.toODE == .asked && ReceiverUpdate.runs(p.status["switch"]))
+            u.closedODE(p); ck("the panel closed meanwhile: it is remembered", u.toODE == .asked)
+            p.status = sw("done"); u.closedODE(p); ck("until its end was seen", u.toODE == .none)
+            await switches(["ok": false, "error": "No receiver is connected."], [:])
+            ck("a refusal is told", u.toODE == .refused("No receiver is connected.") && !u.switches([:])) }
         // mac/App/Install.swift: nothing is missing here, as after an install that put all files in place but couldn't start the service.
         let parts = SystemParts()
         ck("nothing to say about the installed parts", !parts.shows)
