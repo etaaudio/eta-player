@@ -7,6 +7,7 @@
 #include "modes.h"
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <time.h>
 
 #define CLASS L"ETAPlayer"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -757,6 +758,7 @@ static void paint(void)
 /* ---- the notification area ---- */
 
 static bool tray_wanted(void) { return !RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ, NULL, NULL, NULL); }
+static bool tray_there(void) { return tray_wanted() || setting(L"tray", 1); }   /* tray_wanted: also while the window is closed, and from the start of Windows on */
 static void tray(DWORD msg, const wchar_t *tip, const wchar_t *info)
 {
     NOTIFYICONDATAW n = { .cbSize = sizeof n, .hWnd = win, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE, .uCallbackMessage = WM_APP_TRAY, .hIcon = icon_small };
@@ -777,7 +779,31 @@ static void set_tray(bool on)
         swprintf(v, N(v), L"\"%ls\" --tray", exe);
         RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE, REG_SZ, v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
         tray(NIM_ADD, NULL, NULL);
-    } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE); tray(NIM_DELETE, NULL, NULL); }
+    } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE); if (!tray_there()) tray(NIM_DELETE, NULL, NULL); }
+}
+static void show_tray(bool on)   /* without the icon nothing can keep running behind it */
+{
+    set_setting(L"tray", on);
+    if (on) tray(NIM_ADD, NULL, NULL); else if (tray_wanted()) set_tray(false); else tray(NIM_DELETE, NULL, NULL);
+}
+const song *asked_song(void) { int i = awaited || on_its_way() ? list_row(&mix_list, playing_id()) : -1; return i < 0 ? shown_song() : mix_list.rows[i].s; }
+int up_next(const song **out, int most)
+{
+    int n = 0;
+    for (int i = playing || awaited ? list_row(&mix_list, playing_id()) : -1; i >= 0 && n < most && ++i < mix_list.n;) if (playable(mix_list.rows[i].s)) out[n++] = mix_list.rows[i].s;
+    return n;
+}
+bool log_numbers(const song *s, int *plays, double *today)
+{
+    if (heard_log.paused || !heard_log.n) return false;
+    time_t now = time(NULL), from, to;
+    struct tm d = *localtime(&now);
+    d.tm_hour = d.tm_min = d.tm_sec = 0; d.tm_isdst = -1; from = mktime(&d);
+    d.tm_mday++; d.tm_isdst = -1; to = mktime(&d);
+    *plays = listening_played(&heard_log, s, NULL);
+    *today = 0;
+    for (int i = 0; i < heard_log.n; i++) if (heard_log.plays[i].start >= (double)from && heard_log.plays[i].start < (double)to) *today += heard_log.plays[i].seconds;
+    return true;
 }
 static void show(void)
 {
@@ -827,7 +853,7 @@ static void log_clear(void)
 /* The three dots, as on the Mac: over the library they start with its folders. What the Mac has in its menu bar comes last. */
 static void more(void)
 {
-    enum { ADD = 1, CHANGED, AGAIN, MUSIC, REFRESH, ORIGIN, ART, SMALL, FEED, LOG_PAUSE, LOG_CLEAR, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 30, MOST = 30, AWAY = 10 };
+    enum { ADD = 1, CHANGED, AGAIN, MUSIC, REFRESH, ORIGIN, ART, SMALL, FEED, LOG_PAUSE, LOG_CLEAR, SHOW, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 30, MOST = 30, AWAY = 10 };
     static wchar_t doing[200], away[AWAY][300], names[MOST][300];   /* copies: the library goes on while the menu is open */
     const wchar_t *t[80];
     int ids[80], k = 0, n = lib ? lib->nfolders : 0, gone = lib ? lib->nmissing : 0;
@@ -854,7 +880,7 @@ static void more(void)
     PUT(L"Add Music\u2026", MUSIC); PUT(L"Refresh Mix", list_renews(&mix_list) || !mix_list.n ? 0 : REFRESH); PUT(L"Go to Where This Plays From", shown_song() ? ORIGIN : 0); PUT(NULL, 0);
     PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"DSP\u2026", FEED); PUT(NULL, 0);
     PUT(L"Listening Log", HEADING); PUT(L"Pause", heard_log.paused ? -LOG_PAUSE : LOG_PAUSE); PUT(L"Clear\u2026", LOG_CLEAR); PUT(NULL, 0);
-    PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
+    PUT(L"Show in Notification Area", tray_there() ? -SHOW : SHOW); PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
     #undef PUT
     POINT to = { (LONG)((pill_right() - PILL - 12 - 38) * V.dpi / 96), (LONG)(BAR * V.dpi / 96) };   /* below its button */
     ClientToScreen(win, &to);
@@ -878,6 +904,7 @@ static void more(void)
     case FEED: crossfeed(); break;
     case LOG_PAUSE: log_pause(!heard_log.paused); break;
     case LOG_CLEAR: log_clear(); break;
+    case SHOW: show_tray(!tray_there()); break;
     case KEEP: set_tray(!kept); break;
     case UPDATES: update_check(); break;
     case UNINSTALL: uninstall(); break;
@@ -1013,7 +1040,7 @@ static void mouse(UINT msg, LPARAM lp)
 
 /* ---- the keyboard ---- */
 
-static bool stops(const spot *s) { return s->role != ROLE_AREA && s->role != ROLE_ROW && !s->off; }
+static bool stops(const spot *s) { return s->role != ROLE_AREA && s->role != ROLE_TEXT && s->role != ROLE_ROW && !s->off; }
 bool tab_key(view *v, WPARAM key)
 {
     if (key == VK_TAB) {
@@ -1076,7 +1103,7 @@ static void on_status(char *j)
     bool up = j && jbool(j, "ok");
     panel_status(j);
     if (!out_here) on_player(up ? j : NULL);
-    if (tray_wanted()) {
+    if (tray_there()) {
         static wchar_t said[600];
         const wchar_t *w = panel_waiting();
         if (w && !IsWindowVisible(win)) tray(NIM_MODIFY, said, w);
@@ -1088,7 +1115,7 @@ static void on_status(char *j)
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == taskbar_created && taskbar_created) {   /* Explorer restarted: the tray icon is gone */
-        if (tray_wanted()) tray(NIM_ADD, NULL, NULL);
+        if (tray_there()) tray(NIM_ADD, NULL, NULL);
         return 0;
     }
     switch (msg) {
@@ -1190,12 +1217,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
     case WM_APP_TRAY:
-        if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == NIN_BALLOONUSERCLICK) show();
-        else if (LOWORD(lp) == WM_RBUTTONUP) {
-            const wchar_t *const t[] = { L"Open ETA Player", playing && !paused ? L"Pause" : L"Play", L"Exit" };
-            int r = menu(h, t, (const int[]){ 1, 2, 3 }, 3);
-            if (r == 1) show(); else if (r == 2) play_pause(); else if (r == 3) leave();
-        }
+        if (LOWORD(lp) == WM_LBUTTONUP && !small_win && window_seen()) ShowWindow(h, SW_MINIMIZE);
+        else if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == NIN_BALLOONUSERCLICK) show();
+        else if (LOWORD(lp) == WM_RBUTTONUP) { int r = tray_panel(); if (r == TRAY_OPEN) show(); else if (r == TRAY_EXIT) leave(); }
         return 0;
     case WM_DROPFILES: dropped((HDROP)wp); redraw(); return 0;
     case WM_CLOSE:
@@ -1228,7 +1252,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     if (other) {   /* one ETA Player: bring the running one forward */
         DWORD of;
         GetWindowThreadProcessId(other, &of);
-        if (!tray_start) { AllowSetForegroundWindow(of); PostMessageW(other, WM_APP_TRAY, 0, WM_LBUTTONUP); }   /* as a click on its icon: that knows of the small player */
+        if (!tray_start) { AllowSetForegroundWindow(of); PostMessageW(other, WM_APP_TRAY, 0, NIN_BALLOONUSERCLICK); }   /* as a click on what its icon says: that only ever shows it, and knows of the small player */
         return 0;
     }
     WSADATA wsa;
@@ -1262,7 +1286,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, 320);
     covers_start(h, WM_APP_COVER);
     on_player(NULL);
-    if (tray_wanted()) set_tray(true);   /* the tray icon, and the Run entry pointing at this copy */
+    if (tray_wanted()) set_tray(true); else if (tray_there()) tray(NIM_ADD, NULL, NULL);   /* the icon, and the Run entry pointing at this copy */
     if (!tray_start || !tray_wanted()) ShowWindow(h, shown);
     decode_start();
     keys_start();

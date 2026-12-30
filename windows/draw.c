@@ -609,11 +609,11 @@ static bool sample_says(const char *song, double changed, uint64_t *of)
     free(b);
     return b;
 }
-static void large_keep(const char *song, double changed, const shrunk *s, LONG turn)
+static void large_keep(const char *song, double changed, const shrunk *s, LONG turn, bool in_library)   /* in_library: also before the library has made its small one */
 {
     wchar_t p[LONG_PATH];
     uint64_t of;
-    if (s->px && sample_says(song, changed, &of) && of == s->of) sample_write(sample_of(song, changed, LARGE, p), s, turn);
+    if (s->px && samples_here() && (sample_says(song, changed, &of) ? of == s->of : in_library)) sample_write(sample_of(song, changed, LARGE, p), s, turn);
 }
 
 /* Can it be read now? Windows remembers for some seconds that a file on a NAS was there, so this opens it. */
@@ -752,7 +752,7 @@ static DWORD WINAPI reader(void *arg)
             if (turn) ReleaseSRWLockExclusive(turn);
             s = shrunk_of(f, n, p->side, NULL);
             if (song) sure = renew(song, changed, f, n, &s, p->side == SMALL ? &s : NULL, false, when);
-            if (song && sure && p->side == LARGE) large_keep(song, changed, &s, when);
+            if (song && sure && p->side == LARGE) large_keep(song, changed, &s, when, p->row);
         } else if (song && samples_here()) {
             wchar_t w[LONG_PATH];
             tail t;
