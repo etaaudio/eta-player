@@ -72,7 +72,7 @@ struct MixPage: View {
 
     /// The album of the song that plays, large.
     private func header(_ t: Track) -> some View {
-        let playing = p.player != nil && !p.paused
+        let playing = p.plays
         return HStack(spacing: 24) {
             if art { CoverView(url: t.url, side: 132).shadow(color: .black.opacity(0.35), radius: 10, y: 5).onTapGesture {} }
             VStack(alignment: .leading, spacing: 4) {

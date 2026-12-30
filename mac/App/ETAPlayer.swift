@@ -125,11 +125,18 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var timer: Timer?
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
-    var asked = 0   // songs asked for so far
+    var asked = 0 { didSet { coming = Coming() } }   // songs asked for so far
     var switches = 0   // switches to ODE that etad took: a status read before one has the older switch
     var radio: (stream: RadioStream, asked: Int, ready: Bool, dir: URL?)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player. dir: where the pipe is that an output of this Mac opens
     @Published var waiting = false   // for a station that was lost
-    @Published var starting: Track?   // the last one, on its way to etad
+    /// The song that was asked for last, until it plays. The next one, and Stop, begin anew (`asked`).
+    struct Coming {
+        var song: Track?   // nil: there is none, or its files are still being read (`opening`)
+        var held = false   // Pause was pressed: it waits at its start, or its place, until Play
+        var told: Bool?    // what the player knows of that; nil: it hasn't got the song yet
+    }
+    @Published private(set) var coming = Coming()
+    var starting: Track? { get { coming.song } set { if newValue == nil { coming = Coming() } else { coming.song = newValue } } }   // on its way to etad
     var stopped: Track? { didSet { rests = false; if let stopped { last = stopped } } }   // the music ended during this song: Play starts it again,
     @Published private(set) var last: Track? { didSet { keep(); if last?.url != oldValue?.url { away = false } } }   // the song that played last, also before a restart: it shows while nothing plays, and Play starts it
     @Published private(set) var away = false   // its file can't be reached
@@ -163,7 +170,10 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var player: [String: Any]? { status["player"] as? [String: Any] }
     @Published private(set) var opening = -1   // the album whose songs are being read, by `asked`
     private var due = -1   // the next song starts when ETA has found it, by `asked`
-    var busy: Bool { player != nil || starting != nil || opening == asked || due == asked }   // also between two songs: there is something to stop
+    var onItsWay: Bool { starting != nil || opening == asked || due == asked }
+    /// What the Play button goes by: a song on its way counts as playing, unless Pause was pressed since.
+    var plays: Bool { onItsWay ? !coming.held : player != nil && !paused }
+    var busy: Bool { player != nil || onItsWay }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
     /// The song that plays.
@@ -303,7 +313,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func came() {
         guard due == asked else { return }
         due = -1
-        if let r = list.following { go(r, passes: true) }
+        if let r = list.following { go(r, passes: true, held: coming.held) }
     }
 
     /// Near the end of what the player has it is asked more often, so that the next song follows at once, and that song's file is read into memory.
@@ -335,16 +345,29 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// A socket command; shows the error if it fails.
     func run(_ cmd: String) {
-        if radio(cmd) { return }
+        if hold(cmd) || radio(cmd) { return }
         if cmd == "play next", starting != nil || playing?.id == list.now, !(starting == nil && list.led) { return next(ended: false) }   // else the player has the next song, and goes on to it without a gap
         guard ["play next", "play prev"].contains(cmd) else { _ = sent(cmd); return }
         moving = sent(cmd, after: moving)   // in this order: a late Next would skip a song of the queue that came after it
         if cmd == "play next", var pl = player, let i = pl["index"] as? Int, i < list.given.count { pl["index"] = i + 1; pl["track"] = list.given[i].url.lastPathComponent; pl["position_s"] = 0.0; status["player"] = pl }   // so that a second Next goes on from there
     }
+    /// Pause and Play while a song is on its way are for that one, and the last press counts: `done` tells the player. The song before it pauses at once. A station has its own way (RadioPlay.swift).
+    private func hold(_ cmd: String) -> Bool {
+        guard onItsWay, starting?.station == nil else { return false }
+        switch cmd {
+        case "play pause": coming.held = true
+        case "play resume": coming.held = false
+        case "play toggle": coming.held.toggle()
+        default: return false
+        }
+        if coming.held, coming.told == nil, player != nil { moving = sent("play pause", after: moving) }
+        return true
+    }
+    private nonisolated static func tell(_ cmd: String, _ ask: (String) -> [String: Any]) -> [String: Any] { cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd) }
     func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
-            let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
+            let r = Self.tell(cmd, ask)
             await MainActor.run {
                 let e = r["error"] as? String ?? "failed"
                 if r["ok"] as? Bool != true, cmd != "play stop" || !e.hasPrefix("nothing is playing") { self.message = "\(cmd): \(e)" }
@@ -366,27 +389,27 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "etaList") }
 
     /// Play this row, the last song from its place.
-    func play(row: Int, or before: ETAList? = nil) {
+    func play(row: Int, held: Bool = false, or before: ETAList? = nil) {
         guard tracks.indices.contains(row) else { return }
         let t = tracks[row]
-        if starting?.id == t.id { return }   // a third click: it is on its way
+        if starting?.id == t.id { coming.held = false; return }   // a third click: it is on its way
         if starting == nil, radio == nil, playing?.id == t.id, paused || here != nil || status["state"] as? String == "STREAMING" {   // it plays already. Not if another computer took the receiver: etad's player says "playing" all the same, and only a new start takes it back
             asked += 1; stopped = nil   // the last click counts: an album that is still being read doesn't come after it
             if paused { run("play resume") }
             return
         }
         guard t.playable else { message = "\(t.title): \(t.format)"; return }
-        go(row, at: startsAt(t), or: before)
+        go(row, at: startsAt(t), held: held, or: before)
         chooser.more()
     }
     /// Gives the player this row, with what `ETAList.batch` says. passes: if its file is gone, the next one plays. before: the list as it was, for when it doesn't start and the old song plays on.
-    private func go(_ row: Int, at: Double = 0, passes: Bool = false, or before: ETAList? = nil) {
+    private func go(_ row: Int, at: Double = 0, passes: Bool = false, held: Bool = false, or before: ETAList? = nil) {
         let (songs, start) = list.batch(row), urls = songs.map(\.url), song = songs[start]   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
         func started() {   // until then the old song plays, from the old queue
             list.gave(songs)
             if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl }
         }
-        asked += 1; starting = song; stopped = nil; hush(); list.plays(song.id)
+        asked += 1; starting = song; coming.held = held; stopped = nil; hush(); list.plays(song.id)
         let mine = asked, send = send, ask = ask, here = here, moving = moving
         Task.detached {
             await moving?.value
@@ -402,14 +425,23 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
     private func gone(_ mine: Int, _ song: Track) {
         guard asked == mine else { return }
+        let held = coming.held
         starting = nil
         list.lose { $0.id == song.id }
         next(ended: nil)
+        coming.held = held
     }
     /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
     func sending(_ mine: Int, _ job: @escaping @Sendable () -> String?) -> Task<String?, Never>? {
         guard asked == mine else { return nil }
-        let t = Task.detached { job() }
+        let last = moving, held = coming.held
+        coming.told = held
+        let t = Task.detached { [ask] in
+            await last?.value   // the song before may have been paused meanwhile
+            let e = job()
+            if e == nil, held { _ = Self.tell("play pause", ask) }
+            return e
+        }
         moving = Task { _ = await t.value }
         return t
     }
@@ -419,17 +451,20 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             message = e
             if asked == mine { if player == nil { stopped = starting } else if let before { list.back(to: before) } }
         } else if asked == mine || busy { started() }   // else Stop was pressed
-        await poll()?.value
+        repeat {   // Pause or Play pressed since it was handed over
+            if e == nil, asked == mine, coming.held != coming.told { coming.told = coming.held; moving = sent(coming.held ? "play pause" : "play resume", after: moving) }
+            await poll()?.value
+        } while e == nil && asked == mine && coming.held != coming.told
         guard asked == mine else { return }
         starting = nil
         if let t = playing { list.plays(t.id) } else if e == nil, player == nil, stopped == nil { skipSilent() }
     }
 
     /// What the listener chose: an album from the library, what the search found, or songs that were dropped. It plays whole and in order, and then ETA's list goes on.
-    func play(songs: [URL], from: Int = 0, album: Bool = false) {
-        if let at = list.stands(songs.map(\.path)) { return play(row: at + from) }
+    func play(songs: [URL], from: Int = 0, album: Bool = false, held: Bool = false) {
+        if let at = list.stands(songs.map(\.path)) { return play(row: at + from, held: held) }
         if starting?.station != nil { hush() }   // one that plays goes on until the songs do
-        loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
+        loading += 1; asked += 1; starting = nil; opening = asked; coming.held = held   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
             let new = sideBySide(songs, Track.init)
@@ -439,7 +474,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 self.opening = -1
                 guard new.indices.contains(from), new[from].playable else { if let t = new.dropFirst(from).first { self.message = "\(t.title): \(t.format)" }; return }
                 let before = self.list, row = self.list.choose(new, from: from, as: album ? .album : .picked)
-                self.play(row: row, or: before)
+                self.play(row: row, held: self.coming.held, or: before)
             }
         }
     }
@@ -492,8 +527,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func hush() { radio?.stream.stop(); radio?.dir.map { try? FileManager.default.removeItem(at: $0) }; radio = nil; waiting = false }
 
     func playPause() {
-        if player != nil { return run("play toggle") }
-        if busy { return }
+        if busy { return run("play toggle") }
         if let t = stopped ?? last {   // what the player shows
             if let s = t.station { return play(s) }
             return again(t)
@@ -511,7 +545,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             await MainActor.run {
                 guard self.asked == mine else { return }
                 self.opening = -1; self.away = !there
-                if !there { self.message = "\(t.title) can't be reached. Connect the disk it is on, then press Play again." } else if let row { self.play(row: row) } else { self.play(songs: [t.url]) }
+                if !there { self.message = "\(t.title) can't be reached. Connect the disk it is on, then press Play again." } else if let row { self.play(row: row, held: self.coming.held) } else { self.play(songs: [t.url], held: self.coming.held) }
             }
         }
     }
@@ -594,6 +628,10 @@ struct Closed: NSViewRepresentable {
     }
 }
 
+extension MusicLibrary {
+    static let shared = MusicLibrary()   // not the window's, like Player.shared: one that is still being filled goes on after the window is closed, and a second one would save its own folders over these
+}
+
 struct ContentView: View {
     @ObservedObject var parts: SystemParts
     @ObservedObject private var p = Player.shared
@@ -618,7 +656,7 @@ struct ContentView: View {
     @AppStorage("albumArt") private var art = true
     @AppStorage("showsLibrary") private var browsing = false   // the library's covers in place of ETA's list (eta-library)
     @AppStorage("showsRadio") private var radio = false   // stations in place of ETA's list (eta-radio)
-    @StateObject private var library = MusicLibrary()
+    @ObservedObject private var library = MusicLibrary.shared
 
     var body: some View {
         Group {
@@ -1108,7 +1146,7 @@ struct NowPlaying: View {
             HStack(spacing: 18) {
                 Button { p.run("play prev") } label: { Label("Previous", systemImage: "backward.fill") }.help("Previous")
                 Button { p.playPause() } label: {
-                    (pl != nil && !p.paused ? Label("Pause", systemImage: "pause.fill") : Label("Play", systemImage: "play.fill")).font(.system(size: 24)).frame(width: 26)
+                    (p.plays ? Label("Pause", systemImage: "pause.fill") : Label("Play", systemImage: "play.fill")).font(.system(size: 24)).frame(width: 26)
                 }.keyboardShortcut(.space, modifiers: []).help("Play or pause")
                 Button { p.run("play next") } label: { Label("Next", systemImage: "forward.fill") }.help("Next")
                 if p.busy {   // last, and the bar grows: the other buttons stay where they are

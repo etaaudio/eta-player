@@ -8,6 +8,8 @@
 - **Mac:** a double-click on the cover in the play bar leads to where the song plays from: its album, Mix or your radio stations. More has "Go to Where This Plays From" for it too.
 - **Mac:** internet radio is now behind a double-click on Mix.
 - **Mac:** a playlist you made with an earlier version isn't shown any more. It isn't deleted: if you go back to 2.8, it is there as you left it.
+- **Mac:** Pause works while a song loads, from the window, the menu bar, the media keys and the iPhone remote. The song then waits at its start, or where it was, until you press Play. If another song still plays, that one pauses at once. Before, the press did nothing or paused the old song, and the new one started anyway.
+- **Mac:** a music folder no longer comes back or goes missing after you close the window and open it again while the library is still being read. The window now always shows the same library.
 - **Windows:** ETA Player always warns before music plays at full volume on this PC's own outputs. If you turn Convert When Needed off while the volume is below 100 %, a message says so, also when nothing plays, and nothing starts until you press Play after it. Before, the warning came only while a song was playing or paused, and the next song could start much louder.
 - **Windows:** Pause works while a song loads. The song then waits, paused, until you press Play. Before, only the song before it paused, and the new one started.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.
