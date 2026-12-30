@@ -18,7 +18,7 @@ static int lo = -1, hi;            /* the stretch: its first and its last; -1: n
 static strip slab;
 static double where, from, since = -9, target;   /* 2.5: between the third and the fourth cover */
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
-static char middle_id[2300], open_id[2300], ask_id[2300];
+static char middle_id[2300], open_id[2300], ask_id[2300], clicked[2300];   /* clicked: the cover of the last click, for a second one */
 static int song_pick = -1;
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
@@ -1213,6 +1213,13 @@ void covers_show_playing(void)
     bring = true;
 }
 static void to_library(const char *id_) { char id[2300]; snprintf(id, sizeof id, "%s", id_); search_open(false); if (!browsing) press_id(NULL, ID_PLAYER + 1, 0, false); covers_open(id); }
+bool covers_twice(bool second)   /* by the second click the album is open, or its cover on the way to the middle */
+{
+    int i = second ? find(clicked) : -1;
+    clicked[0] = 0;
+    if (i >= 0) play_album(&lib->s->a[i], 0);
+    return i >= 0;
+}
 void covers_click(view *v, int id, int arg, bool twice)
 {
     (void)v;
@@ -1231,7 +1238,7 @@ void covers_click(view *v, int id, int arg, bool twice)
         go(row_near(shown, nshown, k), true);
         break;
     }
-    case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
+    case C_COVER: if (twice) break; snprintf(clicked, sizeof clicked, "%s", row[shown[arg]]->id); if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
     case C_SONG: if (a && arg < a->n) { if (twice) play_album(a, arg); song_pick = arg; } break;
