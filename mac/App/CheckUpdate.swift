@@ -38,14 +38,21 @@ enum Releases {
         #endif
     }
 
-    /// The newest version to offer. GitHub's "latest" is the newest stable one; whatever is newer than that, or named like
+    /// The versions to offer, the newest first. GitHub's "latest" is the newest stable one; whatever is newer than that, or named like
     /// a test version, is a test version. A stable version is offered stable ones only.
-    static func pick(latest: String?, feed: [String], running: String) -> (version: String, test: Bool)? {
+    static func offers(latest: String?, feed: [String], running: String) -> [(version: String, test: Bool)] {
         let ok = { (v: String) in v.range(of: "^[0-9]+(\\.[0-9]+)*(-[0-9A-Za-z.]+)?$", options: .regularExpression) != nil }
         let stable = latest.flatMap { ok($0) && !$0.contains("-") ? $0 : nil }
         let isTest = { (v: String) in v.contains("-") || stable.map { older($0, v) } ?? true }
         let from = (stable.map { [$0] } ?? []) + (isTest(running) ? feed.filter(ok) : [])
-        return from.filter { older(running, $0) }.max(by: older).map { ($0, isTest($0)) }
+        return Set(from).filter { older(running, $0) }.sorted { older($1, $0) }.map { ($0, isTest($0)) }
+    }
+
+    /// From the newest version down to the first that GitHub has: its feed also names the tag of a release that is still a
+    /// draft, whose files nobody can get. look: nil for such a version.
+    static func first(_ offers: [(version: String, test: Bool)], look: (String, Bool) async throws -> Found?) async rethrows -> Found {
+        for o in offers { if let f = try await look(o.version, o.test) { return f } }
+        return .upToDate
     }
 
     /// The versions in GitHub's feed of releases
@@ -117,17 +124,20 @@ enum Releases {
             guard code == 200 else { return .failed(refused(feed.1 as? HTTPURLResponse)) }
             // it leads to .../releases/tag/v1.2.0; without a stable release it doesn't
             let tag = latest.url.flatMap { $0.deletingLastPathComponent().lastPathComponent == "tag" ? $0.lastPathComponent : nil }
-            guard let n = pick(latest: tag.flatMap { $0.hasPrefix("v") ? String($0.dropFirst()) : nil }, feed: versions(String(decoding: feed.0, as: UTF8.self)), running: running) else { return .upToDate }
-            let got: File?
-            let (sums, r) = try await session.data(from: base.appendingPathComponent("download/v\(n.version)/SHA256SUMS"))
-            if (r as? HTTPURLResponse)?.statusCode == 200 { got = listed(String(decoding: sums, as: UTF8.self), repo: repo, version: n.version, file: wanted) } else {
-                guard let api = URL(string: "https://api.github.com/repos/\(repo)/releases/tags/v\(n.version)") else { return .noFile(version: n.version) }
-                let (d, a) = try await session.data(from: api)
-                let h = a as? HTTPURLResponse, code = h?.statusCode ?? 0
-                guard code == 200 || code == 404 else { return .failed(refused(h)) }
-                got = described(d, repo: repo, version: n.version, file: wanted)
+            let new = offers(latest: tag.flatMap { $0.hasPrefix("v") ? String($0.dropFirst()) : nil }, feed: versions(String(decoding: feed.0, as: UTF8.self)), running: running)
+            return try await first(new) { v, test in
+                let got: File?
+                let (sums, r) = try await session.data(from: base.appendingPathComponent("download/v\(v)/SHA256SUMS"))
+                if (r as? HTTPURLResponse)?.statusCode == 200 { got = listed(String(decoding: sums, as: UTF8.self), repo: repo, version: v, file: wanted) } else {
+                    guard let api = URL(string: "https://api.github.com/repos/\(repo)/releases/tags/v\(v)") else { return .noFile(version: v) }
+                    let (d, a) = try await session.data(from: api)
+                    let h = a as? HTTPURLResponse, code = h?.statusCode ?? 0
+                    if code == 404 { return nil }
+                    guard code == 200 else { return .failed(refused(h)) }
+                    got = described(d, repo: repo, version: v, file: wanted)
+                }
+                return got.map { .new(version: v, test: test, file: $0) } ?? .noFile(version: v)
             }
-            return got.map { .new(version: n.version, test: n.test, file: $0) } ?? .noFile(version: n.version)
         } catch { return .failed(why(error)) }
     }
 
