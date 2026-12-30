@@ -568,6 +568,10 @@ struct Closed: NSViewRepresentable {
     }
 }
 
+extension MusicLibrary {
+    static let shared = MusicLibrary()   // not the window's, like Player.shared: one that is still being filled goes on after the window is closed, and a second one would save its own folders over these
+}
+
 struct ContentView: View {
     @ObservedObject var parts: SystemParts
     @ObservedObject private var p = Player.shared
@@ -592,7 +596,7 @@ struct ContentView: View {
     @AppStorage("albumArt") private var art = true
     @AppStorage("showsLibrary") private var browsing = false   // the library's covers in place of the playlist (eta-library)
     @AppStorage("showsRadio") private var radio = false   // stations in place of the playlist (eta-radio)
-    @StateObject private var library = MusicLibrary()
+    @ObservedObject private var library = MusicLibrary.shared
 
     var selectedRow: Int? { p.tracks.firstIndex { sel.contains($0.id) } }
 

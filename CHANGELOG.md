@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Mac:** a music folder no longer comes back or goes missing after you close the window and open it again while the library is still being read. The window now always shows the same library.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.
 - **Mac and Windows:** Play Mode icons stay sharp. The ones that are not chosen are white in the dark look. The chosen icon keeps its colour and the pill.
 - **Mac:** ETA Player can live in the menu bar, and does by default. A click on its icon minimizes the window to the Dock, and the music plays on. A click while the window is minimized, hidden, covered or closed shows it again. A right-click (or Control-click) opens a panel with the song and its cover, Play/Pause and Stop, the next three songs (Up Next), and, from the listening log, how often this song was played and today's listening time. View and More have "Show in Menu Bar" to turn it off.
