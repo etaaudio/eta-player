@@ -14,8 +14,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
-| Double-click on a cover plays the album | yes | to do |
-| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | no |
+| Double-click on a cover plays the album | yes | yes |
+| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | yes |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
@@ -27,23 +27,31 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |
-| Many files at once while reading folders | yes | to do |
+| Many files at once while reading folders | yes | yes |
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
-| Playlist | yes | yes |
-| A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
-| Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
-| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
-| A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
+| A playlist of one's own, to add to, sort and clear | no | no |
+| Mix in the playlist's place: ETA picks songs of the library that go together, by a mood (Calm, Balanced, Energetic), with a suggestions add-on signed by ETA, which comes with the player. Shuffle library takes any song, and is what plays without the add-on. Nobody edits the list, a click plays a song and the list goes on from there, and Next teaches it | yes | yes |
+| The rings, in Mix and in the top bar between the search and DSP: which mood comes next. A double-click on those in Mix, or Refresh Mix under More, makes a new list | yes | yes |
+| The listener's own numbers as cards in Mix, of the last 30 days, from the listening log: days in a row, songs, time, how many picks were heard to the end, genres, and top artists with guests | yes | yes |
+| How often each song was played, and when last, in the list | yes | yes |
+| A double-click on the cover in the play bar, or More, leads to where the song plays from: its album, Mix or the stations | yes | yes |
+| Songs dropped on the window play right away, and the list stays as it is | yes | yes |
+| A folder dropped on Mix, or chosen with Add Music there, joins the library | yes | yes |
+| Radio: only by a double-click on Mix; stations of one's own and a search in Radio Browser | yes | to do |
+| The same top bar over the covers, an open album, Mix and the radio: an order leads to the covers in that order | yes | yes |
+| A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | yes |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
-| The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | yes |
 | The last song goes on where it was, after Stop, closing and a restart, another output or the radio (Mac); from its start only if it ended or can't be wound | yes | yes |
-| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar" | yes | no |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar". Windows: in the notification area, with "Show in Notification Area" under More, and Open and Exit in the panel | yes | yes |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
 | WMA plays (versions 1 and 2; on the Mac no WMA Pro or Lossless), with its tags and cover | yes | yes |
 | Lossy songs (MP3, AAC, WMA) play on such an output at four times their sample rate, through a linear-phase filter and with dither | yes | yes |
+| Dither for every lossy song on such an output, also at its own sample rate | yes | yes |
+| The ETA Filter on such an output, by itself for lossy songs, from an add-on signed by ETA, which comes with the player | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | Crossfeed for headphones, as in BAE, for each such output | yes | yes |
@@ -56,27 +64,27 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | DSD a receiver's DAC can't play is converted to PCM, with dither | yes | yes |
 | Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
-| DSP at the top of the window, whatever plays the music: a sine wave in the bar, stepped when the sound modes are off and smooth and orange when they are on, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all sound modes on or off | yes | yes |
-| One switch at the top for crossfeed, dither and the DSD modes, as in Lyte: a double-click on DSP | yes | yes |
+| DSP at the top of the window, whatever plays the music: a sine wave in the bar, smooth and orange while anything is on, chosen or by itself, else stepped, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all of it on or off | yes | yes |
+| One switch at the top for crossfeed, dither, the ETA Filter, a fixed sample rate and the DSD modes, as in Lyte: a double-click on DSP. Off turns every one of them off however often it is pressed, never turns one on, and is kept for each output, also after a restart; songs the output takes then reach it bit for bit at full volume. The volume stays as set. On turns crossfeed on and brings back what else was chosen | yes | yes |
 | The same switch as All in the DSP window | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |
 | Small player | no | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
-| Large covers are kept, too | yes | no |
-| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | no |
+| Large covers are kept, too | yes | yes |
+| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | yes |
 | cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | yes |
 | Media keys | yes | yes |
 | Plays along with Apple's Music app | yes | no |
-| A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | no |
+| A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | yes |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
-| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
-| Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
-| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | yes |
+| Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | yes |
+| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | yes |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
-| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
+| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | yes |
 | Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
 | Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
 | Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |

@@ -10,7 +10,7 @@ enum Etad { static func ask(_ c: String) -> [String: Any] { [:] } }
 let repo = "etaaudio/beta-os"
 var bad = 0
 func expect(_ what: String, _ running: String, _ feed: [String], latest: String?, _ want: String) {
-    let n = Releases.pick(latest: latest, feed: feed, running: running), got = n.map { $0.version + ($0.test ? " test" : "") } ?? "up to date"
+    let n = Releases.offers(latest: latest, feed: feed, running: running).first, got = n.map { $0.version + ($0.test ? " test" : "") } ?? "up to date"
     if got != want { bad += 1; print("FAIL \(what): \(got), not \(want)") }
 }
 func ck(_ what: String, _ ok: Bool) { if !ok { bad += 1; print("FAIL \(what)") } }
@@ -37,6 +37,20 @@ final class Said: @unchecked Sendable { private(set) var all: [String] = []; fun
         expect("ETA: a test version is offered the next one", "1.1.7", ["1.1.8", "1.1.7", old], latest: old, "1.1.8 test")
         expect("ETA: the stable one isn't", old, ["1.1.8", "1.1.7", old], latest: old, "up to date")
         expect("ETA: an old test version gets the stable one", "1.1.7", ["1.1.8", s], latest: s, "1.2.0")
+        // the feed names 1.2.0-beta.10, a draft: its files are "not found" for everyone
+        let stub = Releases.File(url: URL(string: "https://x")!, sha256: "")
+        func offered(_ what: String, _ running: String, has: [String: Releases.Found], _ want: Releases.Found) async {
+            let got = await Releases.first(Releases.offers(latest: old, feed: [b10, b3, b2, old, b10], running: running)) { v, _ in has[v] }
+            if got != want { bad += 1; print("FAIL \(what): \(got), not \(want)") }
+        }
+        let new3 = Releases.Found.new(version: b3, test: true, file: stub), new10 = Releases.Found.new(version: b10, test: true, file: stub)
+        await offered("the newest that is there", b2, has: [b10: new10, b3: new3], new10)
+        await offered("a draft is passed over", b2, has: [b3: new3], new3)
+        await offered("only a draft is newer", b3, has: [b3: new3], .upToDate)
+        await offered("nothing is there", "1.0.0-beta.1", has: [:], .upToDate)
+        await offered("without a file for this Mac: said, not passed over", b2, has: [b10: .noFile(version: b10), b3: new3], .noFile(version: b10))
+        await offered("no answer isn't \"not found\"", b2, has: [b10: .failed("x"), b3: new3], .failed("x"))
+        ck("all of them, the newest first", Releases.offers(latest: old, feed: [b3, b10, old, b2, b10], running: b2).map { $0.version } == [b10, b3])
         ck("the feed", Releases.versions("<id>tag:github.com,2008:https://github.com/x/y/releases</id>\n<id>tag:github.com,2008:Repository/15/v1.2.0-beta.3</id>\n<id>tag:github.com,2008:Repository/15/beta</id><id>tag:github.com,2008:Repository/15/v1.1.0</id>") == [b3, old])
         let sum = String(repeating: "0a", count: 32)
         #if arch(arm64)

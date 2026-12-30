@@ -1,5 +1,6 @@
 /* Songs, albums, search and order: see library.h. SPDX-License-Identifier: MIT */
 #include "library.h"
+#include "json.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -287,6 +288,55 @@ bool keep_save(const keep *k, FILE *f)
     fprintf(f, "end\n");
     return !ferror(f);
 }
+
+/* A list for each field: one value for each song, or for each cover. */
+static void list_open(FILE *f, const char *name) { fprintf(f, "%s\"%s\":[", strcmp(name, "folders") ? "," : "{", name); }
+static void base64(FILE *f, const uint8_t *b, int n)   /* n: a multiple of 3 */
+{
+    static const char C64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (; n > 0; n -= 3, b += 3) { putc(C64[b[0] >> 2], f); putc(C64[(b[0] & 3) << 4 | b[1] >> 4], f); putc(C64[(b[1] & 15) << 2 | b[2] >> 6], f); putc(C64[b[2] & 63], f); }
+}
+_Static_assert(THUMB % 3 == 0, "base64 without padding");
+bool keep_json(const keep *k, FILE *f)
+{
+    enum { TEXTS = 6 };
+    static const char *const NAMES[TEXTS] = { "path", "title", "artist", "album", "albumArtist", "genre" };
+    map named = { 0 };   /* the albums' names as the tags have them: a cover's key has them without accents */
+    char id[2300];
+    const char *comma = "";
+    #define EACH_SONG for (size_t i = (comma = "", 0); i < k->songs.cap; i++) if (k->songs.k[i] && (s = k->songs.v[i]))
+    #define EACH_LOOK for (size_t i = (comma = "", 0); i < k->looks.cap; i++) if (k->looks.k[i] && (l = k->looks.v[i]))
+    const song *s;
+    const sight *l;
+    list_open(f, "folders");
+    for (int i = 0; i < k->nfolders; i++) { if (i) putc(',', f); jput(f, k->folders[i]); }
+    for (int t = 0; t < TEXTS; t++) {
+        putc(']', f); list_open(f, NAMES[t]);
+        EACH_SONG { fputs(comma, f); comma = ","; jput(f, (const char *const[TEXTS]){ s->path, s->title, s->artist, s->album, s->album_artist, s->genre }[t]); }
+    }
+    putc(']', f); list_open(f, "seconds");
+    EACH_SONG { fprintf(f, "%s%.3f", comma, isfinite(s->seconds) ? s->seconds : 0); comma = ","; }
+    putc(']', f); list_open(f, "bpm");
+    EACH_SONG { if (isfinite(s->bpm) && s->bpm > 0) fprintf(f, "%s%g", comma, s->bpm); else fprintf(f, "%snull", comma); comma = ","; album_id(s, id, sizeof id); *map_at(&named, id, true) = s->album; }
+    putc(']', f); list_open(f, "lookID");
+    EACH_LOOK {
+        void **name = map_at(&named, k->looks.k[i], false);
+        const char *nl = strchr(k->looks.k[i], '\n');
+        if (name) snprintf(id, sizeof id, "%.*s%s", (int)(nl + 1 - k->looks.k[i]), k->looks.k[i], (const char *)*name);
+        fputs(comma, f); comma = ","; jput(f, name ? id : k->looks.k[i]);
+    }
+    putc(']', f); list_open(f, "hue");
+    EACH_LOOK { if (l->l.known && l->l.hue >= 0) fprintf(f, "%s%g", comma, l->l.hue); else fprintf(f, "%snull", comma); comma = ","; }
+    putc(']', f); list_open(f, "light");
+    EACH_LOOK { fprintf(f, "%s%g", comma, l->l.known ? l->l.light : -1); comma = ","; }   /* -1: no cover */
+    putc(']', f); list_open(f, "small");
+    EACH_LOOK { fputs(comma, f); comma = ","; if (!l->has) { fputs("null", f); continue; } putc('"', f); base64(f, l->small, THUMB); putc('"', f); }
+    fputs("]}\n", f);
+    #undef EACH_SONG
+    #undef EACH_LOOK
+    map_free(&named);
+    return !ferror(f);
+}
 static int cut_line(char *l, char **v, int most)
 {
     int n = 0;
@@ -338,7 +388,11 @@ uint64_t sum_of(const void *p, size_t n, uint64_t s)
     for (const uint8_t *b = p; n--; b++) s = (s ^ *b) * 1099511628211u;
     return s;
 }
-void sample_name(const char *song, double changed, char out[SAMPLE_NAME]) { snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0))); }
+void sample_name(const char *song, double changed, bool large, char out[SAMPLE_NAME])
+{
+    uint64_t sum = sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0));
+    snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)(large ? sum_of("large", 5, sum) : sum));
+}
 bool sample_ours(const char *n, bool *unfinished)   /* 0123456789abcdef.cover, or 0123456789abcdef-01234567.new */
 {
     static const char HEX[] = "0123456789abcdef";
@@ -371,6 +425,45 @@ int disc_of(const song *s)
     snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, s->path);
     const char *name = dir + slash(dir) + 1;
     return eta_disc((const uint8_t *)name, strlen(name)) == 1 ? disc_number(name) : 0;
+}
+
+/* ponytail: of a song that is in two of its folders only the copy that shows counts; ask shelf_parts if that ever hides a folder */
+static uint64_t tags_sum(const song *s)
+{
+    const char *all[] = { s->title, s->artist, s->album_artist, s->album };
+    uint64_t one = sum_of(&s->track, sizeof s->track, 0);
+    for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
+    return one;
+}
+uint64_t album_mark(const album *a) { uint64_t m = sum_of(a->id, strlen(a->id), 0); for (int i = 0; i < a->n; i++) m += tags_sum(a->songs[i]); return m; }
+eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
+{
+    size_t most = (size_t)a->n + 1;
+    int *track = malloc(most * sizeof *track), *title = malloc(most * sizeof *title);
+    char (*name)[1100] = malloc(most * sizeof *name), (*id)[2300] = malloc(most * sizeof *id);
+    eta_odd odd = { ETA_ODD_NOT, 0, 0 };
+    if (!track || !title || !name || !id) abort();
+    for (int i = 0; i < a->n; i++) album_id(a->songs[i], id[i], sizeof *id);
+    for (int i = 0, n, first; i < a->n && odd.kind == ETA_ODD_NOT && !album_singles(a); i++) {   /* Singles gathers loose songs of many folders */
+        for (first = 0; strcmp(id[first], id[i]); first++) {}
+        if (first < i || !a->songs[i]->album[0]) continue;   /* without an album's name they are loose ones, whose numbers say nothing */
+        *mark = sum_of(id[i], strlen(id[i]), 0);
+        n = 0;
+        for (int j = i; j < a->n; j++) if (!strcmp(id[j], id[i])) {
+            const song *s = a->songs[j];
+            char cut[1000];
+            snprintf(cut, sizeof cut, "%s", s->title[0] ? s->title : s->path + slash(s->path) + 1);
+            plain_text(cut, name[n], sizeof *name);
+            track[n] = s->track;
+            for (title[n] = 0; strcmp(name[title[n]], name[n]); title[n]++) {}
+            *mark += tags_sum(s);   /* added, so that the same songs in another order have the same sum */
+            n++;
+        }
+        odd = eta_odd_tracks(track, title, (size_t)n);
+        snprintf(folder, cap, "%.*s", (int)strcspn(id[i], "\n"), id[i]);
+    }
+    free(track); free(title); free(name); free(id);
+    return odd;
 }
 
 typedef struct { char *id; song *s; char *dir; int disc; } filed;
@@ -462,6 +555,25 @@ static void fill(album *a, struct block **m)
     free(v); free(g);
 }
 
+static bool in_library(const keep *k, const song *s) { for (int i = 0; i < k->nfolders; i++) if (path_inside(s->path, k->folders[i])) return true; return false; }
+song **keep_folders(const keep *k, int *n)
+{
+    map one = { 0 };
+    char dir[2300];
+    for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i] && in_library(k, k->songs.v[i])) {
+        song *s = k->songs.v[i];
+        snprintf(dir, sizeof dir, "%s", s->path);
+        dir[slash(dir)] = 0;
+        void **v = map_at(&one, dir, true);
+        if (!*v || strcmp(s->path, ((song *)*v)->path) < 0) *v = s;
+    }
+    song **all = malloc((one.n + 1) * sizeof *all);
+    if (!all) abort();
+    *n = 0;
+    for (size_t i = 0; i < one.cap; i++) if (one.k[i]) all[(*n)++] = song_ref(one.v[i]);
+    map_free(&one);
+    return all;
+}
 shelf *shelf_parts(const keep *k)
 {
     shelf *h = calloc(1, sizeof *h);
@@ -471,9 +583,7 @@ shelf *shelf_parts(const keep *k)
     if (!h || !f) abort();
     for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i]) {
         song *s = k->songs.v[i];
-        bool in = false;
-        for (int j = 0; j < k->nfolders && !in; j++) in = path_inside(s->path, k->folders[j]);
-        if (!in) continue;
+        if (!in_library(k, s)) continue;
         char id[2300], dir[1100];
         album_id(s, id, sizeof id);
         int cut = slash(s->path);
@@ -994,6 +1104,36 @@ shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void 
     free(root); free(head); free(c); free(p); free(inside); free(l); free(h->a);
     h->a = a; h->n = count;
     return h;
+}
+
+static bool same_words(const char *a, const char *b)
+{
+    char x[1100], y[1100], cut[1000];
+    snprintf(cut, sizeof cut, "%s", a); plain_text(cut, x, sizeof x);
+    snprintf(cut, sizeof cut, "%s", b); plain_text(cut, y, sizeof y);
+    return !strcmp(x, y);
+}
+/* How well one of an album's songs stands for t: 0 not at all, 4 a copy with its number too: there is an "Intro" on each disc. */
+static int stands_for(const song *o, const song *t)
+{
+    if (fabs(o->seconds - t->seconds) > 2 || !same_words(o->title, t->title)) return 0;
+    if (!same_words(o->artist, t->artist)) return t->artist[0] ? 0 : 1;
+    return !same_format(o, t) ? 2 : disc_of(o) != disc_of(t) || o->track != t->track ? 3 : 4;
+}
+int shelf_song(const shelf *s, const song *t, int *at)
+{
+    char id[2300];
+    int in = -1, best = 0;
+    for (int i = 0; i < s->n; i++) for (int j = 0; j < s->a[i].n; j++) if (!strcmp(s->a[i].songs[j]->path, t->path)) { *at = j; return i; }
+    album_id(t, id, sizeof id);
+    int home = shelf_find(s, id);
+    /* The loose songs of a folder have one ID, but each can stand behind an album of its own (find_homes): then those too, for a song that this one is no better than. */
+    for (int all = 0; all < 2 && !best && (!all || eta_loose(t->path)); all++) for (int i = all ? 0 : home; i >= 0 && i < (all ? s->n : home + 1); i++) for (int j = 0; j < s->a[i].n; j++) {
+        const song *o = s->a[i].songs[j];
+        int k = !all || eta_sound_worth(o->f) >= eta_sound_worth(t->f) ? stands_for(o, t) : 0;
+        if (k > best) { best = k; in = i; *at = j; }
+    }
+    return in;
 }
 
 /* ---- order ---- */

@@ -66,7 +66,7 @@ struct Now: Codable, Equatable {
     var trouble: String?
     var stop: Bool?                                 // there is something to stop; nil: an older ETA Player, which doesn't know Stop
     var volume: Volume?                             // of the Mac's own output; nil: a receiver, which has none, or an older ETA Player
-    var removes: Bool?                              // songs can be taken off the playlist; nil: an older ETA Player
+    var removes: Bool?                              // songs can be taken off the list; nil: an older ETA Player. False since ETA makes the list
 
     struct Volume: Codable, Equatable { var at: Double, fixed: Bool }   // 0 to 100; fixed: DSD plays, which can't be turned down
 
@@ -128,7 +128,7 @@ struct Press: Codable {
     enum Key: String, Codable { case play, pause, stop, volume, remove, next, previous, seek, song, receiver, mode, library, cover, album, add, lists, list, pick, open, eta }
     var key: Key, source = Source.files
     var at: Double?, id: String?
-    var songs: [Int]?   // of the album `id`, to add to the playlist; none: all of them
+    var songs: [Int]?   // of the album `id`, for `add`, which plays them since ETA makes the list; none: all of them
     var song: String?   // with `pick`: this one of the Music app's list `id`, at place `at`
 }
 

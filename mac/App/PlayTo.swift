@@ -56,7 +56,7 @@ struct HereCard: View {
             HStack {
                 Text("Sample Rate")
                 Spacer(minLength: 8)
-                Picker("Sample Rate", selection: Binding(get: { made ? rate : 0 }, set: { r in rate = r; if r > 0 { converts() }; Task.detached { Here.shared.rate(r) } })) {
+                Picker("Sample Rate", selection: Binding(get: { made ? rate : 0 }, set: { r in rate = r; if r > 0 { converts() }; if let id = p.here?.id { Here.choose(r, id); if r > 0 { Here.off(id, false) } }; Task.detached { Here.shared.dither(); Here.shared.rate() } })) {
                     Text("Automatic").tag(0)
                     ForEach(rates, id: \.self) { Text("\(String(format: "%g", Double($0) / 1000)) kHz").tag($0) }
                     if !Here.dsd(rates).isEmpty { Divider(); ForEach(Here.dsd(rates), id: \.self) { Text("DSD\($0) (DoP)").tag($0) } }

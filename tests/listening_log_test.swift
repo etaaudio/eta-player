@@ -6,7 +6,7 @@
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-listening-\(getpid())"), file = dir.appendingPathComponent("new/listening.jsonl")
         let name = "eta-listening-test-\(getpid())", settings = UserDefaults(suiteName: name)!
-        defer { try? FileManager.default.removeItem(at: dir); settings.removePersistentDomain(forName: name); UserDefaults.standard.removeObject(forKey: "lastPlayed") }
+        defer { try? FileManager.default.removeItem(at: dir); settings.removePersistentDomain(forName: name); ["lastPlayed", "lastPlace"].forEach(UserDefaults.standard.removeObject) }
         func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !ok { exit(1) } }
         func opened() -> ListeningLog { ListeningLog(file, settings: settings) }
         func song(_ title: String, artist: String = "Bright Cartography", album: String = "Atlas of Small Rooms", file: String? = nil) -> Track {
@@ -80,6 +80,32 @@
         l.pause(true); check(l.top(9).isEmpty && opened().top(9).isEmpty, "paused, there are none")
         l.pause(false); check(l.top(9) == top, "and then they are back")
 
+        // ETA Player goes on with the last song where it was, also after a restart.
+        check(l.clear(), "cleared for a restart"); clock = noon
+        play(l, "Paper Harbor", 0, 40); l.hear(nil); l = opened(); clock += 600
+        play(l, "Paper Harbor", 40, 80); check(stats(l, "Paper Harbor") == [1, 80], "a song that goes on after a restart is no new play")
+        l.hear(nil); check(opened().plays.map(\.seconds) == [80], "and the file has it once")
+        l = opened(); play(l, "Paper Harbor", 0, 40); check(stats(l, "Paper Harbor") == [2, 120], "from the start it is one")
+        l.hear(nil); l = opened(); clock += 86400; play(l, "Paper Harbor", 40, 80); check(stats(l, "Paper Harbor", on: clock) == [3, 40], "and so it is on another day")
+
+        // What Mix shows: how often and when last, today's numbers, and what became of ETA's choices.
+        check(l.clear() && l.entries == nil && l.played(song("Paper Harbor")) == nil, "an empty log has no numbers, and no zeros")
+        clock = noon - 86400; play(l, "Paper Harbor", 0, 40); clock = noon; play(l, "Paper Harbor", 0, 50); play(l, "Stairs at Nine", 0, 40)
+        check(l.played(song("Paper Harbor"))?.plays == 2 && l.played(song("Paper Harbor"))?.last == noon && l.played(song("Tin Orchard")) == nil, "how often a song was played, and when last")
+        func today(_ l: ListeningLog) -> [Double]? { l.entries.map { e in let i = Insights(plays: e.plays, ends: e.ends, library: [], now: noon + 3600); return [i.secondsToday, Double(i.songsToday), Double(i.heard), Double(i.ended)] } }
+        check(today(l) == [90, 2, 0, 0], "today's time and songs")
+        func chose(_ title: String, _ k: Outcome.Kind, _ mood: Mood? = .calm) { l.chose(Outcome(path: "/Demo Music/\(title).flac", kind: k), .init(track: song(title), from: mood.map { .mix($0) } ?? .picked), time: clock) }
+        chose("Paper Harbor", .listen); chose("Stairs at Nine", .skip(played: 3.5)); chose("Tin Orchard", .skip(played: 40)); chose("Moth Parade", .listen, nil)
+        check(today(l) == [90, 2, 1, 3], "ETA's choices heard to the end and skipped, without the listener's own")
+        l.hear(nil); let again = opened()
+        check(today(again) == today(l) && again.learnt == l.learnt && again.learnt.map(\.kind) == [.listen, .skip(played: 3.5), .skip(played: 40)] && again.played(song("Paper Harbor"))?.plays == 2, "the same after a restart, and ETA still knows the skips")
+        let library = MixSong(path: "/x", title: "Paper Harbor", artist: "Bright Cartography", album: "Atlas of Small Rooms", genre: "Jazz", bpm: nil)
+        check(l.plays[0].key == Insights.key(library), "a song of the library has the log's key, by which its genre is found")
+        check(again.plays.map(\.title) == ["Paper Harbor", "Paper Harbor", "Stairs at Nine"], "a choice is no play")
+        l.pause(true); chose("Winter Ferry", .listen); check(l.entries == nil && l.played(song("Paper Harbor")) == nil && l.choices.count == 3, "paused, there are no numbers, and nothing is recorded")
+        l.pause(false); check(today(l)?[2] == 1, "and then they are back")
+        check(l.clear() && l.entries == nil && l.learnt.isEmpty && l.played(song("Paper Harbor")) == nil, "cleared, they are gone")
+
         // What the player says goes into the log.
         let p = Player()
         p.send = { _, _ in nil }
@@ -88,13 +114,16 @@
         func say(_ state: String, _ at: Double, _ t: Track? = nil) async throws {
             nonisolated(unsafe) let s: [String: Any] = ["player": ["state": state, "index": 1, "position_s": at, "duration_s": 2.0] as [String: Any]]
             p.ask = { $0 == "status" ? s : [:] }; p.asked += 1
-            p.queue = [t ?? song("Cupboard Moonlight")]; p.status = s
+            p.list.gave([t ?? song("Cupboard Moonlight")]); p.status = s
             try await Task.sleep(for: .milliseconds(20))
         }
         try await say("paused", 0); try await say("paused", 1.5); check(l.plays.isEmpty, "a paused song isn't heard")
-        try await say("playing", 0); try await say("playing", 1.5); check(l.plays.map(\.title) == ["Cupboard Moonlight"] && l.plays[0].seconds == 1.5, "a playing one is")
+        try await say("playing", 0.1); try await say("playing", 1.6); check(l.plays.map(\.title) == ["Cupboard Moonlight"] && l.plays[0].seconds == 1.5, "a playing one is")
+        try await say("playing", 10); try await say("playing", 11.5); p.ask = { _ in [:] }; p.asked += 1; p.status = [:]; try await Task.sleep(for: .milliseconds(20))
+        for at in [0, 11.5, 13] { try await say("playing", at) }
+        check(l.plays.map(\.seconds) == [4.5], "one that goes on after Stop is no new play, though the player says 0 until it is there")
         let radio = Track(Station(id: "1", name: "Radio", url: URL(string: "http://127.0.0.1:9/radio")!))
-        try await say("playing", 0, radio); try await say("playing", 1.5, radio)
+        try await say("playing", 0.1, radio); try await say("playing", 1.5, radio)
         check(l.plays.map(\.title) == ["Cupboard Moonlight"], "radio isn't")
     }
 }

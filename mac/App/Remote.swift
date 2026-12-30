@@ -25,6 +25,7 @@ import SwiftUI
     private var sent = Now(), songs: [Song] = [], pictures: [Source: News] = [:]
     private var musicNow = Playing(), asking = false
     private var was = (files: false, music: false), want: Want?
+    private var refused: String?   // what the phone asked for and can't have, until its next button
 
     private init() {
         let d = UserDefaults.standard
@@ -135,11 +136,11 @@ import SwiftUI
         var n = Now()
         n.music = musicNow
         if pl != nil {
-            n.files = Playing(playing: !p.paused, title: t?.title ?? pl?["track"] as? String ?? "", artist: t?.artist ?? "", album: t?.album ?? "", note: p.pausing ? "Pausing…" : p.quality ?? (pl?["rate"] as? Int == 0 ? "Loading…" : ""),
+            n.files = Playing(playing: p.plays, title: t?.title ?? pl?["track"] as? String ?? "", artist: t?.artist ?? "", album: t?.album ?? "", note: p.pausing ? "Pausing…" : p.quality ?? (pl?["rate"] as? Int == 0 ? "Loading…" : ""),
                               at: pl?["position_s"] as? Double ?? 0, of: pl?["duration_s"] as? Double ?? 0, cover: t.map { "f\($0.id)" } ?? "", song: t?.id.uuidString)
         } else if let t {   // on its way, or the last one, which Play starts where it was
-            let row = p.tracks.first { $0.id == t.id } ?? p.tracks.first { $0.url.path == t.url.path }   // after a restart the last song isn't the one in the playlist
-            n.files = Playing(title: t.title, artist: t.artist, album: t.album, note: p.busy ? "Loading…" : p.away ? "Disk not connected" : t.format, at: p.startsAt(t), of: t.seconds, cover: "f\(t.id)", song: row?.id.uuidString)
+            let row = p.tracks.first { $0.id == t.id }
+            n.files = Playing(playing: p.plays, title: t.title, artist: t.artist, album: t.album, note: p.busy ? "Loading…" : p.away ? "Disk not connected" : t.format, at: p.startsAt(t), of: t.seconds, cover: "f\(t.id)", song: row?.id.uuidString)
         }
         // One plays at a time, also when it was started on the Mac: the one that began last.
         let new = (files: n.files.playing && !was.files, music: n.music.playing && !was.music)
@@ -150,11 +151,11 @@ import SwiftUI
         n.receivers = p.here != nil ? [] : e.receiverChoices.map { Receiver(id: $0.id, name: $0.name, on: $0.on) }
         n.mode = e.mode(want)?.name
         let tell = e.tell
-        n.trouble = tell.kind == .bad && p.here == nil ? "\(tell.title). \(tell.text)" : p.message   // why a song didn't play, as in the Mac's window
+        n.trouble = tell.kind == .bad && p.here == nil ? "\(tell.title). \(tell.text)" : p.message ?? refused   // why a song didn't play, as in the Mac's window
         n.stop = p.busy
         n.volume = p.here != nil && converts ? Now.Volume(at: UserDefaults.standard.object(forKey: "volume") as? Double ?? 100, fixed: p.player?["dop"] as? Bool == true) : nil
-        n.removes = true
-        let list = p.tracks.map { Song(id: $0.id.uuidString, title: $0.title, artist: $0.artist, format: $0.format, seconds: $0.seconds, playable: $0.playable) }
+        n.removes = false
+        let list = p.list.rows[(p.list.at ?? 0)...].map(\.track).map { Song(id: $0.id.uuidString, title: $0.title, artist: $0.artist, format: $0.format, seconds: $0.seconds, playable: $0.playable) }
         if n != sent || list != songs { broadcast(News(now: n, songs: list == songs ? nil : list)) }
         if n.files.cover != sent.files.cover { picture(.files, n.files.cover, t?.url) }
         if n.music.cover != sent.music.cover { picture(.music, n.music.cover, nil) }
@@ -198,11 +199,11 @@ import SwiftUI
     private func pauseMusic() { queue.async { [music] in music.press(.pause, at: nil) } }
 
     /// A paused file keeps the Mac's own sound out of ETA (etad's source_override), so it stops. The player keeps its place.
-    private func leaveFiles() { if let p, p.player != nil { p.stop() } }
+    private func leaveFiles() { if let p, p.busy { p.stop() } }
 
     private func press(_ k: Press, _ w: Wire<Press>) {
         guard let p else { return }
-        if ![.library, .cover, .lists, .list].contains(k.key) { p.message = nil }   // a button: the last error is over. The others the phone asks by itself
+        if ![.library, .cover, .lists, .list].contains(k.key) { p.message = nil; refused = nil }   // a button: the last error is over. The others the phone asks by itself
         switch (k.key, k.source) {
         case (.receiver, _):
             if let c = EtaPanel(p: p).receiverChoices.first(where: { $0.id == k.id }) { p.run(c.command) }   // only one from the list
@@ -220,21 +221,27 @@ import SwiftUI
         case (.album, _):
             guard let a = shelf.songs(k.id, at: k.at.flatMap { Int(exactly: $0) } ?? 0) else { return }
             pauseMusic()
-            p.play(album: a.all, from: a.from)
-        case (.add, _):
+            p.play(songs: a.all, from: a.from, album: true)
+        case (.add, _):   // nothing can be added to ETA's list: it plays now, and then the list goes on
             guard let a = shelf.album(k.id) else { return }
-            p.add(urls: (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url })
-        case (.remove, .files): if let t = p.tracks.first(where: { $0.id.uuidString == k.id }) { p.remove([t.id]) }
+            let some = (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url }
+            if some.isEmpty { return }
+            pauseMusic()
+            p.play(songs: some)
+        case (.remove, .files):   // from an app that doesn't look at `removes`, or did so before: it is told why, and gets the list again, as it may have taken the song out of its own
+            refused = "ETA makes this list, so songs can't be removed. Skip a song, and ETA learns from it."
+            songs = []
+            tell()
         case (.volume, .files):
             guard let at = k.at, at.isFinite, p.here != nil, converts, p.player?["dop"] as? Bool != true else { return }
             UserDefaults.standard.set(min(max(at.rounded(), 0), 100), forKey: "volume")
             Task.detached { Here.shared.setVolume() }
         case (.play, .files):
             pauseMusic()
-            if p.player != nil { p.run("play resume") } else { p.playPause(selected: nil) }
+            if p.busy { p.run("play resume") } else { p.playPause() }
         case (.stop, .files): if p.busy { p.stop() }   // also a song on its way, which has no player yet
+        case (.pause, .files): if p.busy { p.run("play pause") }
         case (_, .files) where p.player == nil: break   // nothing to steer
-        case (.pause, .files): p.run("play pause")
         case (.next, .files): p.run("play next")
         case (.previous, .files): p.run("play prev")
         case (.seek, .files): if let at = k.at, at.isFinite, at >= 0 { p.run("play seek \(at)") }

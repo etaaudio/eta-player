@@ -50,6 +50,34 @@ static const char *names(const char *q, const shelf *s, order o)
 }
 static bool not_gone(const song *s, void *arg) { (void)arg; return strcmp(s->title, "Hidden") != 0; }
 
+static void test_odd(void)   /* the album's folder without "CD 1"; another sum with other tags; loose songs say nothing */
+{
+    static const char *const DIR[] = { "good", "high\\CD 1", "same", "loose" }, *const ALBUM[] = { "Good", "High", "Same", "" }, *const TITLE[4][3] = { { "Dawn", "Noon", "Dusk" }, { "Salt", "Pepper", "Thyme" }, { "Oak", "Birch", "Elm" }, { "Red", "Green", "Blue" } };
+    keep k = { 0 };
+    char p[60], dir[300] = "";
+    uint64_t mark = 0, was;
+    keep_add(&k, "M:\\a");
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) {
+        snprintf(p, sizeof p, "M:\\a\\%s\\%d.flac", DIR[i], j);
+        tags t = { .title = (char *)TITLE[i][j], .artist = "Ann", .album = (char *)ALBUM[i], .track = i == 0 ? j + 1 : i == 2 ? 1 : 1405 + j, .seconds = 200, .f = CD };
+        keep_put(&k, song_new(p, 5, &t, false));
+    }
+    shelf *s = shelf_make(&k, true, NULL, NULL);
+    assert(s->n == 4);
+    for (int i = 0; i < s->n; i++) {
+        eta_odd o = album_odd(&s->a[i], dir, sizeof dir, &mark);
+        const char *t = s->a[i].title;
+        assert(o.kind == (!strcmp(t, "High") ? ETA_ODD_HIGH : !strcmp(t, "Same") ? ETA_ODD_SAME : ETA_ODD_NOT));
+        if (o.kind == ETA_ODD_SAME) assert(o.songs == 3 && o.number == 1);
+        if (o.kind != ETA_ODD_HIGH) continue;
+        assert(o.number == 1407 && !strcmp(dir, "M:\\a\\high"));
+        was = mark; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark == was);
+        song *x = s->a[i].songs[0]; s->a[i].songs[0] = s->a[i].songs[2]; s->a[i].songs[2] = x;
+        album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark == was);   /* in another order too */
+        s->a[i].songs[0]->track++; album_odd(&s->a[i], dir, sizeof dir, &mark); assert(mark != was);
+    }
+    shelf_free(s); end(&k);
+}
 static void test_library(void)
 {
     keep k = some();
@@ -376,6 +404,17 @@ static void test_editions(void)
     printf("ok   library: editions of an album are one, each by name, or each by itself\n");
 }
 
+/* A song that plays and isn't listed itself: 1 if the one that stands for it has its title and length, 0 if not, -1 without one. */
+static int plays(const shelf *s, const char *dir, const char *title, sound f, const char *artist, double seconds)
+{
+    char path[200];
+    snprintf(path, sizeof path, "/m/%s/9", dir);
+    song *t = song_new(path, 0, &(tags){ .title = (char *)title, .artist = (char *)artist, .seconds = seconds, .f = f }, false);
+    int j = -1, i = shelf_song(s, t, &j);
+    bool is = i >= 0 && j >= 0 && j < s->a[i].n && !strcmp(s->a[i].songs[j]->title, title) && fabs(s->a[i].songs[j]->seconds - seconds) <= 2;
+    song_drop(t);
+    return i < 0 ? -1 : is ? 1 : 0;
+}
 static void test_singles(void)
 {
 #define BELLS { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", CD, "Volt/Amp", .cover = 1 }
@@ -400,6 +439,10 @@ static void test_singles(void)
     shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", CD, 2)); assert(s->n == 1 && s->a->n == 2 && in(s, "/m/Unsorted/Missing tags/x\n") == s->a); shelf_free(s);   /* an album has it: it stands behind that one */
     s = ONE(NULL, BELLS, STRAY("Volt/Amp", CD, 2)); assert(s->n == 1 && s->a->n == 2); shelf_free(s);
+    s = ONE(NULL, { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", HI, "Volt/Amp", .cover = 1 }, STRAY("", CD, 1)); assert(s->n == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 202) == 1);   /* while it plays, its album is the open one: also with a better format, and without an artist tag */
+    assert(plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Cover Band", 202) == -1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 260) == -1); shelf_free(s);
+    s = ONE(NULL, BELLS, { "Tern/Low", "Low", "Glass Pier|Ferry", CD, "Tern", .cover = 2, .longer = 20 }, { "Unsorted/Mixes/F04", "", "Back by Dusk", CD, "Volt/Amp", .longer = 1 }, { "Unsorted/Mixes/F04", "", "Ferry", CD, "Tern", .from = 2, .longer = 20 });   /* two of one folder, each behind an album of its own */
+    assert(s->n == 2 && plays(s, "Unsorted/Mixes/F04", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Mixes/F04", "Ferry", CD, "Tern", 222) == 1); shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", HI, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);            /* a better copy */
     s = ONE(NULL, BELLS, STRAY("", CD, 60)); assert(s->n == 2 && in(s, S)); shelf_free(s);           /* another recording */
     s = ONE(NULL, BELLS, STRAY("Cover Band", CD, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);  /* another artist's */
@@ -564,13 +607,36 @@ static void test_tempo(void)
     printf("ok   library: tempo and the covers' colours\n");
 }
 
+static int looks(void *ctx, const char *version)   /* a made-up GitHub: " <version>=<what a check finds>" for each release it has */
+{
+    char key[44];
+    snprintf(key, sizeof key, " %s=", version);
+    const char *p = strstr(ctx, key);
+    return p ? atoi(p + strlen(key)) : REL_NONE;
+}
+static void offers(const char *has, const char *latest, const char *feed, const char *running, int want, const char *version, bool is_test)
+{
+    char v[40]; bool test = false;
+    int found = rel_offer(latest, feed, running, looks, (void *)has, v, &test);
+    if (found != want || strcmp(v, version) || test != is_test) { printf("FAIL running %s, GitHub has%s: %d \"%s\"%s\n", running, has, found, v, test ? " test" : ""); exit(1); }
+}
 static void test_release(void)
 {
     assert(rel_older("1.2.0-beta.3", "1.2.0-beta.10") && rel_older("1.2.0-beta.10", "1.2.0") && rel_older("1.2.0", "1.10.0") && !rel_older("1.2.0", "1.2.0") && !rel_older("1.2.1", "1.2.0"));
     char v[40]; bool test;
     static const char *const FEED = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id> <id>tag:github.com,2008:Repository/1/v1.2.0</id><id>tag:github.com,2008:Repository/1/v9;rm</id>";
-    assert(!rel_pick("1.2.0", FEED, "1.2.0", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", v, &test) && !strcmp(v, "1.2.0") && !test);
-    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    assert(!rel_pick("1.2.0", FEED, "1.2.0", "", v, &test) && rel_pick("1.2.0", FEED, "1.1.9", "", v, &test) && !strcmp(v, "1.2.0") && !test);
+    assert(rel_pick("1.2.0", FEED, "1.2.0-beta.9", "", v, &test) && !strcmp(v, "1.3.0-beta.1") && test);   /* test versions only for who has one */
+    /* the feed names v1.3.0-beta.3, a draft: its files are "not found" for everyone */
+    static const char *const DRAFT = "<id>tag:github.com,2008:Repository/1/v1.3.0-beta.3</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.2</id><id>tag:github.com,2008:Repository/1/v1.3.0-beta.1</id><id>tag:github.com,2008:Repository/1/v1.2.0</id>";
+    offers(" 1.3.0-beta.3=2 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.3", true);
+    offers(" 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NEW, "1.3.0-beta.2", true);
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.3.0-beta.2", REL_UP_TO_DATE, "", false);   /* only the draft is newer */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.2.0-beta.9", REL_NEW, "1.2.0", false);      /* down to the stable one, which is no test version */
+    offers(" 1.2.0=2", "1.2.0", DRAFT, "1.1.0", REL_NEW, "1.2.0", false);
+    offers("", "1.2.0", DRAFT, "1.1.0", REL_UP_TO_DATE, "", false);
+    offers(" 1.3.0-beta.3=3 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_NO_FILE, "1.3.0-beta.3", true);   /* it is there, without a file for this PC: said, not passed over */
+    offers(" 1.3.0-beta.3=4 1.3.0-beta.2=2", "1.2.0", DRAFT, "1.3.0-beta.1", REL_FAILED, "1.3.0-beta.3", true);    /* no answer isn't "not found" */
     char sum[65];
     static const char *const SUMS = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ETA-1.2.0-macOS.pkg\r\n"
                                     "FEDCBA9876543210fedcba9876543210fedcba9876543210fedcba9876543210 *ETA-1.2.0-windows-setup.exe\n";
@@ -627,15 +693,32 @@ static void test_release(void)
     printf("ok   library: which release to offer, and its checksum\n");
 }
 
+static void test_folders(void)   /* one song of each, also where a copy stands for them */
+{
+    static const char *const P[] = { "/m/A/2.flac", "/m/A/1.flac", "/m/Copy of A/1.flac", "/m/Copy of A/2.flac", "/m/3.flac", "/away/B/1.flac" };
+    keep k = { 0 };
+    int n = 0;
+    keep_add(&k, "/m");
+    for (size_t i = 0; i < NEL(P); i++) { tags t = { .seconds = 100, .year = 1970 }; eta_tags_from_name(P[i], &t); keep_put(&k, song_new(P[i], 1, &t, false)); eta_tags_free(&t); }
+    song **s = keep_folders(&k, &n);
+    bool a = false, copy = false, top = false;
+    for (int i = 0; i < n; i++) { a |= !strcmp(s[i]->path, P[1]); copy |= !strcmp(s[i]->path, P[2]); top |= !strcmp(s[i]->path, P[4]); song_drop(s[i]); }
+    assert(n == 3 && a && copy && top);
+    free(s);
+    for (size_t i = 0; i < k.songs.cap; i++) if (k.songs.k[i]) song_drop(k.songs.v[i]);
+    map_free(&k.songs); free(k.folders[0]); free(k.folders);
+    printf("ok   library: a song of each folder\n");
+}
 static void test_samples(void)
 {
     char a[SAMPLE_NAME], b[SAMPLE_NAME];
     bool half;
     assert(sum_of("a", 1, 0) == 0xaf63dc4c8601ec8cu && sum_of("foobar", 6, 0) == 0x85944171f73967e8u && sum_of("bar", 3, sum_of("foo", 3, 0)) == sum_of("foobar", 6, 0));   /* FNV-1a's own examples */
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, a);
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, false, a);
     assert(strlen(a) == SAMPLE_NAME - 1 && sample_ours(a, &half) && !half);
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.635, b); assert(strcmp(a, b));   /* changed */
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\2.flac", 13442868188.634, b); assert(strcmp(a, b));
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.635, false, b); assert(strcmp(a, b));   /* changed */
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\2.flac", 13442868188.634, false, b); assert(strcmp(a, b));
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, true, b); assert(strcmp(a, b) && sample_ours(b, &half) && !half);   /* the large one */
     assert(sample_ours("0123456789abcdef-89abcdef.new", &half) && half);
     static const char *const NOT[] = { "", "cover", "0123456789abcdef", "0123456789ABCDEF.cover", "0123456789abcde.cover", "0123456789abcdef0.cover", "0123456789abcdef.cover.bak", "0123456789abcdef.jpg",
                                        "x0123456789abcdef.cover", "0123456789abcdef-89abcde.new", "0123456789abcdef-89abcdef.cover", "0123456789abcdef.new", "0123456789abcdef-89abcdef0.new", "folder.jpg" };
@@ -744,4 +827,4 @@ static void test_names(void)   /* what Album Art searches for: the Mac's album_i
     printf("ok   album art: names from the files and the folder\n");
 }
 
-int main(void) { test_names(); test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); }
+int main(void) { test_odd(); test_names(); test_library(); test_stretch(); test_dates(); test_shared(); test_unlook(); test_answers(); test_copies(); test_same_cover(); test_tags(); test_editions(); test_singles(); test_bar(); test_key(); test_tempo(); test_release(); test_samples(); test_folders(); }

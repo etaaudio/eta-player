@@ -1,10 +1,10 @@
-// ETA Player: a drag-and-drop music player for the Mac, bit-perfect. SPDX-License-Identifier: MIT
+// ETA Player: a music player for the Mac, bit-perfect. SPDX-License-Identifier: MIT
 //
 // It plays through etad's own player (the `eta play` path), which feeds the network stream
 // directly: macOS's mixer and volume are never in the way, the same result as hog mode on the
 // "ETA" device. Each track is read into RAM before it plays, and the next one while it plays.
 // The settings eta-tui offers (send cycle, receiver buffer and DAC, DSD, network path, pairing) sit
-// in the panel beside the playlist (EtaPanel.swift, in eta-sender). The bar and the panel are macOS's own parts: Liquid Glass from macOS 26. Talks to etad over XPC (play: it hands over the files, opened here as the
+// in the panel beside the list (EtaPanel.swift, in eta-sender). The bar and the panel are macOS's own parts: Liquid Glass from macOS 26. Talks to etad over XPC (play: it hands over the files, opened here as the
 // user) and its status socket (everything else, docs/status-socket.md).
 import AudioToolbox
 import AVFoundation
@@ -98,15 +98,14 @@ func audioFiles(_ urls: [URL]) -> [URL] {
     }
 }
 
-/// What was dropped on the playlist: its songs, in the order of the drop, and its folders with and without any. The folders by their real path, as the library names them.
+/// What was dropped, or chosen with Add Music: its songs, in the order of the drop, and its folders with and without any. The folders by their real path, as the library names them.
 func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var songs: [URL] = [], folders: [URL] = [], empty: [URL] = []
     for u in urls {
         var dir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), dir.boolValue else { songs += audioFiles([u]); continue }
-        let d = realpath(u.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? u, new = audioFiles([d])
-        songs += new
-        if new.isEmpty { empty.append(d) } else { folders.append(d) }
+        let d = realpath(u.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? u
+        if audioFiles([d]).isEmpty { empty.append(d) } else { folders.append(d) }
     }
     return (songs, folders, empty)
 }
@@ -115,43 +114,49 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
 @MainActor final class Player: ObservableObject {
     static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
-    @Published var tracks: [Track] = []
-    @Published var status: [String: Any] = [:] { didSet { if let t = playing { if t != last { last = t }; mark(t) }; keepPlace() } }
+    @Published var list = ETAList() { didSet { if list.rows != oldValue.rows || list.now != oldValue.now || list.renews != oldValue.renews { save() } } }
+    let chooser = Chooser()   // of the songs that ETA adds to it
+    var tracks: [Track] { list.tracks }
+    @Published var status: [String: Any] = [:] { didSet { if let t = playing { if t != last { last = t }; if starting == nil, t.station == nil, t.id != list.now { list.plays(t.id) }; mark(t) }; keepPlace() } }
     @Published var peers: [String: Any] = [:]
     @Published var interfaces: [String: Any] = [:]
     @Published var message: String?
     @Published var loading = 0
-    private var unread: [String] = []   // the saved playlist's files that are not in tracks yet
-    private var restoring: Task<Void, Never>?
-    var queue: [Track] = []   // the songs etad has, in its order
     private var timer: Timer?
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
-    var asked = 0   // songs asked for so far
+    var asked = 0 { didSet { coming = Coming() } }   // songs asked for so far
     var switches = 0   // switches to ODE that etad took: a status read before one has the older switch
     var radio: (stream: RadioStream, asked: Int, ready: Bool, dir: URL?)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player. dir: where the pipe is that an output of this Mac opens
     @Published var waiting = false   // for a station that was lost
-    @Published var starting: Track?   // the last one, on its way to etad
+    /// The song that was asked for last, until it plays. The next one, and Stop, begin anew (`asked`).
+    struct Coming {
+        var song: Track?   // nil: there is none, or its files are still being read (`opening`)
+        var held = false   // Pause was pressed: it waits at its start, or its place, until Play
+        var told: Bool?    // what the player knows of that; nil: it hasn't got the song yet
+    }
+    @Published private(set) var coming = Coming()
+    var starting: Track? { get { coming.song } set { if newValue == nil { coming = Coming() } else { coming.song = newValue } } }   // on its way to etad
     var stopped: Track? { didSet { rests = false; if let stopped { last = stopped } } }   // the music ended during this song: Play starts it again,
     @Published private(set) var last: Track? { didSet { keep(); if last?.url != oldValue?.url { away = false } } }   // the song that played last, also before a restart: it shows while nothing plays, and Play starts it
     @Published private(set) var away = false   // its file can't be reached
     struct Place: Codable, Equatable { var path: String, at: Double }
     private(set) var place: Place?   // where the last file is or was, also before a restart: it goes on there. One for all songs, not one each. A station leaves it alone, so that the song goes on after the radio
     private var saved: Place?
-    private var wanted: String?   // Play was pressed for a song of the saved playlist that isn't read yet, for as long as `opening` is `asked`
-    var picked = false            // unless another row was selected since a song was started
     private(set) var rests = false   // it is a station that was paused, not stopped: the media keys are still its
     var send = Etad.play, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
     @Published private(set) var here = Here.shared.device   // the music goes to this Mac's own output; nil: a receiver
     @Published private(set) var hereVolume = -1.0   // that output's own, 0 to 1; -1: it has none
     private var troubleAt = 0
+    private var soon: Task<Void, Never>?, warm: Track.ID?, awake: NSObjectProtocol?, silent = 0   // see watch() and skipSilent()
     var moving: Task<Void, Never>?   // to another output, a stop, or a song being handed over: the next one waits for it
 
     init() {
-        unread = UserDefaults.standard.stringArray(forKey: "playlist") ?? []
-        last = Self.kept()   // no didSet in here
+        chooser.p = self
+        list = UserDefaults.standard.data(forKey: "etaList").flatMap { try? JSONDecoder().decode(ETAList.self, from: $0) } ?? ETAList()   // no didSet in here. The playlist of 2.8 and before stays saved, unread, for whoever goes back to it
+        last = Self.kept()
+        if let i = list.at, let now = [i, i - 1].first(where: { list.rows.indices.contains($0) && list.rows[$0].track.url == last?.url }) { last = list.rows[now].track; list.plays(last!.id) }   // the one before: it ended before the next song had begun
         place = UserDefaults.standard.data(forKey: "lastPlace").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }; saved = place
-        restore()
         reach()
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.reach() } }
@@ -164,17 +169,17 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     var player: [String: Any]? { status["player"] as? [String: Any] }
     @Published private(set) var opening = -1   // the album whose songs are being read, by `asked`
-    var busy: Bool { player != nil || starting != nil || opening == asked }   // also between two songs: there is something to stop
+    private var due = -1   // the next song starts when ETA has found it, by `asked`
+    var onItsWay: Bool { starting != nil || opening == asked || due == asked }
+    /// What the Play button goes by: a song on its way counts as playing, unless Pause was pressed since.
+    var plays: Bool { onItsWay ? !coming.held : player != nil && !paused }
+    var busy: Bool { player != nil || onItsWay }   // also between two songs: there is something to stop
     var paused: Bool { ["paused", "pausing"].contains(player?["state"] as? String) }
     var pausing: Bool { player?["state"] as? String == "pausing" }   // the receiver doesn't answer, and plays the songs it has stored
-    var currentRow: Int? {
-        guard let t = playing else { return nil }
-        return tracks.firstIndex { $0.id == t.id }
-    }
-    /// The song that plays, also when it was taken off the playlist meanwhile.
+    /// The song that plays.
     var playing: Track? {
         guard let pl = player else { return nil }
-        if let i = pl["index"] as? Int, i >= 1, i <= queue.count { return queue[i - 1] }
+        if let i = pl["index"] as? Int, i >= 1, i <= list.given.count { return list.given[i - 1] }
         let named = tracks.filter { $0.url.lastPathComponent == pl["track"] as? String }   // etad played on while ETA Player was closed: by the file's name
         return named.count == 1 ? named[0] : nil   // "01.flac" may be any album's
     }
@@ -200,7 +205,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let at = pl["position_s"] as? Double ?? 0
         if at > 0 || place?.path != t.url.path { place = Place(path: t.url.path, at: at) }   // 0 in the same song: etad says so until it has gone to the place it was sent to
     }
-    /// Not every second: a playlist of thousands of paths is saved with it.
+    /// Not every second: all settings are saved with it.
     private func keepPlace() {
         guard let place, player == nil ? place != saved : place.path != saved?.path || abs(place.at - (saved?.at ?? 0)) >= 5, let d = try? JSONEncoder().encode(place) else { return }
         UserDefaults.standard.set(d, forKey: "lastPlace"); saved = place
@@ -209,6 +214,15 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func startsAt(_ t: Track) -> Double {
         guard let place, place.path == t.url.path, t.seconds <= 0 || place.at < t.seconds else { return 0 }
         return place.at
+    }
+
+    enum Page { case album, mix, stations }
+    /// Where the song that the play bar shows came from. known: the library has its album. Nil: it shows none.
+    func origin(known: (Track) -> Bool) -> Page? {
+        guard let t = shown else { return nil }
+        if t.station != nil { return .stations }
+        let from = list.rows.first { $0.id == t.id }?.from   // none: a song of an earlier version
+        return (from ?? .album) == .album && known(t) ? .album : .mix
     }
 
     /// Asks whether the last song's file is there, when that may have changed: not all the time, or a NAS never sleeps. One that doesn't answer for 3 seconds counts as away until it does.
@@ -228,11 +242,11 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int, r > 0 else { return nil }   // 0: it loads
         if let to = pl["to_rate"] as? Int, to > 0 {
-            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
-            let from = pl["format"] as? String == "24-bit" ? (playing?.format ?? "").split(separator: " ").first.map { $0 + " · " } ?? "" : ""   // a lossy song (windows/lossy.h)
-            let made = from + (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
+            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, filter = pl["filter"] as? Bool == true, lossy = pl["format"] as? String == "24-bit", dsd = pl["to_dsd"] as? Int ?? 0
+            let from = lossy ? (playing?.format ?? "").split(separator: " ").first.map { $0 + " · " } ?? "" : ""   // a lossy song (windows/lossy.h)
+            let made = from + (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "") + (filter ? "ETA Filter · " : "")
             if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
-            return made + "\(to == r && (loud < 100 || cross) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+            return made + "\(to == r && (loud < 100 || cross || filter || lossy) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return playing?.format ?? bits }
@@ -259,33 +273,101 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 guard self.here == out, self.asked == mine, self.switches == over, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
-                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil { self.remember() } } }
+                    if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil, !h.trouble.contains("was skipped") { self.remember() } } }
                 }
                 // redraw only on a change: an idle status is the same poll after poll
                 let was = self.player, song = self.playing
                 if !(s as NSDictionary).isEqual(to: self.status) { self.status = s }
                 if !s.isEmpty { self.goOn(after: was, song) }
+                self.watch()
                 if let p, !(p as NSDictionary).isEqual(to: self.peers) { self.peers = p }
                 if let i, !(i as NSDictionary).isEqual(to: self.interfaces) { self.interfaces = i }
             }
         }
     }
 
-    /// etad gets its queue when a song is started. When it ends, whatever stands below it in the playlist comes next: songs added meanwhile, or a list longer than etad takes.
+    /// The player has only songs that can't change any more (`ETAList.batch`). When they are over, the list's next one starts.
     private func goOn(after was: [String: Any]?, _ song: Track?) {
-        guard player == nil, stopped == nil, let was, was["state"] as? String == "playing", let at = was["position_s"] as? Double, let long = was["duration_s"] as? Double, long > 0, at > long - 3 else { return }   // not when it was stopped
-        if let song, song.url.path == place?.path { place?.at = 0; keepPlace() }   // it ended by itself: the next time it starts anew
-        guard starting == nil, let i = was["index"] as? Int, i > 0, i == queue.count, let last = tracks.firstIndex(where: { $0.id == queue[i - 1].id }),
-              let next = tracks.indices.first(where: { $0 > last && tracks[$0].playable }) else { return }
-        play(row: next)
+        guard player == nil, stopped == nil, let was else { return }
+        let at = was["position_s"] as? Double ?? 0, long = was["duration_s"] as? Double ?? 0, ended = was["state"] as? String == "playing" && long > 0 && at > long - 3   // else it was stopped
+        if ended, let song, song.url.path == place?.path { place?.at = 0; keepPlace() }   // it ended by itself: the next time it starts anew
+        guard starting == nil, due != asked, let i = was["index"] as? Int, i > 0, i == list.given.count else { return }
+        if ended { silent = 0; next(ended: true) } else if at == 0, was["state"] as? String != "paused" { skipSilent() }
+    }
+    /// The song never made a sound: the player passed over it, as over any that can't be played there. So does the list, if it was ETA's choice, but not for ever.
+    private func skipSilent() {
+        guard list.given.last?.station == nil, let i = list.at, list.rows[i].mood != nil, silent < 5, list.following != nil else { return }
+        silent += 1
+        next(ended: nil)
+    }
+
+    /// The list's next song. ended: the one before was heard to its end; false: Next was pressed; nil: neither.
+    private func next(ended: Bool?) {
+        if ended == false, due == asked { return }   // it was pressed before
+        let row = list.at.map { list.rows[$0] }, at = starting == nil ? player?["position_s"] as? Double ?? 0 : 0, long = player?["duration_s"] as? Double ?? 0
+        if let r = list.following { go(r, passes: true) } else { asked += 1; due = asked; starting = nil }   // what plays goes on until there is one
+        guard let row, row.mood != nil, let ended else { return chooser.more() }
+        chooser.left(row, ended ? Outcome(path: row.track.url.path, kind: .listen) : Outcome(path: row.track.url.path, left: at, of: long))
+    }
+    /// ETA has chosen songs, or found none.
+    func came() {
+        guard due == asked else { return }
+        due = -1
+        if let r = list.following { go(r, passes: true, held: coming.held) }
+    }
+
+    /// Near the end of what the player has it is asked more often, so that the next song follows at once, and that song's file is read into memory.
+    private func watch() {
+        let plays = player?["state"] as? String == "playing"
+        wake(plays)
+        guard plays, starting == nil, soon == nil, let i = player?["index"] as? Int, i == list.given.count, let at = player?["position_s"] as? Double, let long = player?["duration_s"] as? Double, long > 0 else { return }
+        if long - at < 20, let r = list.following, warm != list.rows[r].id {
+            let file = list.rows[r].track.url, by = Date(timeIntervalSinceNow: long - at)
+            warm = list.rows[r].id
+            Task.detached(priority: .utility) { Self.load(file, by: by) }
+        }
+        guard long - at < 1.5 else { return }
+        soon = Task { try? await Task.sleep(for: .seconds(min(0.3, max(0.05, long - at)))); soon = nil; poll() }
+    }
+    /// Up to 256 MB of it.
+    private nonisolated static func load(_ file: URL, by end: Date) {
+        let fd = open(file.path, O_RDONLY), size = 1 << 20
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var bytes = [UInt8](repeating: 0, count: size), at = 0
+        while at < 256 << 20, end.timeIntervalSinceNow > 0, case let n = pread(fd, &bytes, size, off_t(at)), n > 0 { at += n }
+    }
+    /// etad makes the sound, not this app: with no window in sight macOS would let it rest, and the next song came late.
+    private func wake(_ on: Bool) {
+        if on, awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "The next song follows") }
+        if !on, let a = awake { awake = nil; ProcessInfo.processInfo.endActivity(a) }
     }
 
     /// A socket command; shows the error if it fails.
-    func run(_ cmd: String) { if !radio(cmd) { _ = sent(cmd) } }
-    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
+    func run(_ cmd: String) {
+        if hold(cmd) || radio(cmd) { return }
+        if cmd == "play next", starting != nil || playing?.id == list.now, !(starting == nil && list.led) { return next(ended: false) }   // else the player has the next song, and goes on to it without a gap
+        guard ["play next", "play prev"].contains(cmd) else { _ = sent(cmd); return }
+        moving = sent(cmd, after: moving)   // in this order: a late Next would skip a song of the queue that came after it
+        if cmd == "play next", var pl = player, let i = pl["index"] as? Int, i < list.given.count { pl["index"] = i + 1; pl["track"] = list.given[i].url.lastPathComponent; pl["position_s"] = 0.0; status["player"] = pl }   // so that a second Next goes on from there
+    }
+    /// Pause and Play while a song is on its way are for that one, and the last press counts: `done` tells the player. The song before it pauses at once. A station has its own way (RadioPlay.swift).
+    private func hold(_ cmd: String) -> Bool {
+        guard onItsWay, starting?.station == nil else { return false }
+        switch cmd {
+        case "play pause": coming.held = true
+        case "play resume": coming.held = false
+        case "play toggle": coming.held.toggle()
+        default: return false
+        }
+        if coming.held, coming.told == nil, player != nil { moving = sent("play pause", after: moving) }
+        return true
+    }
+    private nonisolated static func tell(_ cmd: String, _ ask: (String) -> [String: Any]) -> [String: Any] { cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd) }
+    func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
-            let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
+            let r = Self.tell(cmd, ask)
             await MainActor.run {
                 let e = r["error"] as? String ?? "failed"
                 if r["ok"] as? Bool != true, cmd != "play stop" || !e.hasPrefix("nothing is playing") { self.message = "\(cmd): \(e)" }
@@ -295,127 +377,117 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         }
     }
 
-    /// The saved playlist, showing as it is read: on a NAS thousands of files take minutes.
-    // ponytail: one file after another, and a song played meanwhile queues only what shows; read several at once if that is too slow
-    private func restore() {
-        let paths = unread
-        loading += 1
-        restoring = Task.detached {
-            var new: [Track] = [], done = 0, shown = Date()
-            for (i, path) in paths.enumerated() where !Task.isCancelled {
-                new += audioFiles([URL(fileURLWithPath: path)]).map(Track.init)
-                guard i + 1 == paths.count || shown.timeIntervalSinceNow < -0.5 else { continue }
-                let batch = new, n = i + 1 - done
-                await MainActor.run { if !Task.isCancelled { self.tracks += batch; self.unread.removeFirst(n); self.found() } }
-                (new, done, shown) = ([], i + 1, Date())
-            }
-            await MainActor.run { if !Task.isCancelled { self.loading -= 1; self.restoring = nil; self.found(end: true) } }
-        }
-    }
-
-    func add(urls: [URL]) {
-        loading += 1
-        Task.detached {
-            let new = audioFiles(urls).map(Track.init)
-            await MainActor.run {
-                self.tracks += new
-                self.loading -= 1
-                self.save()
-            }
-        }
-    }
-
-    /// Dropped on the playlist: all songs join it. Then `library` gets the folders they came from: the songs don't wait for it.
-    func add(dropped urls: [URL], library: @escaping @MainActor ([URL]) -> Void) {
-        loading += 1
-        Task.detached {
-            let (songs, folders, empty) = dropped(urls), new = songs.map(Track.init)
-            await MainActor.run {
-                self.tracks += new
-                self.loading -= 1
-                self.save()
-                if !folders.isEmpty { library(folders) } else if !empty.isEmpty { self.message = Self.noMusic }
-            }
-        }
-    }
     static let noMusic = "ETA Player found no music it can play in this folder."
 
-    func remove(_ ids: Set<Track.ID>) {
-        if ids.isEmpty { return }
-        tracks.removeAll { ids.contains($0.id) }
-        save()
-    }
-
-    /// Takes a folder's songs off the playlist, also those still to be read: these would be waited for, on a NAS that is off for ever.
+    /// Takes a folder's songs out of what is to come: it was removed from the library.
     func remove(folder: String) {
-        func inside(_ path: String) -> Bool { path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") }
-        remove(Set(tracks.filter { inside($0.url.path) }.map(\.id)))
-        guard let old = restoring, unread.contains(where: inside) else { return }
-        old.cancel(); loading -= 1   // it may hang in one of them
-        unread.removeAll(where: inside)
-        save()
-        restore()
+        let inside = folder.hasSuffix("/") ? folder : folder + "/"
+        list.lose { $0.track.url.path.hasPrefix(inside) }
+        chooser.more()
     }
 
-    /// With the files still to be read: a change made meanwhile must not lose them.
-    func save() { UserDefaults.standard.set(tracks.map(\.url.path) + unread, forKey: "playlist") }
+    private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "etaList") }
 
-    /// Play from this row, the last song from its place. etad takes up to 200 tracks: a window around it.
-    func play(row: Int) {
+    /// Play this row, the last song from its place.
+    func play(row: Int, held: Bool = false, or before: ETAList? = nil) {
         guard tracks.indices.contains(row) else { return }
-        if starting?.id == tracks[row].id { return }   // a third click: it is on its way
-        if starting == nil, radio == nil, let i = player?["index"] as? Int, queue.indices.contains(i - 1), queue[i - 1].id == tracks[row].id, paused || here != nil || status["state"] as? String == "STREAMING" {   // it plays already. Not if another computer took the receiver: etad's player says "playing" all the same, and only a new start takes it back
-            asked += 1; stopped = nil; picked = false   // the last click counts: an album that is still being read doesn't come after it
+        let t = tracks[row]
+        if starting?.id == t.id { coming.held = false; return }   // a third click: it is on its way
+        if starting == nil, radio == nil, playing?.id == t.id, paused || here != nil || status["state"] as? String == "STREAMING" {   // it plays already. Not if another computer took the receiver: etad's player says "playing" all the same, and only a new start takes it back
+            asked += 1; stopped = nil   // the last click counts: an album that is still being read doesn't come after it
             if paused { run("play resume") }
             return
         }
-        let lo = max(0, row - 50)
-        let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
-        guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
-        let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        let songs = rows.map { tracks[$0] }, at = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
-        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
-        asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
+        guard t.playable else { message = "\(t.title): \(t.format)"; return }
+        go(row, at: startsAt(t), held: held, or: before)
+        chooser.more()
+    }
+    /// Gives the player this row, with what `ETAList.batch` says. passes: if its file is gone, the next one plays. before: the list as it was, for when it doesn't start and the old song plays on.
+    private func go(_ row: Int, at: Double = 0, passes: Bool = false, held: Bool = false, or before: ETAList? = nil) {
+        let (songs, start) = list.batch(row), urls = songs.map(\.url), song = songs[start]   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
+        func started() {   // until then the old song plays, from the old queue
+            list.gave(songs)
+            if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl }
+        }
+        asked += 1; starting = song; coming.held = held; stopped = nil; hush(); list.plays(song.id)
         let mine = asked, send = send, ask = ask, here = here, moving = moving
         Task.detached {
             await moving?.value
+            if passes, access(song.url.path, R_OK) != 0 { return await self.gone(mine, song) }
             if here != nil {   // it opens them itself: it is this user's
                 guard let t = await self.sending(mine, { let e = Here.shared.play(urls, start: start); if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }; return e }) else { return }   // in one go: a stop comes after both
-                return await self.done(mine, t.value, started)
+                return await self.done(mine, t.value, or: before, started)
             }
             let files = Etad.opened(urls)
             guard let t = await self.sending(mine, { let e = send(files, start); if e == nil, at > 0 { _ = ask("play seek \(at)") }; return e }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
-            await self.done(mine, t.value, started)
+            await self.done(mine, t.value, or: before, started)
         }
+    }
+    private func gone(_ mine: Int, _ song: Track) {
+        guard asked == mine else { return }
+        let held = coming.held
+        starting = nil
+        list.lose { $0.id == song.id }
+        next(ended: nil)
+        coming.held = held
     }
     /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
     func sending(_ mine: Int, _ job: @escaping @Sendable () -> String?) -> Task<String?, Never>? {
         guard asked == mine else { return nil }
-        let t = Task.detached { job() }
+        let last = moving, held = coming.held
+        coming.told = held
+        let t = Task.detached { [ask] in
+            await last?.value   // the song before may have been paused meanwhile
+            let e = job()
+            if e == nil, held { _ = Self.tell("play pause", ask) }
+            return e
+        }
         moving = Task { _ = await t.value }
         return t
     }
     /// `starting` ends when the status shows the song, so that Stop doesn't flicker.
-    func done(_ mine: Int, _ e: String?, _ started: @MainActor () -> Void) async {
-        if let e { message = e; if asked == mine, player == nil { stopped = starting } } else { started() }
-        await poll()?.value
-        if asked == mine { starting = nil }
+    func done(_ mine: Int, _ e: String?, or before: ETAList? = nil, _ started: @MainActor () -> Void) async {
+        if let e {
+            message = e
+            if asked == mine { if player == nil { stopped = starting } else if let before { list.back(to: before) } }
+        } else if asked == mine || busy { started() }   // else Stop was pressed
+        repeat {   // Pause or Play pressed since it was handed over
+            if e == nil, asked == mine, coming.held != coming.told { coming.told = coming.held; moving = sent(coming.held ? "play pause" : "play resume", after: moving) }
+            await poll()?.value
+        } while e == nil && asked == mine && coming.held != coming.told
+        guard asked == mine else { return }
+        starting = nil
+        if let t = playing { list.plays(t.id) } else if e == nil, player == nil, stopped == nil { skipSilent() }
     }
 
-    /// An album from the library: it joins the end of the playlist, unless it is in there already, and plays.
-    func play(album: [URL], from: Int) {
-        func there() -> Int? { tracks.indices.first { tracks[$0...].prefix(album.count).map(\.url.path) == album.map(\.path) } }
-        if let at = there() { return play(row: at + from) }
-        if starting?.station != nil { hush() }   // one that plays goes on until the album does
-        loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
+    /// What the listener chose: an album from the library, what the search found, or songs that were dropped. It plays whole and in order, and then ETA's list goes on.
+    func play(songs: [URL], from: Int = 0, album: Bool = false, held: Bool = false) {
+        if let at = list.stands(songs.map(\.path)) { return play(row: at + from, held: held) }
+        if starting?.station != nil { hush() }   // one that plays goes on until the songs do
+        loading += 1; asked += 1; starting = nil; opening = asked; coming.held = held   // the last click counts, also if its files are slow
         let mine = asked
         Task.detached {
-            let new = sideBySide(album, Track.init)
+            let new = sideBySide(songs, Track.init)
             await MainActor.run {
                 self.loading -= 1
-                let at = there() ?? self.tracks.count   // clicked twice: it may have come meanwhile
-                if at == self.tracks.count { self.tracks += new; self.save() }
-                if self.asked == mine { self.opening = -1; self.play(row: at + from) }
+                guard self.asked == mine else { return }   // clicked twice: the second one has them
+                self.opening = -1
+                guard new.indices.contains(from), new[from].playable else { if let t = new.dropFirst(from).first { self.message = "\(t.title): \(t.format)" }; return }
+                let before = self.list, row = self.list.choose(new, from: from, as: album ? .album : .picked)
+                self.play(row: row, held: self.coming.held, or: before)
+            }
+        }
+    }
+
+    /// Dropped, or chosen with Add Music. Its songs play right away; its folders are for `library`, and ETA can choose from them later. ETA's list stays as it is.
+    func take(_ urls: [URL], library: @escaping @MainActor ([URL]) -> Void) {
+        loading += 1
+        Task.detached {
+            let (songs, folders, empty) = dropped(urls)
+            await MainActor.run {
+                self.loading -= 1
+                if !songs.isEmpty { self.play(songs: songs) }
+                if !folders.isEmpty { library(folders) } else if !empty.isEmpty { self.message = Self.noMusic }
             }
         }
     }
@@ -438,7 +510,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         end(); rests = rest
         moving = sent("play stop", after: moving)   // the next song waits for it
     }
-    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush(); reach() }
+    private func end() { remember(); status["player"] = nil; asked += 1; starting = nil; hush(); reach(); list.gave([]); wake(false) }
     /// Stop, for when ETA Player quits: comes back once the output is given back, or after `limit` seconds.
     func stop(within limit: Double) async {
         stop()
@@ -454,40 +526,28 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     /// The station is over, if one is on. A second process that still waits for its sound sees the pipe go.
     func hush() { radio?.stream.stop(); radio?.dir.map { try? FileManager.default.removeItem(at: $0) }; radio = nil; waiting = false }
 
-    func playPause(selected: Int?) {
-        if player != nil { return run("play toggle") }
-        if busy { return }
-        if selected == nil || !picked, let t = stopped ?? last {   // what the player shows
+    func playPause() {
+        if busy { return run("play toggle") }
+        if let t = stopped ?? last {   // what the player shows
             if let s = t.station { return play(s) }
-            if !tracks.contains(where: { $0.id == t.id }) { return again(t) }
+            return again(t)
         }
-        play(row: next(selected))
+        if let r = list.following { play(row: r) } else { asked += 1; due = asked; chooser.more() }
     }
-    /// The last song, when it isn't in the playlist as the same row: after a restart, or taken off it.
+    /// The last song. It may not be in the list, as after the update that brought it.
     private func again(_ t: Track) {
-        let path = t.url.path
-        if let i = tracks.firstIndex(where: { $0.url.path == path }) { return play(row: i) }
-        if unread.contains(path) { asked += 1; opening = asked; wanted = path; return }
+        let row = list.at.flatMap { list.rows[$0].track.url == t.url ? $0 : nil }
+        if let row, !away { return play(row: row) }
         asked += 1; opening = asked
         let mine = asked
         Task.detached {
-            let there = access(path, F_OK) == 0
+            let there = access(t.url.path, F_OK) == 0
             await MainActor.run {
                 guard self.asked == mine else { return }
                 self.opening = -1; self.away = !there
-                if there { self.play(album: [t.url], from: 0) } else { self.message = "\(t.title) can't be reached. Connect the disk it is on, then press Play again." }
+                if !there { self.message = "\(t.title) can't be reached. Connect the disk it is on, then press Play again." } else if let row { self.play(row: row, held: self.coming.held) } else { self.play(songs: [t.url], held: self.coming.held) }
             }
         }
-    }
-    /// The song Play waits for may have been read by now. `end`: the whole playlist was, so its file isn't there.
-    private func found(end: Bool = false) {
-        guard let path = wanted, opening == asked else { wanted = nil; return }
-        if let i = tracks.firstIndex(where: { $0.url.path == path }) { wanted = nil; opening = -1; play(row: i) } else if end { wanted = nil; opening = -1; if let t = last { again(t) } }
-    }
-    /// What Play starts when nothing plays. The selected row may be the one a double-click began with, songs ago.
-    func next(_ selected: Int?) -> Int {
-        let again = tracks.firstIndex { $0.id == (stopped ?? last)?.id }
-        return (again == nil || picked ? selected : nil) ?? again ?? tracks.firstIndex { $0.playable } ?? 0
     }
 }
 
@@ -568,17 +628,21 @@ struct Closed: NSViewRepresentable {
     }
 }
 
+extension MusicLibrary {
+    static let shared = MusicLibrary()   // not the window's, like Player.shared: one that is still being filled goes on after the window is closed, and a second one would save its own folders over these
+}
+
 struct ContentView: View {
     @ObservedObject var parts: SystemParts
     @ObservedObject private var p = Player.shared
-    @State private var sel = Set<Track.ID>()
     @State private var began = false
-    @State private var dropping = false
+    @State private var found = 0   // the song that plays is to be in view in Mix
+    @State private var told: String?   // what became of a drop, for a moment
     @State private var updating = false     // the receiver's update window (UpdateReceiver.swift)
     @State private var updateFile: URL?
     @State private var finding = false      // what the search finds, below its field in the bar (eta-library)
     @State private var fieldEnd: CGFloat = 0   // from there to the window's right edge
-    @State private var hue: Double? = Wash.eta   // of the selected album, or in the playlist of the playing one: for what opens out of the bar
+    @State private var hue: Double? = Wash.eta   // of the selected album, or on ETA's page of the playing one: for what opens out of the bar
     @State private var width: CGFloat = 0   // the window's
     @State private var height: CGFloat = 0   // without the bar
     @State private var phone = false        // the iPhone remote (Remote.swift)
@@ -590,26 +654,23 @@ struct ContentView: View {
     @State private var over = false   // the mouse, over the icons in the bar
     @State private var scrollBar: CGFloat = 0   // the ✕ keeps clear of it
     @AppStorage("albumArt") private var art = true
-    @AppStorage("showsLibrary") private var browsing = false   // the library's covers in place of the playlist (eta-library)
-    @AppStorage("showsRadio") private var radio = false   // stations in place of the playlist (eta-radio)
-    @StateObject private var library = MusicLibrary()
-
-    var selectedRow: Int? { p.tracks.firstIndex { sel.contains($0.id) } }
+    @AppStorage("showsLibrary") private var browsing = false   // the library's covers in place of ETA's list (eta-library)
+    @AppStorage("showsRadio") private var radio = false   // stations in place of ETA's list (eta-radio)
+    @ObservedObject private var library = MusicLibrary.shared
 
     var body: some View {
         Group {
             beside
         }
-        .frame(minWidth: 1178, minHeight: 560)
+        .frame(minWidth: 1218, minHeight: 560)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in parts.refresh() }
         .alert("ETA", isPresented: Binding(get: { p.message != nil }, set: { if !$0 { p.message = nil } })) {
             Button("OK") { p.message = nil }
         } message: { Text(p.message ?? "") }
-        .onChange(of: p.player == nil || p.paused ? nil : Set(p.tracks.map(\.url.path)), initial: true) { library.playing = $1 }   // the covers of other albums are looked at later
+        .onChange(of: p.player == nil || p.paused ? nil : Set(p.list.rows[(p.list.at ?? 0)...].map(\.track.url.path)), initial: true) { library.playing = $1 }   // the covers of other albums are looked at later
         .onChange(of: current.map { MusicLibrary.Now(path: $0.url.path, paused: p.paused) }, initial: true) { library.now = $1 }
-        .onChange(of: sel) { p.picked = true }
-        .onChange(of: p.stopped?.id) { if $1 != nil, !p.picked { sel = [] } }   // a click on the row that was selected long ago has to count too
-        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; ListeningLog.shared.follow(p); begin() }
+        .onChange(of: library.albums.isEmpty) { if !$1 { p.chooser.more() } }
+        .onAppear { Remote.shared.p = p; Remote.shared.shelf.library = library; MediaKeys.shared.p = p; ListeningLog.shared.follow(p); p.chooser.heard = ListeningLog.shared.learnt; p.chooser.log = { ListeningLog.shared.chose($0, $1) }; begin() }
         .task(id: p.last?.url) { await Cover.keep(p.last?.station == nil ? p.last?.url : nil) }
         .background { Closed { if p.busy { p.stop() } } }
         .sheet(isPresented: $updating) { UpdateReceiver(p: p, file: $updateFile) }
@@ -619,15 +680,17 @@ struct ContentView: View {
     func begin() {
         if began { return }
         began = true
+        p.chooser.library = { [library] in let all = library.albums; return { all.flatMap(\.songs).map { MixSong(path: $0.path, title: $0.title, artist: $0.artist, album: $0.album, genre: $0.genre, bpm: $0.bpm) } } }
         library.start(at: p.shown.flatMap { $0.station == nil ? $0.url.path : nil })
         if p.shown != nil, !library.folders.isEmpty { browsing = true; radio = false }
+        if !library.albums.isEmpty { p.chooser.more() }
     }
 
     /// The playing album and the songs on its colour, the player and the receiver floating over them.
     var beside: some View {
         VStack(spacing: 0) {
             if parts.shows { InstallBanner(parts: parts) }
-            Group { if browsing { covers } else if radio { stations } else { playlist } }
+            Group { if browsing { covers } else if radio { stations } else { mix } }
                 .scrollIndicators(folded ? .automatic : .never)   // one scroll bar at a time: the receiver's own
                 .overlay(alignment: .topTrailing) { if !folded { receiver } }
         }
@@ -643,26 +706,26 @@ struct ContentView: View {
         .animation(.easeOut(duration: 0.15), value: over)
         .navigationTitle("")
         .background { Wash(url: art ? p.shown?.url : nil) }
-        .background { BarClick { if folded, browsing || !p.tracks.isEmpty { toCovers() } } }
+        .background { BarClick { if folded, browsing || !p.list.rows.isEmpty { toCovers() } } }
         .toolbar { bar }
         .toolbarBackground(.hidden, for: .windowToolbar)
     }
 
     /// What the search finds. A click beside it closes it; the filter stays in the bar.
     var finds: some View {
-        let there = Set(p.tracks.map(\.url.path))
-        return ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .topTrailing) {
             Color.clear.contentShape(Rectangle()).onTapGesture { finding = false }.accessibilityHidden(true)
             Button("Close") { finding = false }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)   // Escape, wherever the keyboard is
-            SearchBubble(library: library, has: { there.contains($0.path) }, add: { p.add(urls: $0) }) { finding = false; library.show($0.id); browsing = true }
+            SearchBubble(library: library, has: { _ in false }, add: { finding = false; p.play(songs: $0) })   // it plays: nothing can be added to ETA's list
+                { finding = false; library.show($0.id); browsing = true }
                 .modifier(OnFloor(floor: floor, round: 22)).padding(.trailing, fieldEnd).padding(.top, 6)
         }.transition(.opacity)
     }
 
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
-        LibraryView(library: library, play: { p.play(album: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
-            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, selected: nil, show: toPlaying).modifier(OddLine(library: library, ground: AnyView(Ground(p: p))))))
+        LibraryView(library: library, play: { p.play(songs: $0, from: $1, album: true) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() }).modifier(OddLine(library: library, ground: AnyView(Ground(p: p))))))
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
@@ -695,13 +758,14 @@ struct ContentView: View {
     private var crossWide: CGFloat { max(300, min(480, (height - 380) / 0.5 + 52)) }   // 380: all but the drawing, 288, and the player with what lies between them
 
     private var search: some View {
-        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - 748 - (panel ? 430 : 210))
+        SearchBar(library: library, open: Binding { finding } set: { if $0 { show(false); Crossfeed.shared.open = false }; finding = $0 }, room: width - 788 - (panel ? 430 : 210))   // 788: all else in the bar, the rings with 40 of it
     }
 
-    /// The search, DSP and the More menu in one glass: open, the field grows between the first two.
+    /// The search, the rings, DSP and the More menu in one glass: open, the field grows between the first two.
     private var buttons: some View {
         HStack(spacing: 4) {
             search
+            RingsButton(p: p, c: p.chooser)
             DSPButton(p: p)
             if p.loading > 0, !browsing || library.doing == nil { ProgressView().controlSize(.small).padding(.leading, 10) }   // clear of the glass's round end; LibraryFolders has its own, and one is enough
             Group {   // one More menu; over the library it starts with the folders
@@ -711,7 +775,7 @@ struct ContentView: View {
         }.background { End { fieldEnd = $0 - 4 } }.padding(.horizontal, 4).modifier(Pill())   // 4: to the glass's end
     }
 
-    /// In every mode. From an open album, the playlist or the radio a click on an order leads to the covers in that order. Beside them, whether all editions of an album are one: a click there stays where you are. 46 wide with the room between: 1178 is 702 for the bar, that and 430 for the receiver.
+    /// In every mode. From an open album, ETA's list or the radio a click on an order leads to the covers in that order. Beside them, whether all editions of an album are one: a click there stays where you are. 46 wide with the room between: 1218 is 742 for the bar, that and 430 for the receiver.
     private var orders: some View {
         let away = !browsing || library.opened != nil
         return HStack(spacing: 12) { OrderSlider(away: away) { if away { toCovers() } }; EditionsButton(on: $library.editions) }
@@ -719,9 +783,9 @@ struct ContentView: View {
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0; if !$0 { radio = secondClick } } })) {   // a click on Playlist always shows the playlist, a double-click the radio. A click on Library, with an album open, leads back to the covers; not the second of a double-click on Library
-                Text("Playlist").tag(false); Text("Library").tag(true)
-            }.pickerStyle(.segmented).labelsHidden()
+            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0; if !$0 { radio = secondClick } } })) {   // a click on Mix always shows ETA's list, a double-click the radio. A click on Library, with an album open, leads back to the covers; not the second of a double-click on Library
+                Text("Mix").tag(false); Text("Library").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().help("Double-click Mix for internet radio")
         }
         if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { orders }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { orders.padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
@@ -736,9 +800,11 @@ struct ContentView: View {
         } else { ToolbarItem(placement: .primaryAction) { way } }
     }
 
-    /// What More has over the playlist and the library alike.
+    /// What More has over ETA's list and the library alike.
     @ViewBuilder var more: some View {
         Button("Add Music…") { addWithPanel() }
+        Button("Refresh Mix") { p.chooser.refresh() }.disabled(p.list.renews || p.list.rows.isEmpty)
+        Button("Go to Where This Plays From") { toOrigin() }.disabled(p.shown == nil)
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
         MenuBarToggle()
@@ -759,43 +825,13 @@ struct ContentView: View {
         }
     }
 
-    /// Radio, in the playlist's place.
+    /// Radio, in the place of ETA's list.
     var stations: some View {
         RadioView(now: p.starting?.station ?? current?.station, song: p.song, busy: p.starting?.station != nil || p.waiting, play: { p.play($0) }, stop: { p.stop() })
-            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, selected: nil, show: toPlaying)))
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() })))
     }
 
-    /// The album at the top: the one that plays or played last, else the first in the list.
-    var top: Track? { p.shown.flatMap { t in t.station == nil && (p.player != nil || p.tracks.contains { $0.url == t.url }) ? t : nil } ?? p.tracks.first }
-
-    /// The top album, large: its cover, name and artist, what it is made of, and the button to play it.
-    func header(_ t: Track) -> some View {
-        let artists = Set(p.tracks.filter { $0.album == t.album }.map(\.artist))
-        let playing = p.player != nil && !p.paused
-        return HStack(spacing: 32) {
-            if art { CoverView(url: t.url, side: 230).shadow(color: .black.opacity(0.35), radius: 14, y: 8).onTapGesture {} }
-            VStack(alignment: .leading, spacing: 4) {
-                Group {   // a click beside these leads to the library, one on them doesn't
-                    Text(t.album.isEmpty ? t.title : t.album).font(.system(size: 28, weight: .bold)).lineLimit(3)
-                    Button(artists.count == 1 ? t.artist : "Various Artists") { if library.show(artist: artists.count == 1 ? t.artist : "Various Artists") { browsing = true } }
-                        .buttonStyle(.plain).help("Show only this artist in the library").font(.system(size: 24)).lineLimit(1)
-                    Text(t.format).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                }.onTapGesture {}
-                HStack(spacing: 12) {
-                    Button { p.playPause(selected: selectedRow) } label: {
-                        Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill").font(.title3.weight(.semibold))
-                            .foregroundStyle(scheme == .dark ? .black : .white).frame(width: 130, height: 36).background(.primary, in: Capsule())
-                    }
-                    Button { addWithPanel() } label: {
-                        Image(systemName: "plus").font(.title3.weight(.semibold)).frame(width: 36, height: 36).background(.primary.opacity(0.12), in: Circle())
-                    }.help("Add files or folders").accessibilityLabel("Add Music")
-                }.buttonStyle(.plain).padding(.top, 24)
-            }
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 28).padding(.vertical, 16).contentShape(Rectangle()).onTapGesture { toCovers() }
-    }
-
-    /// A click on empty space: from the playlist or an open album to the library's covers.
+    /// A click on empty space: from ETA's list or an open album to the library's covers.
     func toCovers() { withAnimation(browsing && !still ? .easeOut(duration: 0.2) : nil) { library.toCovers() }; browsing = true }
 
     /// From the song that plays, or played last, to its album in the library; nil if it isn't there.
@@ -804,83 +840,33 @@ struct ContentView: View {
         return { if library.show(song: song) { browsing = true } }
     }
 
-    /// One song. An album alone has numbers, a mixed list the covers and the albums.
-    func row(_ i: Int, _ t: Track, mixed: Bool) -> some View {
-        let now = t.id == current?.id
-        return HStack(spacing: 14) {
-            Group {
-                if now { Image(systemName: p.paused ? "pause.fill" : "speaker.wave.2.fill").accessibilityLabel(p.paused ? "Paused" : "Playing") } else { Text("\(i + 1)").monospacedDigit().foregroundStyle(.secondary) }
-            }.frame(width: 26)
-            if mixed && art { CoverView(url: t.url, side: 40) }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(t.playable ? .primary : .secondary)
-                if mixed && !t.artist.isEmpty { Text(t.artist).font(.callout).foregroundStyle(.secondary) }
-            }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
-            if mixed { Text(t.album).foregroundStyle(.secondary).frame(maxWidth: 190, alignment: .leading) }
-            Text(t.format).foregroundStyle(t.playable ? .secondary : .tertiary).frame(width: 92, alignment: .leading)
-            Text(mmss(t.seconds)).monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
-            Menu { actions([t.id]) } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
-        }.lineLimit(1).frame(minHeight: mixed ? 52 : 42)
-    }
-
-    @ViewBuilder func actions(_ ids: Set<Track.ID>) -> some View {
-        Button("Play") { play(ids) }
-        Button("Remove from Playlist") { p.remove(ids) }
-    }
-
-    func play(_ ids: Set<Track.ID>) { if let r = p.tracks.firstIndex(where: { ids.contains($0.id) }) { p.play(row: r) } }
-
-    private let side = EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 28)
-
-    var playlist: some View {
-        let mixed = Set(p.tracks.map(\.album)).count > 1
-        return List(selection: $sel) {
-            if let top { header(top).listRowSeparator(.hidden).selectionDisabled().listRowInsets(EdgeInsets()) }
-            ForEach(Array(p.tracks.enumerated()), id: \.element.id) { row($0.offset, $0.element, mixed: mixed).listRowInsets(side) }
-            if !p.tracks.isEmpty {
-                Text("\(p.tracks.count) song\(p.tracks.count == 1 ? "" : "s"), \(Int(p.tracks.map(\.seconds).reduce(0, +) / 60)) minutes")
-                    .foregroundStyle(.secondary).padding(.vertical, 16).listRowSeparator(.hidden).selectionDisabled().listRowInsets(side)
-            }
+    /// To where the song in the play bar came from: its album, Mix, or the stations.
+    func toOrigin() {
+        switch p.origin(known: { library.album(with: $0.url.path) != nil }) {
+        case .album?:
+            guard let song = p.shown?.url.path else { return }
+            if !browsing || library.opened == nil || library.opened != library.album(with: song) { _ = library.show(song: song) }
+            browsing = true
+        case .mix?: browsing = false; radio = false; found += 1
+        case .stations?: browsing = false; radio = true
+        case nil: break
         }
-        .listStyle(.inset).scrollContentBackground(.hidden)
-        .modifier(Edges(player: NowPlaying(p: p, track: p.shown, selected: selectedRow, show: toPlaying)))
-        .contextMenu(forSelectionType: Track.ID.self) { actions($0) } primaryAction: { play($0) }   // double-click
-        .onDeleteCommand { p.remove(sel) }
-        .dropDestination(for: URL.self) { u, _ in dropOnPlaylist(u); return true } isTargeted: { dropping = $0 }
-        .overlay {
-            if p.tracks.isEmpty && p.loading > 0 { ProgressView("Loading playlist…") } else if p.tracks.isEmpty {
-                ContentUnavailableView("Drop music here", systemImage: "music.note.list",
-                                       description: Text("Add songs or whole folders.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3, AAC and WMA. DSF and DFF are in beta."))
-            }
-        }
-        .overlay { if dropping { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) } }
     }
 
-    /// Dropped on the playlist, or chosen with Add Music: all of it joins the playlist, which stays in view. Folders join the library too, which reads them in the background.
-    func dropOnPlaylist(_ urls: [URL]) {
-        if urls.contains(where: { $0.isFileURL && $0.pathExtension.lowercased() == "update" }) { return drop(urls) }   // for the receiver
-        p.add(dropped: urls.filter(\.isFileURL)) { library.add($0) }
+    /// ETA's list (MixPage.swift).
+    var mix: some View {
+        MixPage(p: p, c: p.chooser, empty: library.folders.isEmpty, reads: library.doing, told: told, songs: library.albums.count, find: found, drop: drop, add: addWithPanel, covers: toCovers, artist: { if library.show(artist: $0) { browsing = true } })
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() })))
     }
 
-    /// Dropped on the library: files join the playlist. Folders join the library: one album shows there, several are a playlist too.
+    /// Dropped anywhere, or chosen with Add Music: songs play right away, and folders join the library, which reads them in the background. ETA's list stays as it is.
     func drop(_ urls: [URL]) {
         let urls = urls.filter(\.isFileURL)
         if let u = urls.first(where: { $0.pathExtension.lowercased() == "update" }) { updateFile = u; updating = true; return }
-        let dirs = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }, files = urls.filter { !dirs.contains($0) }
-        if !files.isEmpty { p.add(urls: files); browsing = false }
-        guard !dirs.isEmpty else { return }
-        p.loading += 1
-        Task {
-            let (new, albums) = await Task.detached {
-                let t = audioFiles(dirs.map { d in realpath(d.path, nil).map { p in defer { free(p) }; return URL(fileURLWithPath: String(cString: p)) } ?? d }).map(Track.init)   // as the library names them
-                var ids = Set<Album.ID>()
-                for t in t where t.format != "unreadable" && ids.count < 2 { ids.insert(await LibrarySong.read(t.url, changed: 0).albumID) }
-                return (t, ids)
-            }.value
-            p.loading -= 1
-            guard !new.isEmpty else { p.message = Player.noMusic; return }
+        p.take(urls) { dirs in
             library.add(dirs)
-            if albums.count == 1, files.isEmpty { library.show(albums.first!); browsing = true } else { p.tracks += new; p.save(); browsing = false }
+            told = dirs.count == 1 ? "\(dirs[0].lastPathComponent) joins your library. ETA can choose from it once it is read." : "\(dirs.count) folders join your library. ETA can choose from them once they are read."
+            Task { let mine = told; try? await Task.sleep(for: .seconds(8)); if told == mine { told = nil } }
         }
     }
 
@@ -888,7 +874,7 @@ struct ContentView: View {
         let o = NSOpenPanel()
         o.allowsMultipleSelection = true
         o.canChooseDirectories = true
-        if o.runModal() == .OK { browsing = false; radio = false; dropOnPlaylist(o.urls) }
+        if o.runModal() == .OK { drop(o.urls) }
     }
 }
 
@@ -1146,8 +1132,9 @@ struct Ground: View {
 /// The player, floating over the songs: its buttons, what plays, and where it is.
 struct NowPlaying: View {
     @ObservedObject var p: Player
-    let track: Track?, selected: Int?
+    let track: Track?
     var show: (() -> Void)?   // the way to its album
+    var back: () -> Void = {}   // to where it came from
     @State private var scrub: Double?
     @AppStorage("albumArt") private var art = true
     @Environment(\.accessibilityReduceMotion) private var still
@@ -1158,15 +1145,18 @@ struct NowPlaying: View {
         HStack(spacing: 18) {
             HStack(spacing: 18) {
                 Button { p.run("play prev") } label: { Label("Previous", systemImage: "backward.fill") }.help("Previous")
-                Button { p.playPause(selected: selected) } label: {
-                    (pl != nil && !p.paused ? Label("Pause", systemImage: "pause.fill") : Label("Play", systemImage: "play.fill")).font(.system(size: 24)).frame(width: 26)
+                Button { p.playPause() } label: {
+                    (p.plays ? Label("Pause", systemImage: "pause.fill") : Label("Play", systemImage: "play.fill")).font(.system(size: 24)).frame(width: 26)
                 }.keyboardShortcut(.space, modifiers: []).help("Play or pause")
                 Button { p.run("play next") } label: { Label("Next", systemImage: "forward.fill") }.help("Next")
                 if p.busy {   // last, and the bar grows: the other buttons stay where they are
                     Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill") }.help(p.here.map { "Stop and release \($0.name)" } ?? "Stop").transition(.scale.combined(with: .opacity))
                 }
             }.font(.system(size: 18)).labelStyle(.iconOnly).buttonStyle(.plain)
-            if art { CoverView(url: track?.url, side: 40) }
+            if art {
+                CoverView(url: track?.url, side: 40).onTapGesture(count: 2, perform: back).help("Double-click to go to where this plays from")
+                    .accessibilityHidden(track == nil).accessibilityElement().accessibilityLabel("Cover").accessibilityAddTraits(.isButton).accessibilityAction(.default, back)
+            }
             VStack(spacing: 1) {
                 HStack(spacing: 12) {
                     if let show { Button(action: show) { names.contentShape(Rectangle()) }.buttonStyle(.plain).help(pl == nil ? "Show its album" : "Show the album that plays") } else { names }

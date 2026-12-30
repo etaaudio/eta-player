@@ -44,10 +44,9 @@ struct UpdateReceiver: View {
     @State private var asked = false
     @State private var dropping = false
     @State private var ode = false        // the file puts ODE beside βETA OS
-    @State private var understood = false // no way back: the user said so
+    @State private var understood = false // ODE's earlier trial start failed: the user has read what that means
 
-    /// The receiver can't give ODE a trial start from which it comes back by itself. No receiver says so today:
-    /// βETA OS 2.4.1-beta.4 always gives it one. This waits for a status field that doesn't exist yet.
+    /// βETA OS says that ODE had its one trial start on this card and didn't stay. A new file with ODE still gets one.
     var noWayBack: Bool { p.status["rx_no_way_back"] as? Bool == true }
 
     static let names = ["beta-os": "βETA OS", "lyte-os": "Lyte OS", "ode-os": "ODE"]
@@ -68,7 +67,7 @@ struct UpdateReceiver: View {
                 Spacer()
                 Button(update == nil && version != nil ? "Cancel" : "Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 if update == nil, let f = file, version != nil {
-                    Button(!ode ? "Stop music and update" : noWayBack ? "Install without a way back" : "Install ODE and switch") { start(f) }
+                    Button(!ode ? "Stop music and update" : noWayBack ? "Install ODE anyway" : "Install ODE and switch") { start(f) }
                         .buttonStyle(.borderedProminent).disabled(asked || (ode && noWayBack && !understood))
                 }
             }
@@ -89,9 +88,9 @@ struct UpdateReceiver: View {
                 Text("ODE goes into the empty space on the same card. βETA OS stays. The card needs about 1 GB. Sending the file takes a few minutes; then the Pi starts ODE once. If ODE doesn't come up, switch the Pi off and on: βETA OS is back.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if noWayBack {
-                    Label("This Pi can't try ODE first. If ODE doesn't start, the Pi stays off the network, and going back to βETA OS means writing the card again on your computer.", systemImage: "exclamationmark.triangle.fill")
+                    Label("ODE's earlier trial start on this Pi failed. If ODE doesn't start, going back to βETA OS means writing the card again on your computer.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    Toggle("I understand: there is no way back without writing the card again.", isOn: $understood)
+                    Toggle("I understand: if ODE doesn't start, going back means writing the card again.", isOn: $understood)
                 }
             } else if let version {
                 Label("\(system) \(running) becomes \(version)", systemImage: "arrow.right.circle.fill").font(.headline)
