@@ -48,7 +48,7 @@ struct MixCards: View {
             GaugeCard(i: i).frame(minWidth: 184)
             GenresCard(shares: i.genres).frame(minWidth: 206)
             ArtistsCard(artists: i.artists, art: art).frame(minWidth: 206)
-        }.frame(height: 232)
+        }.frame(height: 240)
     }
     /// "3 today, 12 more than the 30 days before".
     private static func compared(_ today: String, _ more: Double?, _ say: (Double) -> String) -> String {
@@ -97,7 +97,7 @@ private struct StreakCard: View {
     let i: Insights
     var body: some View {
         Card(title: "Streak") {
-            HStack(alignment: .firstTextBaseline, spacing: 6) { Big(text: "\(i.streak)"); Text(i.streak == 1 ? "day in a row" : "days in a row").foregroundStyle(.secondary) }
+            HStack(alignment: .firstTextBaseline, spacing: 6) { Big(text: "\(i.streak)").fixedSize(); Text(i.streak == 1 ? "day in a row" : "days in a row").foregroundStyle(.secondary) }
             Text("Longest: \(i.longest) day\(i.longest == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             HStack(alignment: .top, spacing: 4) {
@@ -176,14 +176,14 @@ private struct ArtistsCard: View {
                 ForEach(0..<4, id: \.self) { n in
                     if n < artists.count {
                         HStack(spacing: 10) {
-                            picture(artists[n]).frame(width: 32, height: 32).clipShape(Circle())
+                            picture(artists[n]).frame(width: 30, height: 30).clipShape(Circle())
                             Text(artists[n].name).foregroundStyle(.primary).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(MenuBarPanel.time(artists[n].seconds)).font(.caption).monospacedDigit().lineLimit(1).fixedSize()
                         }.accessibilityElement(children: .ignore).accessibilityLabel("\(n + 1), \(artists[n].name), \(MenuBarPanel.time(artists[n].seconds))")
                     } else {
                         HStack(spacing: 10) {
-                            Circle().strokeBorder(.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])).frame(width: 32, height: 32)
+                            Circle().strokeBorder(.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])).frame(width: 30, height: 30)
                             Capsule().fill(.primary.opacity(0.1)).frame(width: [104, 76, 92, 60][n], height: 9)
                         }.accessibilityHidden(true)
                     }

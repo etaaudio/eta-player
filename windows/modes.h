@@ -56,10 +56,10 @@ static inline bool want_next(want *w, int buffer, int cycle, int ahead, double n
 /* What the user chose counts and shows at once, until eta-send says the same or the time is over: the next click goes on from it, not from a status made before it. */
 typedef struct { int is; double until; } asked;
 static inline int asked_now(asked *a, int says, double now) { if (a->is == says || now >= a->until) a->until = 0; return a->until > 0 ? a->is : says; }
-/* The switch for the sound modes, for one setting: what to ask for. *kept: what was chosen, for the next time. Setting 0 is off. */
-static inline int asked_switch(bool on, int is, int *kept, int n, int first)
+/* The switch for the sound modes, for one setting: what to ask for. *kept: what was chosen, for the next time. */
+static inline int asked_switch(bool on, int is, int *kept, int n, int first, int off)
 {
-    if (!on) { *kept = is; return 0; }
+    if (!on) { *kept = is; return off; }
     return *kept >= 0 && *kept < n ? *kept : first;
 }
 /* The same for the receivers, or the DACs, that play together, the one that leads first. sel: what a command calls it. until 0: they are as eta-send says. */

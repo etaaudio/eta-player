@@ -93,6 +93,7 @@ char *jraw(const char *j, const char *key, char *out, size_t cap);
 bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
+void run_next(const char *fmt, ...);                 /* the same, after the one before it: for DSP, where the last click counts */
 LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
 void run_turn(char *cmd, LONG n, double from);      /* on this thread, when it is its turn, or not at all; cmd is freed. from: where the song starts, in seconds */
 void turn_done(LONG n);
@@ -112,7 +113,10 @@ extern wchar_t out_id[200], out_name[200];
 void out_start(void);
 void out_choose(const wchar_t *id);                  /* NULL: a receiver */
 int out_rate(void);                                  /* the user's sample rate for the output now chosen; 0: the song's own */
-void out_set_rate(int r);
+int out_rate_own(void);                              /* the same without the 48 kHz a screen starts with */
+void out_set_rate(int r);                           /* -1: as when the output was new */
+bool out_off(void);                                 /* the DSP switch is off, for the output or for receivers: until something is turned on again, a lossy song plays as it is */
+void out_set_off(bool off);
 bool out_dop(void);                                 /* DSD songs go to it as DoP, because the user says that it knows DoP; else as PCM. Not for ASIO */
 void out_set_dop(bool on);
 void out_set_convert(bool on);                       /* Convert When Needed */
@@ -210,9 +214,7 @@ void panel_pill(view *v, box b, int id, float size);       /* the three icons wi
 void panel_tag(view *v, float right, float top);     /* what they stand for */
 void panel_draw(view *v, box room);
 bool sound_can(void);                                /* a receiver needs an eta-send that has crossfeed */
-bool sound_on(void);                                 /* any of crossfeed, dither and the DSD modes */
-bool sound_filtered(void);                           /* the ETA Filter runs in what plays */
-bool sound_dithered(void);                           /* what plays on this PC's output gets dither */
+bool sound_on(void);                                 /* anything that changes the sound, chosen or by itself */
 void sound_switch(void);
 void sound_show(float right, float top, float room);   /* the glass window with every effect and crossfeed: its upper right corner in the window, and how much height there is */
 void panel_show(bool on);

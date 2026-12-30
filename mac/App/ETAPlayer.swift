@@ -337,11 +337,11 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     func run(_ cmd: String) {
         if radio(cmd) { return }
         if cmd == "play next", starting != nil || playing?.id == list.now, !(starting == nil && list.led) { return next(ended: false) }   // else the player has the next song, and goes on to it without a gap
-        guard cmd.hasPrefix("play ") else { _ = sent(cmd); return }
+        guard ["play next", "play prev"].contains(cmd) else { _ = sent(cmd); return }
         moving = sent(cmd, after: moving)   // in this order: a late Next would skip a song of the queue that came after it
         if cmd == "play next", var pl = player, let i = pl["index"] as? Int, i < list.given.count { pl["index"] = i + 1; pl["track"] = list.given[i].url.lastPathComponent; pl["position_s"] = 0.0; status["player"] = pl }   // so that a second Next goes on from there
     }
-    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
+    func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
             let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
