@@ -180,13 +180,31 @@ static void publish(void)
 }
 static void doing(const wchar_t *t) { wchar_t *w = _wcsdup(t); if (w && !PostMessageW(win, WM_APP_DOING, 0, (LPARAM)w)) free(w); }
 
+/* The same for the suggestions add-on, which reads the Mac's format. It may have the file open: then the next save does it, or the next start, as this one is older than library.txt. */
+static void save_json(void)
+{
+    wchar_t p[LONG_PATH], q[LONG_PATH];
+    FILE *f = _wfopen(app_file(L"library.json.new", q), L"wb");
+    if (!f) return;
+    bool ok = keep_json(&K, f);
+    app_file(L"library.json", p);
+    if (fclose(f) || !ok) return;
+    for (int i = 0; i < 20 && !MoveFileExW(q, p, MOVEFILE_REPLACE_EXISTING); i++) Sleep(50);
+}
+static bool json_old(void)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a, b;
+    wchar_t w[LONG_PATH];
+    return GetFileAttributesExW(app_file(L"library.txt", w), GetFileExInfoStandard, &a) && (!GetFileAttributesExW(app_file(L"library.json", w), GetFileExInfoStandard, &b) || CompareFileTime(&b.ftLastWriteTime, &a.ftLastWriteTime) < 0);
+}
+
 static void save(void)
 {
     wchar_t p[LONG_PATH], q[LONG_PATH];
     FILE *f = _wfopen(app_file(L"library.new", q), L"wb");
     if (!f) return;
     bool ok = keep_save(&K, f);
-    if (!fclose(f) && ok && MoveFileExW(q, app_file(L"library.txt", p), MOVEFILE_REPLACE_EXISTING)) unsaved = false;
+    if (!fclose(f) && ok && MoveFileExW(q, app_file(L"library.txt", p), MOVEFILE_REPLACE_EXISTING)) { unsaved = false; save_json(); }
 }
 
 typedef struct { map found; files *f; } here;
@@ -431,6 +449,7 @@ static DWORD WINAPI library(void *arg)
     share(s);
     shelf_free(s);
     publish();
+    if (json_old()) save_json();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
     if (due && !K.songs.n) library_look(LOOK_CHANGED);   /* it was closed before anything was read: at once, and it says so */
