@@ -52,7 +52,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc make
+          install: mingw-w64-ucrt-x86_64-gcc make openssl
       - run: make -C windows
       - uses: actions/upload-artifact@v4   # to try it on a PC that has ETA
         with:
@@ -67,6 +67,8 @@ jobs:
             if [ -s d.wav ] && [ $is = "${f%%:*}" ]; then echo "ok   $f ($says)"; else echo "FAIL: $f: $is ($says)"; bad=1; fi
           done
           rm -f d.wav; exit $bad
+      - name: The ETA Filter add-on is loaded only with the right signature
+        run: CC=gcc sh tests/eta_filter.sh
       - name: Our WMA decoder, to the last bit, and beside Windows' own
         run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" . && mkdir windows-own && ./wma_check.exe -keep windows-own tests/wma/*.wma >/dev/null
       - uses: actions/upload-artifact@v4   # to try it on a PC's own files
@@ -78,7 +80,7 @@ jobs:
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static && ./tidy_windows_test.exe windows/eta-player.exe
         timeout-minutes: 3
 
-  # Of windows/, the Mac uses only convert.h, device.h, dsd.h and lossy.h (mac/App/build.mk), so the others are named here.
+  # Of windows/, the Mac uses only convert.h, device.h, dsd.h, eta_filter_load.h and lossy.h (mac/App/build.mk), so the others are named here. tests/test_convert.c runs there too (tests/eta_filter.sh).
   scope:
     uses: etaaudio/eta-protocol/.github/workflows/mac-scope.yml@6e7d8d8dd23cd499dea41ae8fe89b2657f9fe3fb
     with:
@@ -86,7 +88,7 @@ jobs:
         *.md .github/workflows/[!c]*
         windows/*.c windows/Makefile windows/eta-player.*
         windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/library.h windows/modes.h windows/release.h windows/util.h
-        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_*.c
+        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_device.c tests/test_library.c tests/test_modes.c
 
   no-mac:   # main requires the status "Mac", which the job macOS, skipped here, would post
     needs: scope
@@ -108,17 +110,23 @@ jobs:
     name: macOS   # posts the status "Mac", which main requires
     permissions: { contents: read, statuses: write }
     # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: ci-apple-silicon.yml tests it when a Mac is free.
-    runs-on: ${{ contains('1 3 5 7 9 11', github.run_attempt) && 'macos-15-intel' || 'macos-26-intel' }}
+    # The ETA Filter's own pull request runs on our Mac (#90), and nothing else does: this repository is public.
+    runs-on: ${{ github.head_ref == 'eta-filter-auto' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","macOS","ARM64","eta-mac"]') || contains('1 3 5 7 9 11', github.run_attempt) && 'macos-15-intel' || 'macos-26-intel' }}
     timeout-minutes: 60
-    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # Liquid Glass needs the macOS 26 SDK
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
+      - name: Xcode 26.3, or the one our own Mac has   # Liquid Glass needs the macOS 26 SDK
+        run: if [ "$RUNNER_ENVIRONMENT" = github-hosted ] || [ -d /Applications/Xcode_26.3.app ]; then echo DEVELOPER_DIR=/Applications/Xcode_26.3.app >> "$GITHUB_ENV"; fi
       - name: tests/mac.sh
         env: { GH_TOKEN: '${{ github.token }}' }   # to look up what the parts passed already
         run: |
-          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-          command -v flac >/dev/null || brew install flac
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then   # our own Mac's settings stay as they are, and nothing is installed there
+            sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
+            command -v flac >/dev/null || brew install flac
+          fi
+          PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
+          command -v flac >/dev/null || { echo "::error::no flac on this Mac"; exit 1; }
           sh tests/mac.sh
       - run: make -C mac app ARCH=arm64 OUT=build/arm64 && ditto -c -k --keepParent "mac/build/arm64/ETA Player.app" eta-player-mac.zip
       - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
@@ -133,7 +141,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/statuses/${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state="$STATE" -f description="tests/mac.sh on GitHub's Mac (CI)" -q .id)
+          id=$(gh api "repos/$GITHUB_REPOSITORY/statuses/${{ steps.report-sha.outputs.sha }}" -f context=Mac -f state="$STATE" -f description="tests/mac.sh (CI)" -q .id)
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: The Mac status is on the pull request's own commit
         if: steps.record.outputs.id && github.event_name == 'pull_request' && (success() || failure())

@@ -16,7 +16,8 @@ concurrency: { group: apple-silicon, queue: max }
 jobs:
   test:
     name: Mac tests on Apple Silicon
-    runs-on: macos-26
+    # The ETA Filter's own pull request runs on our Mac (#90), and nothing else does: this repository is public.
+    runs-on: ${{ github.head_ref == 'eta-filter-auto' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","macOS","ARM64","eta-mac"]') || 'macos-26' }}
     timeout-minutes: 90
     env: { ALL_TESTS: '1' }   # what the parts passed may have been on an Intel Mac
     steps:
@@ -24,12 +25,17 @@ jobs:
         with: { submodules: recursive }
       - name: tests/mac.sh
         run: |
-          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-          command -v flac >/dev/null || brew install flac
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then   # our own Mac's settings stay as they are, and nothing is installed there
+            sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
+            command -v flac >/dev/null || brew install flac
+          fi
+          PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
+          command -v flac >/dev/null || { echo "::error::no flac on this Mac"; exit 1; }
           sh tests/mac.sh
 
   wait:
     name: A Mac within 10 minutes?
+    if: ${{ !(github.head_ref == 'eta-filter-auto' && github.event.pull_request.head.repo.full_name == github.repository) }}   # our own Mac takes up none of GitHub's
     runs-on: ubuntu-latest
     permissions: { actions: write, contents: read, pull-requests: read }
     steps:
