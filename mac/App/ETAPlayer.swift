@@ -206,6 +206,15 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         return place.at
     }
 
+    enum Page { case album, mix, stations }
+    /// Where the song that the play bar shows came from. known: the library has its album. Nil: it shows none.
+    func origin(known: (Track) -> Bool) -> Page? {
+        guard let t = shown else { return nil }
+        if t.station != nil { return .stations }
+        let from = list.rows.first { $0.id == t.id }?.from   // none: a song of an earlier version
+        return (from ?? .album) == .album && known(t) ? .album : .mix
+    }
+
     /// Asks whether the last song's file is there, when that may have changed: not all the time, or a NAS never sleeps. One that doesn't answer for 3 seconds counts as away until it does.
     func reach() {
         guard player == nil, let t = last, t.station == nil else { away = false; return }
@@ -416,7 +425,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     /// What the listener chose: an album from the library, what the search found, or songs that were dropped. It plays whole and in order, and then ETA's list goes on.
-    func play(songs: [URL], from: Int = 0) {
+    func play(songs: [URL], from: Int = 0, album: Bool = false) {
         if let at = list.stands(songs.map(\.path)) { return play(row: at + from) }
         if starting?.station != nil { hush() }   // one that plays goes on until the songs do
         loading += 1; asked += 1; starting = nil; opening = asked   // the last click counts, also if its files are slow
@@ -428,7 +437,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
                 guard self.asked == mine else { return }   // clicked twice: the second one has them
                 self.opening = -1
                 guard new.indices.contains(from), new[from].playable else { if let t = new.dropFirst(from).first { self.message = "\(t.title): \(t.format)" }; return }
-                let before = self.list, row = self.list.choose(new, from: from)
+                let before = self.list, row = self.list.choose(new, from: from, as: album ? .album : .picked)
                 self.play(row: row, or: before)
             }
         }
@@ -588,6 +597,7 @@ struct ContentView: View {
     @ObservedObject var parts: SystemParts
     @ObservedObject private var p = Player.shared
     @State private var began = false
+    @State private var found = 0   // the song that plays is to be in view in Mix
     @State private var told: String?   // what became of a drop, for a moment
     @State private var updating = false     // the receiver's update window (UpdateReceiver.swift)
     @State private var updateFile: URL?
@@ -641,7 +651,7 @@ struct ContentView: View {
     var beside: some View {
         VStack(spacing: 0) {
             if parts.shows { InstallBanner(parts: parts) }
-            Group { if browsing { covers } else if radio { stations } else { forYou } }
+            Group { if browsing { covers } else if radio { stations } else { mix } }
                 .scrollIndicators(folded ? .automatic : .never)   // one scroll bar at a time: the receiver's own
                 .overlay(alignment: .topTrailing) { if !folded { receiver } }
         }
@@ -675,8 +685,8 @@ struct ContentView: View {
 
     /// The library, above the player. The receiver floats over it, as over the songs: opening it moves nothing.
     var covers: some View {
-        LibraryView(library: library, play: { p.play(songs: $0, from: $1) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
-            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying).modifier(OddLine(library: library, ground: AnyView(Ground(p: p))))))
+        LibraryView(library: library, play: { p.play(songs: $0, from: $1, album: true) }, drop: drop, removed: { p.remove(folder: $0) }, field: false, covered: finding)
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() }).modifier(OddLine(library: library, ground: AnyView(Ground(p: p))))))
     }
 
     /// The receiver: glass over the songs' right end, as tall as what it shows, so that nothing behind it moves. It ends above the player.
@@ -734,9 +744,9 @@ struct ContentView: View {
 
     @ToolbarContentBuilder var bar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0; if !$0 { radio = secondClick } } })) {   // a click on For You always shows ETA's list, a double-click the radio. A click on Library, with an album open, leads back to the covers; not the second of a double-click on Library
-                Text("For You").tag(false); Text("Library").tag(true)
-            }.pickerStyle(.segmented).labelsHidden()
+            Picker("Show", selection: Binding(get: { browsing }, set: { if $0, browsing { if !secondClick { toCovers() } } else { browsing = $0; if !$0 { radio = secondClick } } })) {   // a click on Mix always shows ETA's list, a double-click the radio. A click on Library, with an album open, leads back to the covers; not the second of a double-click on Library
+                Text("Mix").tag(false); Text("Library").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().help("Double-click Mix for internet radio")
         }
         if #available(macOS 26, *) { ToolbarItem(placement: .navigation) { orders }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .navigation) { orders.padding(.leading, 10) } }   // without glass the bar leaves no room between the two
         ToolbarItem(placement: .principal) { Spacer() }   // the buttons to the right
@@ -754,6 +764,8 @@ struct ContentView: View {
     /// What More has over ETA's list and the library alike.
     @ViewBuilder var more: some View {
         Button("Add Music…") { addWithPanel() }
+        Button("Refresh Mix") { p.chooser.refresh() }.disabled(p.list.renews || p.list.rows.isEmpty)
+        Button("Go to Where This Plays From") { toOrigin() }.disabled(p.shown == nil)
         if Remote.used { Button("iPhone Remote…") { phone = true } }
         Toggle("Show Album Art", isOn: $art)
         MenuBarToggle()
@@ -777,7 +789,7 @@ struct ContentView: View {
     /// Radio, in the place of ETA's list.
     var stations: some View {
         RadioView(now: p.starting?.station ?? current?.station, song: p.song, busy: p.starting?.station != nil || p.waiting, play: { p.play($0) }, stop: { p.stop() })
-            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying)))
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() })))
     }
 
     /// A click on empty space: from ETA's list or an open album to the library's covers.
@@ -789,10 +801,23 @@ struct ContentView: View {
         return { if library.show(song: song) { browsing = true } }
     }
 
-    /// ETA's list (ForYou.swift).
-    var forYou: some View {
-        ForYou(p: p, c: p.chooser, empty: library.folders.isEmpty, reads: library.doing, told: told, drop: drop, add: addWithPanel, covers: toCovers, artist: { if library.show(artist: $0) { browsing = true } })
-            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying)))
+    /// To where the song in the play bar came from: its album, Mix, or the stations.
+    func toOrigin() {
+        switch p.origin(known: { library.album(with: $0.url.path) != nil }) {
+        case .album?:
+            guard let song = p.shown?.url.path else { return }
+            if !browsing || library.opened == nil || library.opened != library.album(with: song) { _ = library.show(song: song) }
+            browsing = true
+        case .mix?: browsing = false; radio = false; found += 1
+        case .stations?: browsing = false; radio = true
+        case nil: break
+        }
+    }
+
+    /// ETA's list (MixPage.swift).
+    var mix: some View {
+        MixPage(p: p, c: p.chooser, empty: library.folders.isEmpty, reads: library.doing, told: told, songs: library.albums.count, find: found, drop: drop, add: addWithPanel, covers: toCovers, artist: { if library.show(artist: $0) { browsing = true } })
+            .modifier(Edges(player: NowPlaying(p: p, track: p.shown, show: toPlaying, back: { toOrigin() })))
     }
 
     /// Dropped anywhere, or chosen with Add Music: songs play right away, and folders join the library, which reads them in the background. ETA's list stays as it is.
@@ -1070,6 +1095,7 @@ struct NowPlaying: View {
     @ObservedObject var p: Player
     let track: Track?
     var show: (() -> Void)?   // the way to its album
+    var back: () -> Void = {}   // to where it came from
     @State private var scrub: Double?
     @AppStorage("albumArt") private var art = true
     @Environment(\.accessibilityReduceMotion) private var still
@@ -1088,7 +1114,10 @@ struct NowPlaying: View {
                     Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill") }.help(p.here.map { "Stop and release \($0.name)" } ?? "Stop").transition(.scale.combined(with: .opacity))
                 }
             }.font(.system(size: 18)).labelStyle(.iconOnly).buttonStyle(.plain)
-            if art { CoverView(url: track?.url, side: 40) }
+            if art {
+                CoverView(url: track?.url, side: 40).onTapGesture(count: 2, perform: back).help("Double-click to go to where this plays from")
+                    .accessibilityHidden(track == nil).accessibilityElement().accessibilityLabel("Cover").accessibilityAddTraits(.isButton).accessibilityAction(.default, back)
+            }
             VStack(spacing: 1) {
                 HStack(spacing: 12) {
                     if let show { Button(action: show) { names.contentShape(Rectangle()) }.buttonStyle(.plain).help(pl == nil ? "Show its album" : "Show the album that plays") } else { names }

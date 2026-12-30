@@ -80,20 +80,23 @@
         l.pause(true); check(l.top(9).isEmpty && opened().top(9).isEmpty, "paused, there are none")
         l.pause(false); check(l.top(9) == top, "and then they are back")
 
-        // What ETA's page shows: how often and when last, today's numbers, and what became of ETA's choices.
-        check(l.clear() && l.today(noon) == nil && l.played(song("Paper Harbor")) == nil, "an empty log has no numbers, and no zeros")
+        // What Mix shows: how often and when last, today's numbers, and what became of ETA's choices.
+        check(l.clear() && l.entries == nil && l.played(song("Paper Harbor")) == nil, "an empty log has no numbers, and no zeros")
         clock = noon - 86400; play(l, "Paper Harbor", 0, 40); clock = noon; play(l, "Paper Harbor", 0, 50); play(l, "Stairs at Nine", 0, 40)
         check(l.played(song("Paper Harbor"))?.plays == 2 && l.played(song("Paper Harbor"))?.last == noon && l.played(song("Tin Orchard")) == nil, "how often a song was played, and when last")
-        check(l.today(noon) == .init(time: 90, songs: 2, heard: 0, skipped: 0), "today's time and songs")
-        func chose(_ title: String, _ k: Outcome.Kind, _ mood: Mood? = .calm) { l.chose(Outcome(path: "/Demo Music/\(title).flac", kind: k), .init(track: song(title), mood: mood), time: clock) }
+        func today(_ l: ListeningLog) -> [Double]? { l.entries.map { e in let i = Insights(plays: e.plays, ends: e.ends, library: [], now: noon + 3600); return [i.secondsToday, Double(i.songsToday), Double(i.heard), Double(i.ended)] } }
+        check(today(l) == [90, 2, 0, 0], "today's time and songs")
+        func chose(_ title: String, _ k: Outcome.Kind, _ mood: Mood? = .calm) { l.chose(Outcome(path: "/Demo Music/\(title).flac", kind: k), .init(track: song(title), from: mood.map { .mix($0) } ?? .picked), time: clock) }
         chose("Paper Harbor", .listen); chose("Stairs at Nine", .skip(played: 3.5)); chose("Tin Orchard", .skip(played: 40)); chose("Moth Parade", .listen, nil)
-        check(l.today(noon) == .init(time: 90, songs: 2, heard: 1, skipped: 2), "ETA's choices heard to the end and skipped, without the listener's own")
+        check(today(l) == [90, 2, 1, 3], "ETA's choices heard to the end and skipped, without the listener's own")
         l.hear(nil); let again = opened()
-        check(again.today(noon) == l.today(noon) && again.learnt == l.learnt && again.learnt.map(\.kind) == [.listen, .skip(played: 3.5), .skip(played: 40)] && again.played(song("Paper Harbor"))?.plays == 2, "the same after a restart, and ETA still knows the skips")
+        check(today(again) == today(l) && again.learnt == l.learnt && again.learnt.map(\.kind) == [.listen, .skip(played: 3.5), .skip(played: 40)] && again.played(song("Paper Harbor"))?.plays == 2, "the same after a restart, and ETA still knows the skips")
+        let library = MixSong(path: "/x", title: "Paper Harbor", artist: "Bright Cartography", album: "Atlas of Small Rooms", genre: "Jazz", bpm: nil)
+        check(l.plays[0].key == Insights.key(library), "a song of the library has the log's key, by which its genre is found")
         check(again.plays.map(\.title) == ["Paper Harbor", "Paper Harbor", "Stairs at Nine"], "a choice is no play")
-        l.pause(true); chose("Winter Ferry", .listen); check(l.today(noon) == nil && l.played(song("Paper Harbor")) == nil && l.choices.count == 3, "paused, there are no numbers, and nothing is recorded")
-        l.pause(false); check(l.today(noon)?.heard == 1, "and then they are back")
-        check(l.clear() && l.today(noon) == nil && l.learnt.isEmpty && l.played(song("Paper Harbor")) == nil, "cleared, they are gone")
+        l.pause(true); chose("Winter Ferry", .listen); check(l.entries == nil && l.played(song("Paper Harbor")) == nil && l.choices.count == 3, "paused, there are no numbers, and nothing is recorded")
+        l.pause(false); check(today(l)?[2] == 1, "and then they are back")
+        check(l.clear() && l.entries == nil && l.learnt.isEmpty && l.played(song("Paper Harbor")) == nil, "cleared, they are gone")
 
         // What the player says goes into the log.
         let p = Player()

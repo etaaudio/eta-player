@@ -1,6 +1,6 @@
 // The listening log: which songs were played on this Mac, when and for how long. It stays on this Mac, in one file. SPDX-License-Identifier: MIT
 //
-// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared`: `stats(for:)` has the song's plays and today's time, `top(_:)` the songs played most. ETA's page has `today(_:)` and `played(_:)`.
+// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared`: `stats(for:)` has the song's plays and today's time, `top(_:)` the songs played most. Mix has `played(_:)`, and `entries` for its cards.
 import AppKit
 import Combine
 import SwiftUI
@@ -31,8 +31,6 @@ import SwiftUI
         var choice: End, path, title, artist, album: String, mood: Mood, time: Date, seconds: Double?   // seconds: of one that was skipped, how much was heard
     }
 
-    struct Day: Equatable { let time: TimeInterval, songs, heard, skipped: Int }   // heard, skipped: of ETA's choices
-
     struct Top: Equatable { let title, artist: String, plays: Int, seconds: TimeInterval }
 
     /// The song that plays or played last. It is in `plays`, as the last one, once enough of it was heard.
@@ -47,6 +45,7 @@ import SwiftUI
     private(set) var plays: [Play]
     private(set) var choices: [Choice]
     private var times: [String: (plays: Int, last: Date)] = [:]   // of each song, by its key: a list asks for many
+    private(set) var changes = 0   // of what the cards show, but for the seconds of the song that plays
     private var now: Now?
     private let file: URL, settings: UserDefaults
     private var follow: AnyCancellable?
@@ -66,17 +65,15 @@ import SwiftUI
         return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (hours.contains($1.start) ? $1.seconds : 0) })
     }
 
+    /// For the cards of Mix. Nil: the log is paused or empty.
+    var entries: (plays: [Insights.Play], ends: [Insights.End])? {
+        paused || plays.isEmpty && choices.isEmpty ? nil : (plays.map { .init(key: $0.key, title: $0.title, artist: $0.artist, album: $0.album, start: $0.start, seconds: $0.seconds) }, choices.map { .init(time: $0.time, heard: $0.choice == .heard) })
+    }
+
     private func count(_ p: Play) { times[p.key] = ((times[p.key]?.plays ?? 0) + 1, p.start) }
 
     /// How often a song was played, and when last. Nil: the log is paused, or doesn't have it.
     func played(_ t: Track) -> (plays: Int, last: Date)? { paused ? nil : times[Play.key(t)] }
-
-    /// Nil: show no numbers, as the log is paused or empty.
-    func today(_ day: Date = .now) -> Day? {
-        guard !paused, !plays.isEmpty || !choices.isEmpty, let today = Calendar.current.dateInterval(of: .day, for: day) else { return nil }
-        let hours = today.start ..< today.end, some = plays.filter { hours.contains($0.start) }, ends = choices.filter { hours.contains($0.time) }.map(\.choice)
-        return Day(time: some.reduce(0) { $0 + $1.seconds }, songs: some.count, heard: ends.count { $0 == .heard }, skipped: ends.count { $0 == .skipped })
-    }
 
     /// One of ETA's choices was heard to its end, or skipped.
     func chose(_ h: Outcome, _ row: ETAList.Row, time: Date = .now) {
@@ -85,7 +82,7 @@ import SwiftUI
         if case .skip(let s) = h.kind { part = s }
         let t = row.track, c = Choice(choice: part == nil ? .heard : .skipped, path: h.path, title: t.title, artist: t.artist, album: t.album, mood: mood, time: time, seconds: part)
         choices.append(c); add(c)
-        objectWillChange.send()
+        changes += 1; objectWillChange.send()
     }
     /// What ETA learns from after a restart.
     var learnt: [Outcome] { choices.suffix(100).map { Outcome(path: $0.path, kind: $0.choice == .heard ? .listen : .skip(played: $0.seconds ?? 0)) } }
@@ -110,7 +107,7 @@ import SwiftUI
     func clear() -> Bool {
         do { try FileManager.default.removeItem(at: file) } catch CocoaError.fileNoSuchFile {} catch { return false }
         (plays, choices, times, now) = ([], [], [:], nil)
-        objectWillChange.send()
+        changes += 1; objectWillChange.send()
         return true
     }
 
@@ -139,7 +136,7 @@ import SwiftUI
         }
         guard let n = now else { return }
         if n.counts { plays[plays.count - 1] = n.play }
-        else if n.play.seconds >= (long > 0 ? min(30, long / 2) : 30) { plays.append(n.play); count(n.play); now?.counts = true; save() }
+        else if n.play.seconds >= (long > 0 ? min(30, long / 2) : 30) { plays.append(n.play); count(n.play); now?.counts = true; save(); changes += 1; objectWillChange.send() }
     }
 
     /// Not another song, one that began again, or one left on another day.

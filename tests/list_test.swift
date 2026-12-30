@@ -104,7 +104,7 @@ extension PlaylistTest {
 
         // The list by itself: one question at a time, and each answer once.
         do { var l = ETAList(); let t = album.map(Track.init)
-            func eta(_ i: ClosedRange<Int>) -> [ETAList.Row] { i.map { ETAList.Row(track: Track(URL(fileURLWithPath: library[$0].path)), mood: .shuffle) } }
+            func eta(_ i: ClosedRange<Int>) -> [ETAList.Row] { i.map { ETAList.Row(track: Track(URL(fileURLWithPath: library[$0].path)), from: .mix(.shuffle)) } }
             func names() -> [String] { l.rows.map(\.track.url.lastPathComponent) }
             let q = l.ask(.shuffle, fresh: false)!
             check(l.ask(.shuffle, fresh: false) == nil, "asking for more twice is one question")
@@ -186,6 +186,22 @@ extension PlaylistTest {
             d.goes(to: 99.9); await p.poll()?.value; d.ends(); try await until(p) { d.said.count == 3 && p.starting == nil }
             check(d.said.last == "start " + n[7], "which goes on from there")
             p.play(row: 22); try await quiet(p); check(names(p).count == 50 && Array(names(p)[..<25]) == n && Set(names(p)).count == 50, "near its end more songs join it, none twice: \(names(p).count)") }
+        // A song that was left by a click is neither skipped nor heard; the one that was clicked counts like any other.
+        do { let (p, d) = try await on(); d.goes(to: 50); await p.poll()?.value; p.play(row: 3); try await quiet(p); check(log.isEmpty && p.chooser.heard.isEmpty, "a click is no skip, and earns nothing")
+            let n = names(p); d.goes(to: 99.9); await p.poll()?.value; d.ends(); try await until(p) { d.said.count == 3 && p.starting == nil }
+            check(log == ["heard \(p.tracks[3].title)"] && p.chooser.heard.map(\.kind) == [.listen], "heard to its end, the clicked song counts: \(log)")
+            p.chooser.refresh(); check(p.list.renews, "it is being made"); try await quiet(p); check(!p.list.renews && Array(names(p)[...4]) == Array(n[...4]) && names(p) != n && d.said.count == 3, "a refresh makes a new list below the song that plays")
+            p.chooser.library = { { [] } }; let was = names(p); p.chooser.refresh(); try await quiet(p); check(!p.list.renews && names(p) == was, "one that fails leaves the list as it was, and comes to rest") }
+        // Where a song came from, for the cover in the play bar.
+        do { let (p, _) = try await on(); let all = { (_: Track) in true }, none = { (_: Track) in false }
+            check(p.origin(known: all) == .mix, "a song of Mix comes from there")
+            p.play(songs: album, from: 1, album: true); try await quiet(p); check(p.origin(known: all) == .album && p.origin(known: none) == .mix, "one of an album from it, or from Mix if the library no longer has it")
+            p.stop(); check(p.origin(known: all) == .album, "also after Stop"); await p.moving?.value
+            let q = Player(); check(q.last != nil && q.origin(known: all) == .album, "and after a restart")
+            dress(q, Deck()); q.play(songs: [album[3]]); try await until(q) { q.playing?.title == "album3" }; check(q.origin(known: all) == .mix, "a dropped song stands in Mix"); q.stop()
+            UserDefaults.standard.removeObject(forKey: "etaList"); let r = Player(); check(r.origin(known: all) == .album && r.origin(known: none) == .mix, "the last song of an earlier version: its album, if there is one")
+            r.play(Station(id: "1", name: "x", url: URL(string: "http://127.0.0.1:9/x")!)); check(r.origin(known: all) == .stations, "a station comes from the stations"); r.stop()
+            forget(); check(Player().origin(known: all) == nil, "nothing was played: nowhere to go") }
         // Previous.
         do { let (p, d) = try await on(), n = names(p); p.play(row: 1); try await quiet(p); p.run("play prev"); try await until(p) { p.list.at == 0 }
             check(p.playing?.id == p.tracks[0].id && p.upNext(1).first?.id == p.tracks[1].id, "Previous goes back in the list")
@@ -242,15 +258,18 @@ extension PlaylistTest {
 
         // The add-on is asked with what was played and skipped. Until it answers, the library is shuffled.
         do { forget(); let p = Player(), d = Deck(), exe = dir.appendingPathComponent("suggests"), told = dir.appendingPathComponent("told.json"); dress(p, d)
-            try "#!/bin/sh\ncat > '\(told.path)'\nsleep 0.3\necho '{\"version\":1,\"songs\":[\((10..<18).map { "{\"path\":\"\(library[$0].path)\"\($0 == 10 ? ",\"why\":\"As slow as this one\"" : "")}" }.joined(separator: ","))]}'\n".write(to: exe, atomically: true, encoding: .utf8); chmod(exe.path, 0o755)
+            try "#!/bin/sh\ncat > '\(told.path)'\nsleep 0.3\necho '{\"version\":1,\"songs\":[\((10..<18).map { "{\"path\":\"\(library[$0].path)\"\($0 == 10 ? ",\"why\":[\"same_genre\",\"new\"]" : "")}" }.joined(separator: ","))]}'\n".write(to: exe, atomically: true, encoding: .utf8); chmod(exe.path, 0o755)
             func asked() -> [String: Any] { (try? Data(contentsOf: told)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
             p.chooser.addOn = { exe }; p.chooser.library = { { Array(library[40...]) } }; p.chooser.more()
             try await until(p) { !p.list.rows.isEmpty }; check(p.list.rows.count == 25 && p.list.question?.mood == .balanced, "the shuffle fills the list first")
             let first = p.tracks[0]; try await quiet(p)
             check(names(p) == [first.url.lastPathComponent] + (10..<18).map { "s\($0).wav" } && p.chooser.note == nil && asked()["mood"] as? String == "balanced" && asked()["seed"] as? String == first.url.path && asked()["played"] as? [String] == [first.url.path], "then the engine's songs come, after the one they go by: \(names(p))")
-            check(p.list.rows[1].why == "As slow as this one" && p.list.rows[2].why == nil, "why only where the engine says it")
+            check(p.list.rows[1].why == [.genre] && p.list.rows[2].why.isEmpty, "why only where the engine says it")
             p.playPause(); try await quiet(p); p.run("play next"); try await quiet(p); p.run("play next"); try await quiet(p)
             check(((asked()["feedback"] as? [[String: Any]])?.compactMap { $0["event"] as? String }) == ["skip", "skip"] && (asked()["played"] as? [String])?.last == library[11].path && Set(names(p)).count == names(p).count, "it hears of the skips, and no song comes twice: \(asked())")
+            let one = asked()["seed_rng"] as? Int; check(one != nil && one == p.list.dice && (try? JSONDecoder().decode(ETAList.self, from: UserDefaults.standard.data(forKey: "etaList")!))?.dice == one, "the engine's number is kept with the list, so that a restart asks with the same one")
+            let n = names(p), said = d.said; p.chooser.refresh(); p.chooser.refresh(); check(p.list.renews, "a new list is being made"); let q = p.list.question; p.chooser.refresh(); check(p.list.question == q, "asked again meanwhile, it stays one")
+            try await quiet(p); check(!p.list.renews && asked()["seed_rng"] as? Int != one && d.said == said && Array(names(p)[...p.list.at!]) == Array(n[...p.list.at!]), "it has another number, and the song that plays isn't touched")
             p.chooser.choose(.calm); try await quiet(p); check(asked()["mood"] as? String == "calm" && p.playing?.url.path == library[11].path && d.said.count == 3, "another mood: what plays isn't touched")
         }
         // A small library, whose songs have to come again.

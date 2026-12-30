@@ -1,4 +1,4 @@
-// mac/App/ForYouMix.swift and SuggestAddon.swift: how ETA chooses, without the player; a script stands in for the add-on. make -C mac test-app
+// mac/App/MixShuffle.swift and SuggestAddon.swift: how ETA chooses, without the player; a script stands in for the add-on. make -C mac test-app
 // SPDX-License-Identifier: MIT
 import Foundation
 
@@ -116,14 +116,14 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         typealias Failure = SuggestAddon.Failure
         func fails(_ f: () throws -> Any) -> Failure? { do { _ = try f(); return nil } catch { return error as? Failure } }
         ck("what it says", [Failure.missing, .unsigned, .version, .library, .nothing, .failed].map(\.said) ==
-           ["Suggestions need ETA's add-on, which isn't installed", "The suggestions add-on isn't signed by ETA", "The suggestions add-on needs an update", "Your library has no music that can be played now", "No suggestions for this song", "No suggestions right now"])
+           ["Mix needs ETA's add-on to pick songs that go together", "The suggestions add-on isn't signed by ETA", "The suggestions add-on needs an update", "Your library has no music that can be played now", "No suggestions for this song", "No suggestions right now"])
 
         // The answer
         func paths(_ s: String) -> Result<[String], Error> { Result { try SuggestAddon.songs(Data(s.utf8)).map(\.path) } }
         func got(_ s: String) -> [String]? { try? paths(s).get() }
         func not(_ s: String) -> Failure? { fails { try paths(s).get() } }
         ck("songs", got(#"{"version":1,"songs":[{"path":"/m/b.flac","why":1},{"path":"\/m\/\u00e4.flac"}],"more":{}}"#) == ["/m/b.flac", "/m/ä.flac"])
-        ck("why, in the engine's own words, or nothing", (try? SuggestAddon.songs(Data(#"{"version":1,"songs":[{"path":"/a","why":" As calm\nas this one "},{"path":"/b","why":1},{"path":"/c","why":""},{"path":"/d"}]}"#.utf8)))?.map(\.why) == ["As calm as this one", nil, nil, nil])
+        ck("why, only what the engine says and this version knows", (try? SuggestAddon.songs(Data(#"{"version":1,"songs":[{"path":"/a","why":["same_genre","of_tomorrow","near_tempo"]},{"path":"/b","why":"same_genre"},{"path":"/c","why":[1]},{"path":"/d"}]}"#.utf8)))?.map(\.why) == [[.genre, .tempo], [], [], []])
         ck("only whole paths, each once", got(#"{"version":1,"songs":[{"path":"b"},{"path":"/a"},{"path":""},{"path":"/a"},{"path":3},{},null,{"path":"/c"}]}"#) == ["/a", "/c"])
         ck("another version", not(#"{"version":2,"songs":[{"path":"/a"}]}"#) == .version && not(#"{"version":"1.1"}"#) == .version && not(#"{"songs":[]}"#) == .version)
         ck("garbage", ["", "{", "[]", "Segmentation fault", #"{"version":1}"#, #"{"version":1,"songs":"/a"}"#].allSatisfy { not($0) == .failed })
@@ -144,8 +144,8 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         ck("asked for one that isn't there", fails { try find(["ETA_SUGGEST_BIN": "/nowhere/eta-suggest"]).get() } == .missing)
 
         // The question
-        let r = SuggestAddon.Request(seed: "/m/\"1\" ä.flac", mood: "calm", count: 3, played: ["/m/0.flac", "/m/2.flac"], feedback: [Outcome(path: "/m/0.flac", kind: .skip(played: 3)), Outcome(path: "/m/2.flac", kind: .listen)])
-        let asked: NSDictionary = ["version": 1, "seed": "/m/\"1\" ä.flac", "mood": "calm", "count": 3, "played": ["/m/0.flac", "/m/2.flac"], "feedback": [["path": "/m/0.flac", "event": "skip", "played_s": 3], ["path": "/m/2.flac", "event": "listen"]]]
+        let r = SuggestAddon.Request(seed: "/m/\"1\" ä.flac", mood: "calm", count: 3, dice: 11, played: ["/m/0.flac", "/m/2.flac"], feedback: [Outcome(path: "/m/0.flac", kind: .skip(played: 3)), Outcome(path: "/m/2.flac", kind: .listen)])
+        let asked: NSDictionary = ["version": 1, "seed": "/m/\"1\" ä.flac", "mood": "calm", "count": 3, "seed_rng": 11, "played": ["/m/0.flac", "/m/2.flac"], "feedback": [["path": "/m/0.flac", "event": "skip", "played_s": 3], ["path": "/m/2.flac", "event": "listen"]]]
         func ask(_ script: String, _ q: SuggestAddon.Request? = nil, limit: Double = 10) -> Result<[String], Error> { put(script); return Result { try SuggestAddon.ask(exe, q ?? r, limit: limit).map(\.path) } }
         func answer(_ p: String...) -> String { "{\"version\":1,\"songs\":[\(p.map { "{\"path\":\"\($0)\"}" }.joined(separator: ","))]}" }
         let all = ask("[ \"$*\" = radio ] || exit 9\ncat > '\(input.path)'\necho '\(answer("/m/9", "/m/2.flac", "/m/\\\"1\\\" ä.flac", "/m/8", "/m/9", "/m/7", "/m/6"))'\necho words >&2")
