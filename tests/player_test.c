@@ -696,7 +696,12 @@ static bool read_rows(void)
 static int songs_in(const char *cmd) { int n = 0; for (; cmd && *cmd; cmd++) n += *cmd == '\t'; return n; }
 static void at_place(int index, const char *file, double at, double of)
 {
-    char t[500];
+    char t[500], one[40] = "";
+    for (int i = nheard; i-- > 0 && !*one && strstr(file, ".wma");) if (!strncmp(heard[i], "play files", 10)) {   /* eta-send has it decoded, and names it by that file */
+        const char *d = strstr(heard[i], "\\decoded\\");
+        if (d) { snprintf(one, sizeof one, "%.20s", d + 9); file = one; }
+        break;
+    }
     snprintf(t, sizeof t, "{\"state\":\"playing\",\"track\":\"%s\",\"index\":%d,\"count\":%d,\"format\":\"S16\",\"rate\":44100,\"position_s\":%.1f,\"duration_s\":%.1f}", file, index, index + 1, at, of);
     plays(t); Sleep(1300);
 }
@@ -747,6 +752,7 @@ static void mix(void)
     check(UNTIL(ticked(MAIN, L"Energetic")) && UNTIL(file_says("ETA\\player.ini", "etaMood=energetic")), "also with the rings in the bar");
     bool other = false;
     for (int i = 0; i < 5 && !other; i++) { read_rows(); memcpy(was, rows, sizeof was); press(MAIN, L"Refresh Mix"); other = UNTIL(read_rows() && memcmp(was[3], rows[3], sizeof was[3] * 3)); }   /* by chance it may be the same */
+    Sleep(1500); read_rows();   /* shuffled again, once there was no add-on to ask */
     check(other && !strcmp(was[2], rows[2]) && now_at == 2, "Refresh makes a new list below the song that plays");
     check(!asked(from, "play "), "and none of that touches what plays");
     read_rows();
