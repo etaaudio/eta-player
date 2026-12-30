@@ -386,9 +386,9 @@ static void rx_answer(answer *a)
         jraw(status_j, "rx_version", now, sizeof now);
         jstr(status_j, "receiver", name, N(name));
         strcpy(v, a->version);
-        if (!strcmp(system, "beta-os") && brings_other(a->path)) {   /* rx_no_way_back: no receiver says so yet, as on the Mac */
+        if (!strcmp(system, "beta-os") && brings_other(a->path)) {   /* rx_no_way_back: ODE's one trial start on this card failed, as on the Mac */
             if (say(L"Install ODE beside \u03B2ETA OS, and switch to it?", L"ODE goes into the empty space on the same card. \u03B2ETA OS stays. The card needs about 1 GB. Sending the file takes a few minutes; then the Pi starts ODE once. If ODE doesn't come up, switch the Pi off and on: \u03B2ETA OS is back.", L"Install ODE and Switch")
-                && (!jbool(status_j, "rx_no_way_back") || say(L"There is no way back", L"This Pi can't try ODE first. If ODE doesn't start, the Pi stays off the network, and going back to \u03B2ETA OS means writing the card again on your computer.", L"Install Without a Way Back"))) {
+                && (!jbool(status_j, "rx_no_way_back") || say(L"ODE's earlier trial start on this Pi failed", L"If ODE doesn't start, going back to \u03B2ETA OS means writing the card again on your computer.", L"Install ODE Anyway"))) {
                 a->kind = START; rx_new = (rel_rx){ .started = now_s() }; on_thread(dropped_file, a); return;
             }
         } else if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
