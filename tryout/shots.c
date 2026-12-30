@@ -15,7 +15,7 @@ static DWORD WINAPI serve(void *l)
         q[n ? n - 1 : 0] = 0;
         if (!strcmp(q, "status")) {
             char p[900] = "null";
-            if (idx >= 0) snprintf(p, sizeof p, "{\"state\":\"playing\",\"track\":\"%s\",\"index\":%d,\"count\":%d,\"format\":\"S16\",\"rate\":44100,\"position_s\":%.1f,\"duration_s\":214,\"bit_perfect\":true}", track, idx, cnt, base_ + (double)(GetTickCount64() - t0) / 1000);
+            if (idx >= 0) snprintf(p, sizeof p, "{\"state\":\"playing\",\"track\":\"%s\",\"index\":%d,\"count\":%d,\"format\":\"S16\",\"rate\":44100,\"position_s\":%.1f,\"duration_s\":263,\"bit_perfect\":true}", track, idx, cnt, base_ + (double)(GetTickCount64() - t0) / 1000);
             snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"STREAMING\",\"paired\":true,\"receiver\":\"Listening Room\",\"dac\":\"USB DAC\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,\"dither\":\"auto\",\"dsd\":\"auto\",\"crossfeed\":\"off\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[],\"player\":%s}\n", p);
         } else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Listening Room\"},\"group\":[{\"id\":\"aa\",\"name\":\"Listening Room\"}],\"seen\":[]}\n");
         else {
