@@ -67,6 +67,7 @@ typedef struct {
     bool heard;
 } album;
 typedef struct { album *a; int n; struct block *mem; map home; } shelf;   /* read only. home: for shelf_find */
+song **keep_folders(const keep *k, int *n);   /* one song of each folder in the library, also of those whose songs a copy stands for in a shelf: song_drop each, and free it */
 shelf *shelf_parts(const keep *k);   /* every album as it is in the folders */
 /* The same with each song once, of two copies in a folder the one with the higher bitrate, and with those that are one put together: when they are is at eta_together in LibraryCore.h.
  * Without `editions`,
@@ -82,6 +83,9 @@ void album_version(const album *a, int song, int *from, int *to);   /* the songs
 const char *album_heading(const album *a, int song, char *out, size_t cap);   /* what stands above the version that begins with this song */
 void album_id(const song *s, char *out, size_t cap);
 int disc_of(const song *s);   /* 0: not known */
+/* Track numbers that look wrong (LibraryCore.h), of the first of its folders with such: that folder, and a sum of its tags, to know whether they are still the same. */
+uint64_t album_mark(const album *a);   /* another number once its songs or their tags change, whatever their order */
+eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark);
 
 typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY, BY_ARTIST = ETA_BY_ARTIST, BY_DATE = ETA_BY_DATE } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
@@ -118,7 +122,7 @@ double strip_place(const strip *s, double x);   /* 2.5: between the third and th
 int strip_album(const strip *s, double x);
 /* A small cover kept on this computer: its file's name, from the song's path and date, so a changed song has another. */
 enum { SAMPLE_NAME = 23 };
-void sample_name(const char *song, double changed, char out[SAMPLE_NAME]);
+void sample_name(const char *song, double changed, bool large, char out[SAMPLE_NAME]);
 bool sample_ours(const char *name, bool *unfinished);   /* made by us; unfinished: under the name it had while it was written */
 uint64_t sum_of(const void *p, size_t n, uint64_t before);   /* FNV-1a; before: 0, or the sum of what comes before */
 /* Beats a minute from mono sound at 22050 Hz, 0: no clear beat. Half or double what a listener would tap can happen. */

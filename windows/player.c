@@ -750,6 +750,7 @@ static void paint(void)
     if (panel_open || panel_room() > 0) panel_draw(v, at(v->w - 362, 8, 350, v->h_ - 8 - BELOW));
     results_draw(v, search_right, BAR);
     view_end(v);
+    row_drawn();
     access_focus(v);
 }
 
@@ -899,7 +900,7 @@ void press_id(view *v, int id, int arg, bool again)
     if (id >= ID_COVERS) { covers_click(v, id, arg, again); return; }
     switch (id) {
     case P_MIX: browse(false); break;
-    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from the playlist closes nothing */
+    case P_LIBRARY: if (browsing && !again && covers_album()) covers_open(NULL); browse(true); break;   /* on "Album": the covers. The second click of a double-click from Mix closes nothing */
     case P_SEARCH: search_open(!finding); break;
     case P_SOUND:   /* the window waits a moment for the second click, so that a double-click doesn't make it flash */
         if (again) { KillTimer(win, 5); sound_switch(); } else if (V.ring) crossfeed(); else SetTimer(win, 5, 250, NULL);
@@ -950,12 +951,14 @@ static void mouse(UINT msg, LPARAM lp)
     float x = (float)(short)LOWORD(lp) * 96 / v->dpi, y = (float)(short)HIWORD(lp) * 96 / v->dpi;
     spot *s = spot_at(v, x, y);
     int id = s && !s->off ? s->id : 0, arg = id ? s->arg : 0;
+    static bool shut;   /* this click closed the search's results: it doesn't leave the search as well */
     switch (msg) {
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
         static int first;
         twice = msg == WM_LBUTTONDBLCLK;
         if (!twice) first = id; else if (id != first && (on_bar(id) || id >= ID_MIX)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop, or the top of Mix, after a song */
+        if (covers_twice(twice)) id = 0;
         if (twice && id == P_SOUND) KillTimer(win, 5);
         if (twice && id == P_COVER) KillTimer(win, 7);   /* also when the second click is held longer than the wait */
         v->ring = false;
@@ -963,7 +966,8 @@ static void mouse(UINT msg, LPARAM lp)
         if (GetFocus() != win && !in_search) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL && id != P_SOUND;   /* a click elsewhere closes it, and still does what it is for. The headphones would move away from a double-click */
         if (had) panel_show(false);
-        if (finding && !in_search && id != P_SEARCH) search_open(false);   /* so does the search, also on the covers and beside them */
+        shut = finding && !in_search && id != P_SEARCH;
+        if (shut) search_open(false);   /* so does the search, also on the covers and beside them */
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
@@ -1000,7 +1004,7 @@ static void mouse(UINT msg, LPARAM lp)
         v->down_id = 0;
         ReleaseCapture();
         bool slides = was == P_SEEK || mix_slides(was);
-        if (click && id == was && arg == a && !slides) press_id(v, id, arg, twice);
+        if (click && id == was && arg == a && !slides && !(shut && covers_beside(id)) && (twice || !covers_only_twice(id))) press_id(v, id, arg, twice);
         redraw();
         break;
     }
@@ -1247,6 +1251,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     log_open();
     list_open_saved();
     load_place();
+    if (last_song && library_kept()) browsing = true;   /* as on the Mac: it opens with the covers, at the last song's album */
     mix_start();
     out_start();
     int d = (int)GetDpiForSystem();

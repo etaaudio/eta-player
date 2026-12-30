@@ -38,7 +38,6 @@ extern order half;                                   /* tempo or key: what Tempo
 extern bool browsing;      /* the library in place of Mix */
 extern bool twice;         /* the mouse button that is down, or just was: the second click of a double-click */
 
-double now_s(void);
 ink fg(float a);           /* the text's colour: 1, 0.6 for what is less important */
 ink calm(float turn);      /* the playing cover's colour, for what is set or shown in it; turn: that many degrees further round the colour wheel */
 ink wash(void);            /* the colour behind everything, on its way to the playing cover's */
@@ -92,6 +91,9 @@ bool tab_key(view *v, WPARAM key);                   /* Tab and what it leads to
 void press_id(view *v, int id, int arg, bool twice); /* what a click there does: for the keyboard and screen readers */
 int  menu(HWND h, const wchar_t *const *items, const int *ids, int n);   /* at the mouse; 0: none. An item NULL: a line; ids negative: ticked, 0: can't be chosen, HEADING: names what follows */
 enum { HEADING = 9999 };
+
+/* ---- pictures.c ---- */
+void pictures_show(const album *a, POINT beside);    /* all of the album's, until the user closes them; beside: on the screen */
 
 /* ---- send.c: eta-send's status socket ---- */
 int ask(const char *cmd, char *out, size_t cap);
@@ -166,13 +168,14 @@ void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 
 /* ---- scan.c ---- */
 song *read_song(const char *path, double changed);
 double changed_at(const char *path);
-typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; } news;   /* missing: what can't be read now */   /* WM_APP_SHELF: from the library's thread to the window */
+typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; song **each; int neach; } news;   /* missing: what can't be read now. each: keep_folders */   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
 typedef struct { song **s; int n; bool folders; char **dirs; int ndirs; } added;   /* WM_APP_ADDED: the songs, whether there were folders, and those that have music */
 void added_free(added *a);
 void add_paths(char **paths, int n);                 /* files and folders, on a thread; takes them over */
 void read_later(const char *path);                   /* a song's tags, on a thread: WM_APP_READ, a song */
 void library_start(bool editions);
+bool library_kept(void);   /* there are folders in it, before it starts */
 void library_editions(bool one);   /* all editions of an album as one, or each by itself */
 void library_end(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };
@@ -197,6 +200,9 @@ enum { ORDERS_WIDE = 408 };   /* the orders, 6 of 60 and 6 around them, and the 
 extern bool editions;      /* all editions of an album are one */
 void covers_order(view *v, float x, float y, float right);   /* the switch for the order and the button for editions, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
+bool covers_beside(int id);                          /* empty space around the covers: a click there leaves the search */
+bool covers_only_twice(int id);                      /* a click there does nothing with the mouse, a double-click what the keyboard and screen readers do with one press */
+bool covers_twice(bool second);                      /* the mouse goes down: the second click of a double-click on a cover plays its album; true: it did */
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */
 bool covers_wheel(float x, float y, float notches);
@@ -284,6 +290,8 @@ extern HWND tidy_win;
 bool tidy_there(void);                               /* is ETA Meta installed? */
 bool tidy_online(void);                              /* and can it ask Discogs and MusicBrainz? Its ordinary build can't: then nothing of that shows, and no such order is sent */
 void tidy_show(void);
+bool tidy_rest(void);                                /* does it know To Be Sorted? Looked up on a thread the first time: false until then */
+void tidy_show_rest(const char *in);                 /* the window with this folder and only that step, unless it is at work; the user still has to press Start */
 void tidy_end(void);                                 /* closes the window, and stops what it does */
 bool tidy_close(void);                               /* the same, but asks first while files are changed; false: they go on */
 void tidy_press(int id, int arg);
