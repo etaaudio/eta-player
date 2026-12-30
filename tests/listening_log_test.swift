@@ -6,7 +6,7 @@
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eta-listening-\(getpid())"), file = dir.appendingPathComponent("new/listening.jsonl")
         let name = "eta-listening-test-\(getpid())", settings = UserDefaults(suiteName: name)!
-        defer { try? FileManager.default.removeItem(at: dir); settings.removePersistentDomain(forName: name); UserDefaults.standard.removeObject(forKey: "lastPlayed") }
+        defer { try? FileManager.default.removeItem(at: dir); settings.removePersistentDomain(forName: name); ["lastPlayed", "lastPlace"].forEach(UserDefaults.standard.removeObject) }
         func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !ok { exit(1) } }
         func opened() -> ListeningLog { ListeningLog(file, settings: settings) }
         func song(_ title: String, artist: String = "Bright Cartography", album: String = "Atlas of Small Rooms", file: String? = nil) -> Track {
@@ -80,6 +80,14 @@
         l.pause(true); check(l.top(9).isEmpty && opened().top(9).isEmpty, "paused, there are none")
         l.pause(false); check(l.top(9) == top, "and then they are back")
 
+        // ETA Player goes on with the last song where it was, also after a restart.
+        check(l.clear(), "cleared for a restart"); clock = noon
+        play(l, "Paper Harbor", 0, 40); l.hear(nil); l = opened(); clock += 600
+        play(l, "Paper Harbor", 40, 80); check(stats(l, "Paper Harbor") == [1, 80], "a song that goes on after a restart is no new play")
+        l.hear(nil); check(opened().plays.map(\.seconds) == [80], "and the file has it once")
+        l = opened(); play(l, "Paper Harbor", 0, 40); check(stats(l, "Paper Harbor") == [2, 120], "from the start it is one")
+        l.hear(nil); l = opened(); clock += 86400; play(l, "Paper Harbor", 40, 80); check(stats(l, "Paper Harbor", on: clock) == [3, 40], "and so it is on another day")
+
         // What the player says goes into the log.
         let p = Player()
         p.send = { _, _ in nil }
@@ -92,9 +100,12 @@
             try await Task.sleep(for: .milliseconds(20))
         }
         try await say("paused", 0); try await say("paused", 1.5); check(l.plays.isEmpty, "a paused song isn't heard")
-        try await say("playing", 0); try await say("playing", 1.5); check(l.plays.map(\.title) == ["Cupboard Moonlight"] && l.plays[0].seconds == 1.5, "a playing one is")
+        try await say("playing", 0.1); try await say("playing", 1.6); check(l.plays.map(\.title) == ["Cupboard Moonlight"] && l.plays[0].seconds == 1.5, "a playing one is")
+        try await say("playing", 10); try await say("playing", 11.5); p.ask = { _ in [:] }; p.asked += 1; p.status = [:]; try await Task.sleep(for: .milliseconds(20))
+        for at in [0, 11.5, 13] { try await say("playing", at) }
+        check(l.plays.map(\.seconds) == [4.5], "one that goes on after Stop is no new play, though the player says 0 until it is there")
         let radio = Track(Station(id: "1", name: "Radio", url: URL(string: "http://127.0.0.1:9/radio")!))
-        try await say("playing", 0, radio); try await say("playing", 1.5, radio)
+        try await say("playing", 0.1, radio); try await say("playing", 1.5, radio)
         check(l.plays.map(\.title) == ["Cupboard Moonlight"], "radio isn't")
     }
 }
