@@ -391,6 +391,22 @@ static void double_clicks(void)
     check(UNTIL(there(MAIN, middle)), "and plays it");
     press(MAIN, L"Sort by Color"); UNTIL(there(MAIN, SLAB));
 }
+static bool begins(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
+#define OPEN UNTIL(there(MAIN, L"More: music folders"))
+static void last_song(void)   /* it was closed with the playlist open, after a song of Album 7 */
+{
+    char list[2 * MAX_PATH + 80], at[MAX_PATH + 60];
+    PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0);
+    if (!check(WaitForSingleObject(it.hProcess, 8000) == WAIT_OBJECT_0, "it closes")) return;
+    snprintf(list, sizeof list, "%s\\Music\\Album 2\\Album 2.wav\r\n%s\\Music\\Album 7\\Album 7.wav\r\n", dir, dir); put("ETA\\playlist.txt", list, strlen(list));
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 7\\Album 7.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    put("ETA\\player.ini", "[player]\nlibrary=0\norder=0\n", 27);
+    check(begins() && OPEN && UNTIL(there(MAIN, SLAB)), "it opens with the covers");
+    check(UNTIL(in_middle(0) == L'7'), "and the album of the last song in the middle");
+    KEY(VK_RIGHT); still();
+    look(L"Later"); Sleep(1000);
+    check(in_middle(0) != L'7', "which stays only until you go on");
+}
 static void moves(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -486,9 +502,8 @@ int main(int argc, char **argv)
     setlocale(LC_ALL, "");
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
-    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (!begins()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

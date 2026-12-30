@@ -451,6 +451,7 @@ static void once_more(void)
     int from = nheard;
     if (runs()) return;   /* tidy_up has said so */
     if (!check(starts() && UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "started again, it has the last song and its place")) return;
+    press(MAIN, L"Playlist");   /* it opens with the covers */
     key(VK_SPACE);
     check(UNTIL(goes_on(from)), "and Play goes on there too");
 }

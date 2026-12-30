@@ -488,6 +488,15 @@ void library_undone(const char *folder) { post('u', folder); }
 void library_look(int what) { post(what, NULL); }
 void library_editions(bool one) { InterlockedExchange(&as_one, one); post('e', NULL); }
 
+bool library_kept(void)
+{
+    wchar_t p[LONG_PATH];
+    char l[40];
+    FILE *f = _wfopen(app_file(L"library.txt", p), L"rb");
+    bool is = f && fgets(l, sizeof l, f) && fgets(l, sizeof l, f) && l[0] == 'F';   /* its folders come first (keep_save) */
+    if (f) fclose(f);
+    return is;
+}
 void library_start(bool one)
 {
     as_one = one;

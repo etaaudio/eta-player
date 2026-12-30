@@ -61,6 +61,7 @@ void play_row(int row);
 void play_album(const album *a, int from);
 void add_songs(song *const *s, int n);
 bool on_playlist(const song *s);
+const song *last_song(void);   /* the one that played last, if the playlist has it */
 void to_covers(void);                                /* from the playlist or an open album */
 void show_artist(const char *name);
 enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
@@ -162,6 +163,7 @@ enum { ON_PLAYLIST = 1, ON_LIBRARY };
 void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
 void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
 void library_start(bool editions);
+bool library_kept(void);   /* there are folders in it, before it starts */
 void library_editions(bool one);   /* all editions of an album as one, or each by itself */
 void library_end(void);
 enum { LOOK_CHANGED = 1, LOOK_EVERYTHING };

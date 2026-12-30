@@ -149,6 +149,12 @@ void covers_news(news *n)   /* every few seconds while music is read or listened
     if (some) shown = NULL;
     lib = n;
     free(plays_path); plays_path = NULL;
+    if (!old) {   /* the player opens: at the album of the last song */
+        int k;
+        const song *last = last_song();
+        const int at_ = last ? shelf_song(lib->s, last, &k) : -1;
+        if (at_ >= 0) snprintf(middle_id, sizeof middle_id, "%s", lib->s->a[at_].id);
+    }
     int m = find(middle_id), o = find(open_id);   /* where you are stays, even if that album has just become part of another */
     if (m >= 0) snprintf(middle_id, sizeof middle_id, "%s", lib->s->a[m].id);
     if (o >= 0) snprintf(open_id, sizeof open_id, "%s", lib->s->a[o].id); else open_id[0] = 0;

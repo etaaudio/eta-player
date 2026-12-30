@@ -10,6 +10,7 @@
 - **Mac:** a playlist you made with an earlier version isn't shown any more. It isn't deleted: if you go back to 2.8, it is there as you left it.
 - **Mac:** Pause works while a song loads, from the window, the menu bar, the media keys and the iPhone remote. The song then waits at its start, or where it was, until you press Play. If another song still plays, that one pauses at once. Before, the press did nothing or paused the old song, and the new one started anyway.
 - **Mac:** a music folder no longer comes back or goes missing after you close the window and open it again while the library is still being read. The window now always shows the same library.
+- **Windows:** ETA Player opens with the covers, and the album of the last song in the middle, as on the Mac.
 - **Windows:** a double-click on a cover plays the album, as on the Mac.
 - **Windows:** a click beside the covers leaves the search, as on the Mac. The album in the middle stays there. While the results are open, the first click only closes them.
 - **Windows:** ETA Player always warns before music plays at full volume on this PC's own outputs. If you turn Convert When Needed off while the volume is below 100 %, a message says so, also when nothing plays, and nothing starts until you press Play after it. Before, the warning came only while a song was playing or paused, and the next song could start much louder.

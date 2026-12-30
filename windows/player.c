@@ -222,6 +222,7 @@ static void load(void)
     fclose(f);
 }
 static int place_row(void) { for (int i = 0; place.path && i < ntracks; i++) if (!strcmp(tracks[i]->path, place.path)) return i; return -1; }
+const song *last_song(void) { int i = place_row(); return i < 0 ? NULL : tracks[i]; }
 static void save_place(void)   /* %LOCALAPPDATA%\ETA\last.txt: seconds, a tab and the path, UTF-8. player.ini would lose names in other alphabets */
 {
     wchar_t p[LONG_PATH], q[LONG_PATH];
@@ -1312,6 +1313,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     half = sort_by == BY_KEY || (sort_by != BY_TEMPO && setting(L"half", BY_TEMPO) == BY_KEY) ? BY_KEY : BY_TEMPO;
     load();
     load_place();
+    if (last_song() && library_kept()) browsing = true;   /* as on the Mac: it opens with the covers, at the last song's album */
     out_start();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);
