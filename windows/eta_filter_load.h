@@ -30,7 +30,7 @@ typedef struct {
 
 /* One instance of the filter, in the converter. */
 typedef struct {
-    bool on;        /* the user, or a lossy song while Automatic */
+    bool on;        /* the user's switch */
     void *f;
 } eta_filter;
 
@@ -99,10 +99,10 @@ static inline bool eta_filter_there(int said)
 #endif
 static inline bool eta_filter_installed(void) { return FILTER_LIB.lib != NULL; }
 
-/* The user's switch. AUTO: never touched. Then lossy songs have it while Dither is Automatic, and others don't. */
+/* The user's switch. AUTO: never touched, and then it is off for every song: it comes with the player, and changes no sound until somebody asks for it. */
 enum { FILTER_AUTO, FILTER_ON, FILTER_OFF };
 static const char *const FILTER_WORDS[] = { "auto", "on", "off" };
-static inline bool filter_runs(int want, bool lossy, bool automatic) { return eta_filter_installed() && (want == FILTER_ON || (want == FILTER_AUTO && lossy && automatic)); }
+static inline bool filter_runs(int want) { return eta_filter_installed() && want == FILTER_ON; }
 
 /* A song starts. The repair of lossy songs, which will be a part of this same filter, comes in the add-on's eta_filter_frame (repair_lossy there): the players need no other call for it. */
 static inline void filter_open(eta_filter *f, double rate)

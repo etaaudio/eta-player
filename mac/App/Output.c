@@ -55,7 +55,6 @@ static eta_feed cross;        /* like this; `turn` guards it */
 static _Atomic int filter;      /* the ETA Filter's switch: FILTER_AUTO, FILTER_ON or FILTER_OFF */
 static _Atomic uint32_t to_rate, to_dsd; static _Atomic int to_bits;   /* for the window; 0: nothing is converted */
 static _Atomic bool whole;     /* C.whole: at full volume it is as it was */
-static _Atomic bool to_lossy;  /* what is converted is a lossy song (lossy.h) */
 
 
 /* The song on its way from the feeder to the device's callback, which must never wait for a file or a lock. */
@@ -113,7 +112,7 @@ static uint32_t no_dop;        /* the lowest rate at which the device refused Do
 static _Atomic bool by_dop;    /* the user says that the device knows DoP */
 /* DSD as DoP at this rate: only when the user chose it, as no device says whether it knows DoP. false: as PCM, which is then converted like any other song. */
 static bool goes_dop(uint32_t rate) { return (by_dop || conv_is_dsd(only)) && (!convert || !((no_dop && rate >= no_dop) || turned() || barred(rate))); }
-static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || lossy_song(p) || filter_runs(filter, false, true))); }   /* a lossy song gets dither */
+static bool altered(eta_phys p) { return turned() || (convert && (fed || conv_is_dsd(only) || lossy_song(p) || filter_runs(filter))); }   /* a lossy song gets dither */
 /* The song due is DSD in 24 bits, and what plays is converted: a stream ends there. */
 static bool dop_due(void) { return C.h && S.p == ETA_PHYS_S24_3 && S.rate >= 176400 && is_dop(); }
 static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
@@ -122,7 +121,7 @@ static uint32_t song_in(uint8_t *b, uint32_t n)   /* as the song has them */
     uint32_t r, k = 0;
     pthread_mutex_lock(&turn);
     C.cross.on = fed; C.cross.feed = cross;
-    C.filter.on = filter_runs(filter, lossy_song(S.p), convert);
+    C.filter.on = filter_runs(filter);
     if (player_want(&p, &r) && p == S.p && r == S.rate && !dop_due()) { k = player_read(b, n); if (dop_due()) k = conv_before_dop(b, k); }
     S.other = player_want(&p, &r) && (p != S.p || r != S.rate || dop_due());
     pthread_mutex_unlock(&turn);
@@ -150,8 +149,8 @@ static void fill_in(uint8_t *b, uint32_t n)   /* as the device gets them */
 /* The stream can end: the next song needs another one, or Stop was pressed, and this one is played, or nothing came for 5 s, and other programs may have the device. */
 static bool over(void) { return quit || S.only != only || (C.h && S.p == ETA_PHYS_S24_4 && S.undithered != undithered) || (C.dsd && S.order != modulator) || (C.h ? !convert : S.mark || S.p == ETA_PHYS_DSD32 ? turned() : altered(S.p)) || ((S.other || freed) && S.silent > S.tail) || S.silent > 5ull * S.out; }
 static uint32_t in_filter(void) { return C.h ? (uint32_t)((uint64_t)C.taps * S.out / S.rate) + 1 : 0; }   /* what the converter still holds of a song that ended */
-static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; to_lossy = lossy_song(S.p); }
-static bool filtered(void) { return to_rate && filter_runs(filter, to_lossy, convert); }
+static void shows(void) { to_rate = C.h ? S.out : 0; to_bits = C.h ? song_bits(S.q) : 0; to_dsd = C.dsd ? conv_dsd_name(S.out) : 0; whole = C.whole; }
+static bool filtered(void) { return to_rate && filter_runs(filter); }
 static bool changed(void) { return to_rate && !(whole && loud == 100 && !fed && !filtered()); }
 
 /* ---- from the feeder to the device ---- */

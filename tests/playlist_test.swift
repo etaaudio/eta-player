@@ -546,10 +546,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let here = cross.effects(ours)
         check(here.map(\.id) == ["crossfeed", "dither", "volume", "rate", "eta filter"] && here[3].value == "DSD128" && here[1].on, "an output's DSP window: its dither is on with crossfeed, and its DSD shows: \(here.map(\.value))")
 
-        // The ETA Filter: it lights the bar's button when it runs by itself, and the switch turns it off too. Each output keeps its switch.
+        // The ETA Filter: off until its switch is used, also with a lossy song. Each output keeps its switch.
         cross.of(ours).wrappedValue.on = false   // the checks before left it on, and Crossfeed.shared remembers it without its default
         for k in ["convert", "crossfeed x", "filter x", "rates"] { UserDefaults.standard.removeObject(forKey: k) }
-        let lossy: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": true, "filter_installed": true]], bass = cross.filter(ours)
+        let lossy: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": true, "filter_installed": true]], untouched: [String: Any] = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 176_400, "to_bits": 24, "filter": false, "filter_installed": true]], bass = cross.filter(ours)
         func row(_ id: String) -> Effect { cross.effects(ours).first { $0.id == id }! }
         ours.status = ["player": ["format": "16-bit", "rate": 44_100, "filter": false, "filter_installed": false]]
         check(row("eta filter").value == "Coming soon" && !row("eta filter").ready, "without the add-on, the row says that the ETA Filter is coming soon")
@@ -558,8 +558,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(!cross.dithering(ours) && !cross.modes(ours), "and the bar's button is dark")
         ours.status = ["player": ["format": "24-bit", "rate": 44_100, "to_rate": 44_100, "to_bits": 24, "filter": false, "filter_installed": false]]
         check(row("dither").on && cross.dithering(ours) && !cross.filtering(ours) && cross.modes(ours), "a lossy song without the add-on: plain dither, which lights the button")
-        ours.status = lossy
-        check(bass.wrappedValue && cross.filtering(ours) && row("eta filter").on && row("dither").on && cross.modes(ours), "on by itself with a lossy one, and so is the switch")
+        ours.status = untouched
+        check(!bass.wrappedValue && !cross.filtering(ours) && !row("eta filter").on && row("eta filter").ready && row("eta filter").value == "Off" && row("dither").on, "and with it: the filter is ready, and off")
+        cross.setModes(ours, false); cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(2300))
+        check(!bass.wrappedValue && Here.filter("x") == nil && cross.of(ours).wrappedValue.on, "all effects off and on again doesn't switch it on")
+        cross.of(ours).wrappedValue.on = false
+        bass.wrappedValue = true; ours.status = lossy
+        check(bass.wrappedValue && cross.filtering(ours) && row("eta filter").on && cross.modes(ours), "switched on, it runs")
         bass.wrappedValue = false
         check(!bass.wrappedValue && !cross.filtering(ours) && Here.filter("x") == false && Here.filter("y") == nil, "switched off, it is off at once, for this output")
         bass.wrappedValue = true

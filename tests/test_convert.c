@@ -112,7 +112,8 @@ static int which_test(const char *from, const char *want)
 #endif
     }
     printf("loaded: %s. %s\n", at, bad ? bad : "");
-    return !(*from ? !bad && strstr(at, from) : bad && want && strstr(bad, want) && !eta_filter_installed());
+    return !(*from ? !bad && strstr(at, from) && !filter_runs(FILTER_AUTO) && !filter_runs(FILTER_OFF) && filter_runs(FILTER_ON) :   /* whichever it is: off until it is switched on */
+              bad && want && strstr(bad, want) && !eta_filter_installed());
 }
 #endif
 static void eta_filter_loaded_test(void);
@@ -134,7 +135,7 @@ static void eta_filter_test(void)
     free(y);
     puts("ok   lossy songs at their own rate get dither; lossless ones stay as they were");
 
-    assert(!filter_runs(FILTER_AUTO, true, true) && !filter_runs(FILTER_ON, false, true));
+    assert(!filter_runs(FILTER_AUTO) && !filter_runs(FILTER_ON));
     y = filtered(ETA_PHYS_S24_3, N, noise, N, true);
     for (int i = 0; i < N; i++) assert(y[i] == noise[i]);   /* asked for, but not installed: as it was */
     free(y);
@@ -147,7 +148,7 @@ static void eta_filter_test(void)
     const char *bad = eta_filter_load(dir, hex ? &by : NULL);
     if (bad) printf("     %s: %s\n", dir, bad);
     fflush(stdout);   /* an assertion that fails would lose it on Windows */
-    assert(want ? bad && strstr(bad, want) && !eta_filter_installed() && !filter_runs(FILTER_ON, true, true) : !bad && eta_filter_installed());
+    assert(want ? bad && strstr(bad, want) && !eta_filter_installed() && !filter_runs(FILTER_ON) : !bad && eta_filter_installed());
     if (!bad) eta_filter_loaded_test();
 #else
     (void)hex; (void)want; (void)eta_filter_loaded_test;   /* no add-ons here */
@@ -155,9 +156,8 @@ static void eta_filter_test(void)
 }
 static void eta_filter_loaded_test(void)
 {
-    assert(filter_runs(FILTER_AUTO, true, true) && !filter_runs(FILTER_AUTO, true, false) && !filter_runs(FILTER_AUTO, false, true));
-    assert(filter_runs(FILTER_ON, false, false) && !filter_runs(FILTER_OFF, true, true));
-    puts("ok   ETA Filter: automatic for lossy songs while Dither is Automatic, and the user's switch counts for all");
+    assert(!filter_runs(FILTER_AUTO) && filter_runs(FILTER_ON) && !filter_runs(FILTER_OFF));
+    puts("ok   ETA Filter: there, and off until the user switches it on");
     const double most = 8388607 / 8388608.0;
     static const uint32_t RATES[] = { 44100, 48000, 96000, 192000, 384000 };
     for (size_t k = 0; k < sizeof RATES / sizeof *RATES; k++) {

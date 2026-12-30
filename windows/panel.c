@@ -469,12 +469,12 @@ static void cross_set(int f)   /* as out_feed */
     run_next("%s", out_feed_words());
 }
 
-/* The ETA Filter of this PC's outputs, from the second process, which knows which songs are lossy (lossy.h). The switch as the user set it, else as it runs. */
+/* The ETA Filter of this PC's outputs, from the second process, which knows which songs are lossy (lossy.h). It runs only if the user switched it on. */
 static bool sound_filtered(void)
 {
     char s[2048];
     jsub(here_j, "player", s, sizeof s);
-    return out_here && setting(L"convert", 1) && !out_off() && out_filter() != FILTER_OFF && jbool(s, "filter");
+    return out_here && setting(L"convert", 1) && !out_off() && out_filter() == FILTER_ON && jbool(s, "filter");
 }
 /* What plays on this PC's output gets dither: whatever ETA changes there does, and always a lossy song, and DSD made into PCM. */
 static bool sound_dithered(void)
@@ -517,7 +517,7 @@ static void modes_set(bool on)
 /* DSP in the bar: a click opens its window below it; a double-click, and All in that window, switches the sound modes. */
 bool sound_can(void) { return out_here || (up && jfind(status_j, "crossfeed")); }
 bool sound_on(void) { return sound_can() && modes_on(); }
-static bool filter_on(void) { return setting(L"convert", 1) && (out_filter() == FILTER_ON || sound_filtered()); }
+static bool filter_on(void) { return setting(L"convert", 1) && out_filter() == FILTER_ON; }
 void sound_switch(void) { if (sound_can()) modes_set(!modes_on()); redraw(); }
 /* What a slider changed goes out at most every 50 ms, and at the end. */
 static bool unsent;
@@ -642,7 +642,7 @@ static float effects(view *v, float x, float y, float w)
     jsub(here_j, "player", pj, sizeof pj);
     bool installed = out_here && out_filter_there(jfind(pj, "filter_installed") ? jbool(pj, "filter_installed") : -1);
     if (installed) {
-        spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. Until you use this switch, lossy songs such as MP3 have it while Dither is Automatic. The music is a little quieter with it")->on = filter_on();
+        spot_add(v, at(x, y, w, 40), R_FILTER, 0, ROLE_CHECK, L"ETA Filter. A little more sub-bass. It is off until you switch it on. The music is a little quieter with it")->on = filter_on();
         if (sound_filtered()) circle(v, x + w - 46, y + 20, 3.5f, calm(0));   /* it changes the sound now */
         switch_box(v, x + w - 34, y + 10, filter_on());
     }

@@ -679,6 +679,13 @@ static void off_stays(void)
     check(UNTIL(GetPrivateProfileIntA("player", "rate none", 0, ini) == 96000), "and the sample rate");
     twice_on(L"DSP"); check(UNTIL(dark()) && GetPrivateProfileIntA("player", "rate none", 1, ini) == 0, "off again: songs keep their own sample rate");
     twice_on(L"DSP"); check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && UNTIL(GetPrivateProfileIntA("player", "rate none", 0, ini) == 96000), "and on brings it back every time");
+    ends();   /* as it is after an update: the filter is there, and nobody has touched its switch */
+    for (const char *const *k = (const char *const[]){ "filter none", "modes filter none", "dsp off none", "rate none", "modes dsd none", NULL }; *k; k++) WritePrivateProfileStringA("player", *k, NULL, ini);
+    WritePrivateProfileStringA("player", "crossfeed none", "-2", ini);
+    check(opens() && UNTIL(dark()), "an ETA Filter that nobody switched on doesn't light DSP");
+    twice_on(L"DSP"); check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && GetPrivateProfileIntA("player", "filter none", 0, ini) != 1, "a double-click turns the effects on, and not the ETA Filter");
+    twice_on(L"DSP"); check(UNTIL(dark()), "off");
+    twice_on(L"DSP"); check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && GetPrivateProfileIntA("player", "filter none", 0, ini) != 1, "nor when it is done again");
 }
 
 /* Mix, without the add-on: a list that is there before anything plays, one song at a time for eta-send, and what Next, a song's end and a click teach it. */

@@ -67,15 +67,15 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     private var converts: Bool { UserDefaults.standard.object(forKey: "convert") as? Bool ?? true }
 
     /// Whether the ETA Filter runs in what plays. Only on an output of this Mac, whose second process says so: it knows which songs are lossy (windows/lossy.h).
-    func filtering(_ p: Player) -> Bool { p.here.map { converts && Here.filter($0.id) != false && !Here.off($0.id) } == true && p.player?["filter"] as? Bool == true }
+    func filtering(_ p: Player) -> Bool { p.here.map { converts && Here.filter($0.id) == true && !Here.off($0.id) } == true && p.player?["filter"] as? Bool == true }
     /// Whether what plays on an output of this Mac gets dither: whatever ETA changes there does, and always a lossy song, and DSD made into PCM.
     func dithering(_ p: Player) -> Bool {
         guard p.here != nil, converts, let pl = p.player else { return false }
         return pl["to_rate"] as? Int ?? 0 > 0 || (pl["dsd_rate"] as? Int ?? 0 > 0 && pl["dop"] as? Bool != true && pl["bit_perfect"] as? Bool == false)
     }
-    /// Its switch: as the user set it, which each output keeps, else as it runs. It needs Convert When Needed, as crossfeed does.
+    /// Its switch, off until the user turns it on. Each output keeps its own. It needs Convert When Needed, as crossfeed does.
     func filter(_ p: Player) -> Binding<Bool> {
-        Binding(get: { p.here.map { self.converts && Here.filter($0.id) == true } == true || self.filtering(p) }, set: { on in
+        Binding(get: { p.here.map { self.converts && Here.filter($0.id) == true } == true }, set: { on in
             guard let id = p.here?.id else { return }
             let converts = self.converts
             self.objectWillChange.send()
@@ -236,7 +236,7 @@ extension Crossfeed {
         let installed = p.here != nil && out_filter_there((p.player?["filter_installed"] as? Bool).map { $0 ? 1 : 0 } ?? -1)   // not on receivers: eta-sender makes their sound
         all.append(!installed ? Effect(id: "eta filter", name: "ETA Filter", about: "A filter of ETA's own.", value: "Coming soon", ready: false)
             : Effect(id: "eta filter", name: "ETA Filter", about: "A little more sub-bass.", value: filter.wrappedValue ? "On" : "Off", on: filtering(p),
-                     control: .toggle(filter, "Until you use this switch, lossy songs such as MP3 and AAC have it while Dither is Automatic. The music is a little quieter with it, so that nothing clips.")))
+                     control: .toggle(filter, "It is off until you switch it on. The music is a little quieter with it, so that nothing clips.")))
         return all
     }
 }
