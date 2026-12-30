@@ -199,12 +199,33 @@ static void refused(answer *a, int code, const wchar_t *why)
 
 /* Speakers (ETA), the beta driver, is on this PC: ETA's install.ps1 notes its certificate. */
 bool has_driver(void) { return !RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ETA", L"DriverCert", RRF_RT_REG_SZ, NULL, NULL, NULL); }
+/* The file of one version and its checksum, for rel_offer */
+static int look_at(void *ctx, const char *version)
+{
+    answer *a = ctx;
+    const wchar_t *why;
+    wchar_t path[300];
+    char *text = NULL;
+    swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, version);
+    int c = fetch(HOST, path, &text, 1 << 20, NULL, NULL, NULL, &why);
+    bool there = c == 200 && (a->rx ? rel_sum(text, NULL, a->sum, a->name) : rel_setup(text, version, has_driver(), a->sum, a->name));
+    if (c == 404) {   /* a draft, or a release without SHA256SUMS: only a receiver's is offered then */
+        swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, version);
+        c = fetch(L"api.github.com", path, &text, 4 << 20, NULL, NULL, NULL, &why);
+        there = c == 200 && a->rx && rel_described(text, a->sum, a->name);
+    }
+    free(text);
+    if (c == 200) return there ? REL_NEW : REL_NO_FILE;
+    if (c == 404) return REL_NONE;
+    refused(a, c, why);
+    return REL_FAILED;
+}
 static DWORD WINAPI newest(void *arg)
 {
     answer *a = arg;
     const wchar_t *why;
     wchar_t to[600] = L"", path[300];
-    char *feed = NULL, *sums = NULL, *api = NULL, latest[80] = "";
+    char *feed = NULL, latest[80] = "";
     swprintf(path, N(path), L"/%hs/releases/latest", a->repo);
     int c = fetch(HOST, path, NULL, 0, NULL, NULL, to, &why);
     wchar_t *tag = wcsstr(to, L"/releases/tag/v");
@@ -212,19 +233,9 @@ static DWORD WINAPI newest(void *arg)
     if (tag) utf8(tag + 15, latest, 40);
     swprintf(path, N(path), L"/%hs/releases.atom", a->repo);
     if ((c = fetch(HOST, path, &feed, 4 << 20, NULL, NULL, NULL, &why)) != 200) { refused(a, c, why); goto done; }
-    if (!rel_pick(latest, feed, a->running, a->version, &a->test)) goto done;
-    swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, a->version);
-    c = fetch(HOST, path, &sums, 1 << 20, NULL, NULL, NULL, &why);
-    if (a->rx) a->nothing = c == 404 || (c == 200 && !rel_sum(sums, NULL, a->sum, a->name));
-    else a->nothing = c == 404 || (c == 200 && !rel_setup(sums, a->version, has_driver(), a->sum, a->name));
-    if (c == 404 && a->rx) {   /* a release without SHA256SUMS */
-        swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, a->version);
-        c = fetch(L"api.github.com", path, &api, 4 << 20, NULL, NULL, NULL, &why);
-        a->nothing = c == 404 || (c == 200 && !rel_described(api, a->sum, a->name));
-    }
-    if (c != 200 && c != 404) refused(a, c, why);
+    a->nothing = rel_offer(latest, feed, a->running, look_at, a, a->version, &a->test) == REL_NO_FILE;
 done:
-    free(feed); free(sums); free(api);
+    free(feed);
     PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
     return 0;
 }
