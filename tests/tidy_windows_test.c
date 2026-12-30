@@ -372,11 +372,8 @@ static wchar_t in_middle(double along)   /* '3' for "Album 3", whose cover is in
     for (int i = 0; along > 0 && i < 4; i++) PostMessageW(t.h, ALL[i], 0, MAKELPARAM(p.x, p.y));
     return cover[6];
 }
-static void no_eta(void)   /* a song plays through ETA, which isn't here: the player says so, perhaps for each thing it asked for */
-{
-    UNTIL(box());
-    for (int quiet = 0; quiet < 100; quiet++, Sleep(20)) if (box()) { answer(IDOK); quiet = 0; }
-}
+static void box_ok(void) { HWND h = box(); if (h) answer(GetDlgCtrlID(FindWindowExW(h, NULL, L"Button", NULL))); }   /* the only button of a box isn't always IDOK */
+static void no_eta(void) { UNTIL(box()); box_ok(); Sleep(500); box_ok(); }   /* a song plays through ETA, which isn't here: the player says so */
 static void double_clicks(void)
 {
     wchar_t beside[] = L"Album 0", middle[] = L"Album 0";
