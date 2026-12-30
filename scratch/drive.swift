@@ -102,6 +102,8 @@ if let w = mains.first {
 
 playing("playing"); click(right: true); check(popover != nil, "a right-click opens the panel"); popover.map { tree($0) }
 shoot("4-panel")
+func says(_ x: String) -> Bool { popover.flatMap { find($0) { text($0).contains(x) } } != nil }
+check(says("Played 3 times") && says("Today 28 min"), "the stats from the listening log")
 func button(_ n: String) -> AXUIElement? { popover.flatMap { find($0) { role($0) == "AXButton" && text($0).contains(n) } } }
 var t = asked("play toggle")
 button("Pause").map { _ = AXUIElementPerformAction($0, "AXPress" as CFString) }; pause(2.5)

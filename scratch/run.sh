@@ -10,6 +10,7 @@ cp mac/App/Info.plist "$A/Contents/"; cp mac/App/ETAPlayer.icns mac/App/Assets.c
 codesign -s - -f "$A"
 P=(); while read -r f; do P+=("$L/$f"); done < scratch/music/order.txt
 defaults write com.etaaudio.player playlist -array "${P[@]}"
+G="$HOME/Library/Application Support/ETA Player"; mkdir -p "$G"; python3 scratch/make_log.py > "$G/listening.jsonl"
 echo '{}' > "$W/state.json"; : > "$W/log.txt"; chmod 666 "$W/state.json" "$W/log.txt"
 sudo python3 scratch/fake_etad.py "$W/state.json" "$W/log.txt" & sleep 2
 swiftc -O scratch/drive.swift -o "$W/drive" || exit 1
