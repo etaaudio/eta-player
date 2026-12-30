@@ -103,12 +103,12 @@ jobs:
 
   macos:
     needs: scope
-    # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again, for the other image.
+    # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again.
     if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
     name: macOS   # posts the status "Mac", which main requires
     permissions: { contents: read, statuses: write }
-    # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: ci-apple-silicon.yml tests it when a Mac is free.
-    runs-on: ${{ contains('1 3 5 7 9 11', github.run_attempt) && 'macos-15-intel' || 'macos-26-intel' }}
+    # Intel: it starts within a minute, and builds the app for Apple Silicon too. It isn't run anywhere: the owner's decision, as GitHub is short of such Macs.
+    runs-on: macos-15-intel   # on every attempt: no other image, and no test on Apple Silicon
     timeout-minutes: 60
     env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # Liquid Glass needs the macOS 26 SDK
     steps:
