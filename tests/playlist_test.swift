@@ -339,7 +339,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         _ = h.play([URL(fileURLWithPath: a)], start: 0)
         check(try bassOff && String(contentsOfFile: told, encoding: .utf8).hasPrefix("play filter off\n"), "the ETA Filter, switched off, is off before the next first song too")
         UserDefaults.standard.removeObject(forKey: "filter x")
-        h.rate(96000)
+        Here.choose(96000, "x"); h.rate()
         check(Here.rate("x") == 96000 && Here.rate("y") == 0, "a sample rate is remembered for its own output")
         h.choose(.init(id: "x", name: "My DAC"))
         try "".write(toFile: told, atomically: true, encoding: .utf8)
@@ -496,13 +496,13 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(asks == ["play feed 6.000 700 280", "dither on", "dsd dop"], "on after two offs: all that was chosen: \(asks)")
         // A slow service: what On asks for doesn't arrive after what Off asks for.
         var order: [String] = []
-        let before = away.ask
+        let quick = away.ask
         away.ask = { c in if ["dither on", "play feed 6.000 700 280", "dsd dop"].contains(c) { usleep(300_000) }; one.withLock { order.append(c) }; return ["ok": true] }
         cross.setModes(away, true); try await Task.sleep(for: .milliseconds(100)); cross.setModes(away, false)
         try await Task.sleep(for: .milliseconds(1800))
-        let ends = ["play feed", "dither", "dsd"].map { w in one.withLock { order.last { $0.hasPrefix(w) } } ?? "-" }
-        check(ends == ["play feed off", "dither off", "dsd auto"], "on, then off within a second, ends as off: \(ends)")
-        away.ask = before
+        let came = ["play feed", "dither", "dsd"].map { w in one.withLock { order.last { $0.hasPrefix(w) } } ?? "-" }
+        check(came == ["play feed off", "dither off", "dsd auto"], "on, then off within a second, ends as off: \(came)")
+        away.ask = quick
 
         // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
         let air = Player(); air.ask = { _ in ["ok": true] }
