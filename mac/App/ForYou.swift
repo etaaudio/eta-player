@@ -14,7 +14,7 @@ struct ForYou: View {
 
     private let side = EdgeInsets(top: 0, leading: 28, bottom: 0, trailing: 28)
     /// The song that plays, on its way or last, then what comes.
-    private var rows: ArraySlice<MusicList.Row> { p.list.rows[(p.list.at ?? 0)...] }
+    private var rows: ArraySlice<ETAList.Row> { p.list.rows[(p.list.at ?? 0)...] }
     private var top: Track? { p.shown.flatMap { $0.station == nil ? $0 : nil } ?? rows.first?.track }
 
     var body: some View {
@@ -103,7 +103,7 @@ struct ForYou: View {
 
     // MARK: the songs
 
-    private func row(_ r: MusicList.Row) -> some View {
+    private func row(_ r: ETAList.Row) -> some View {
         let t = r.track, now = t.id == (p.starting ?? p.playing)?.id
         return Button { if let i = p.list.rows.firstIndex(where: { $0.id == r.id }) { p.play(row: i) } } label: {
             HStack(spacing: 14) {
