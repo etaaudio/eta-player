@@ -1,4 +1,4 @@
-// The list that ETA makes: what was played, what plays, then what comes: first what the listener chose, whole and in order, then ETA's own choices. Nobody edits it. SPDX-License-Identifier: MIT
+// The list that ETA makes, shown as Mix: what was played, what plays, then what comes: first what the listener chose, whole and in order, then ETA's own choices. Nobody edits it. SPDX-License-Identifier: MIT
 //
 // etad can't add to its queue, and a new one starts its song from the beginning. So the player never gets a song that may still change:
 // an album or a few songs of the listener's own go to it whole, and ETA's choices one at a time (`batch`). Only what comes after those can change (`open`).
@@ -7,10 +7,14 @@ import Foundation
 
 struct ETAList {
     struct Row: Identifiable, Equatable {
+        /// Where the song came from: the cover in the play bar leads back there.
+        enum From: Equatable { case mix(Mood), album, picked }   // picked: dropped, or found by the search
         var track: Track
-        var mood: Mood?    // ETA's choice, and by which mood; nil: the listener's own
-        var why: String?   // why it was chosen, in the engine's own words
+        var from = From.picked
+        var why: [Why] = []   // only what the engine says
         var id: Track.ID { track.id }
+        /// The mood that ETA chose it by; nil: the listener's own choice.
+        var mood: Mood? { if case .mix(let m) = from { m } else { nil } }
     }
     struct Question: Equatable, Sendable {
         let number: Int, mood: Mood
@@ -25,12 +29,14 @@ struct ETAList {
     private(set) var given: [Track] = []    // the songs the player has, in its order
     private(set) var revision = 0           // of ETA's choices
     private(set) var question: Question?    // still without an answer
+    private(set) var dice = ETAList.roll()   // the engine's: the same question gets the same songs again, also after a crash
     static let few = 5, most = 100, batch = 200   // fewer than `few` to come: more are asked for. most: so many stay that were played. batch: what etad takes
 
     init() {}
     /// The listener's own songs, of which none was played.
     init(_ songs: [Track]) { rows = songs.map { Row(track: $0) } }
 
+    static func roll() -> Int { .random(in: 1...Int(Int32.max)) }
     var tracks: [Track] { rows.map(\.track) }
     var at: Int? { now.flatMap { n in rows.firstIndex { $0.id == n } } }
     /// What comes after the song that plays.
@@ -52,9 +58,9 @@ struct ETAList {
     }
 
     /// The listener's own choice comes right after the song that plays, in place of an earlier one that isn't over. ETA's choices stay below it. The row to play.
-    mutating func choose(_ songs: [Track], from: Int) -> Int {
+    mutating func choose(_ songs: [Track], from: Int, as kind: Row.From = .picked) -> Int {
         let i = (at ?? -1) + 1
-        rows.replaceSubrange(i..., with: songs.map { Row(track: $0) } + rows[i...].filter { $0.mood != nil })
+        rows.replaceSubrange(i..., with: songs.map { Row(track: $0, from: kind) } + rows[i...].filter { $0.mood != nil })
         return i + from
     }
 
@@ -89,9 +95,13 @@ struct ETAList {
     /// How many of ETA's choices are still to come.
     var ahead: Int { rows[open...].count }
 
-    /// The question to ask, if there is one: not for more while an answer is on its way.
-    mutating func ask(_ mood: Mood, fresh: Bool, instead: Bool = false) -> Question? {
+    /// Whether a new list is being made.
+    var renews: Bool { question?.fresh == true }
+
+    /// The question to ask, if there is one: not for more while an answer is on its way. again: other songs than the same question had before.
+    mutating func ask(_ mood: Mood, fresh: Bool, instead: Bool = false, again: Bool = false) -> Question? {
         if !fresh, question != nil { return nil }
+        if again { dice = Self.roll() }
         var kept = fresh ? rows[..<open] : rows[...]
         if kept.isEmpty, let first = rows.first { kept = [first] }   // nothing was ever played: the engine goes by the song that will be
         revision += 1
@@ -124,22 +134,24 @@ struct ETAList {
 
 /// As it is saved: with what a row shows, so that nothing has to be read from a NAS that is off. What was asked, and what the player had, is not in it: both are over then.
 extension ETAList: Codable {
-    private struct Kept: Codable { var path, title, artist, album, format: String, seconds: Double, mood: Mood?, why: String? }
-    private enum Key: CodingKey { case rows, at }
+    private struct Kept: Codable { var path, title, artist, album, format: String, seconds: Double, mood: String?, whole: Bool?, why: [String]? }   // whole: an album. Words, as a newer version may have others
+    private enum Key: CodingKey { case rows, at, dice }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
         rows = try c.decode([Kept].self, forKey: .rows).map { k in
             var t = Track(url: URL(fileURLWithPath: k.path, isDirectory: false), title: k.title, artist: k.artist, format: k.format)
             t.album = k.album; t.seconds = k.seconds
-            return Row(track: t, mood: k.mood, why: k.why)
+            return Row(track: t, from: k.mood.map { .mix(Mood(rawValue: $0) ?? .shuffle) } ?? (k.whole == true ? .album : .picked), why: (k.why ?? []).compactMap(Why.init))
         }
+        dice = try c.decodeIfPresent(Int.self, forKey: .dice) ?? dice
         now = try c.decodeIfPresent(Int.self, forKey: .at).flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: Key.self)
         let some = rows.filter { $0.track.playable || $0.id == now }   // one that can't be played would look as if it could
-        try c.encode(some.map { r in Kept(path: r.track.url.path, title: r.track.title, artist: r.track.artist, album: r.track.album, format: r.track.format, seconds: r.track.seconds, mood: r.mood, why: r.why) }, forKey: .rows)
+        try c.encode(some.map { r in Kept(path: r.track.url.path, title: r.track.title, artist: r.track.artist, album: r.track.album, format: r.track.format, seconds: r.track.seconds, mood: r.mood?.rawValue, whole: r.from == .album ? true : nil, why: r.why.isEmpty ? nil : r.why.map(\.rawValue)) }, forKey: .rows)
+        try c.encode(dice, forKey: .dice)
         try c.encodeIfPresent(some.firstIndex { $0.id == now }, forKey: .at)
     }
 }

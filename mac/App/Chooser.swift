@@ -18,8 +18,11 @@ import Foundation
     func choose(_ m: Mood) {
         mood = m; note = nil
         UserDefaults.standard.set(m.rawValue, forKey: "etaMood")
-        ask(fresh: true)
+        ask(fresh: true, again: true)
     }
+
+    /// A new list by the same mood. Asked again while one is being made, it goes on with that.
+    func refresh() { if let p, !p.list.renews { ask(fresh: true, again: true) } }
 
     /// One of its own songs was left, or is over. After a skip it chooses anew.
     func left(_ row: ETAList.Row, _ h: Outcome) {
@@ -31,16 +34,16 @@ import Foundation
     /// Fills the list when few songs are left. Asked twice, it does so once.
     func more() { if let p, p.list.ahead < ETAList.few { ask(fresh: false) } }
 
-    private func ask(fresh: Bool, instead: Bool = false) {
+    private func ask(fresh: Bool, instead: Bool = false, again: Bool = false) {
         guard let p else { return }
         let first = instead || p.list.next.isEmpty   // an empty list doesn't wait for the engine
-        guard let q = p.list.ask(first ? .shuffle : mood, fresh: fresh, instead: instead) else { return }
-        let own = q.mood.engine == nil, before = jobs[own], library = library(), addOn = addOn, heard = heard
+        guard let q = p.list.ask(first ? .shuffle : mood, fresh: fresh, instead: instead, again: again) else { return }
+        let own = q.mood.engine == nil, before = jobs[own], library = library(), addOn = addOn, heard = heard, dice = p.list.dice
         let seed = p.list.at.map { p.list.rows[$0].track } ?? p.last.flatMap { $0.station == nil ? $0 : nil } ?? p.list.rows.first?.track, after = p.list.rows.first { $0.id == q.after }?.track ?? seed
         jobs[own] = Task.detached {
             await before?.value   // Next pressed ten times doesn't start ten of them
             guard await p.list.question == q else { return }
-            let found = Result { try own ? Self.shuffled(q, after, heard, library()) : Self.suggested(q, seed, heard, addOn()) }
+            let found = Result { try own ? Self.shuffled(q, after, heard, library()) : Self.suggested(q, seed, dice, heard, addOn()) }
             await self.came(found, q)
         }
     }
@@ -49,7 +52,7 @@ import Foundation
         guard let p, p.list.take((try? found.get()) ?? [], for: q) else { return }
         if case .failure(let e) = found {
             let said = (e as? SuggestAddon.Failure ?? .failed).said
-            if q.mood.engine != nil { note = said + ". Until then, ETA shuffles your library."; return ask(fresh: q.fresh, instead: true) }
+            if q.mood.engine != nil { note = said + (e as? SuggestAddon.Failure == .missing ? ". Until it's installed, your library is shuffled." : ". Your library is shuffled instead."); return ask(fresh: q.fresh, instead: true) }
             note = said + "."
         } else if !q.instead { note = nil }
         p.came()
@@ -58,9 +61,9 @@ import Foundation
 
     // MARK: looking for them. Slow
 
-    private nonisolated static func suggested(_ q: ETAList.Question, _ seed: Track?, _ heard: [Outcome], _ exe: URL) throws -> [ETAList.Row] {
-        let songs = try SuggestAddon.ask(exe, .init(seed: seed?.url.path ?? "", mood: q.mood.engine ?? "", count: many, played: q.played, feedback: heard))
-        let found = playable(songs.map(\.path), by: .now + limit), rows = songs.compactMap { s in found[s.path].map { ETAList.Row(track: $0, mood: q.mood, why: s.why) } }
+    private nonisolated static func suggested(_ q: ETAList.Question, _ seed: Track?, _ dice: Int, _ heard: [Outcome], _ exe: URL) throws -> [ETAList.Row] {
+        let songs = try SuggestAddon.ask(exe, .init(seed: seed?.url.path ?? "", mood: q.mood.engine ?? "", count: many, dice: dice, played: q.played, feedback: heard))
+        let found = playable(songs.map(\.path), by: .now + limit), rows = songs.compactMap { s in found[s.path].map { ETAList.Row(track: $0, from: .mix(q.mood), why: s.why) } }
         if rows.isEmpty { throw SuggestAddon.Failure.nothing }
         return rows
     }
@@ -83,7 +86,7 @@ import Foundation
             from.removeAll { gone.contains($0.path) }
         } while !gone.isEmpty && all.count < many && end > .now
         if all.isEmpty { throw library.count == 1 ? SuggestAddon.Failure.nothing : .library }
-        return all.map { ETAList.Row(track: $0, mood: .shuffle) }
+        return all.map { ETAList.Row(track: $0, from: .mix(.shuffle)) }
     }
 
     /// Those of these files that can be played. One that doesn't answer in time, on a drive that has gone, can't: its thread is left to wait alone.

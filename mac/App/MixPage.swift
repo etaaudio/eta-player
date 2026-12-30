@@ -1,14 +1,17 @@
-// ETA's page, For You: what plays and what comes next, the moods, and the listener's own numbers from the listening log. And the rings, there and in the bar. SPDX-License-Identifier: MIT
+// Mix: the page with ETA's list, what plays and what comes next, the moods, and the listener's own numbers (MixCards.swift). And the rings, there and in the bar. SPDX-License-Identifier: MIT
 import SwiftUI
 
-struct ForYou: View {
+struct MixPage: View {
     @ObservedObject var p: Player
     @ObservedObject var c: Chooser
     @ObservedObject private var log = ListeningLog.shared
     let empty: Bool, reads: String?   // the library has no folders; what it is busy with
     let told: String?                 // what became of a drop
+    let songs: Int                    // in the library, for the cards
+    let find: Int                     // one more: the song that plays is to be in view
     let drop: ([URL]) -> Void, add: () -> Void, covers: () -> Void, artist: (String) -> Void
     @State private var dropping = false
+    @State private var tall: CGFloat = 0
     @AppStorage("albumArt") private var art = true
     @Environment(\.colorScheme) private var scheme
 
@@ -18,18 +21,26 @@ struct ForYou: View {
     private var top: Track? { p.shown.flatMap { $0.station == nil ? $0 : nil } ?? rows.first?.track }
 
     var body: some View {
+        ScrollViewReader { to in
+            songList.onChange(of: find, initial: true) { if find > 0, let now = p.list.now { Task { withAnimation { to.scrollTo(now, anchor: .center) } } } }
+        }
+    }
+
+    private var songList: some View {
         List {
             if !nothing {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     if let top { header(top) }
                     MoodRow(p: p, c: c)
                     says
+                    MixCards(log: log, library: c.library, songs: songs, room: tall >= 640)
                 }.padding(.horizontal, 28).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle()).onTapGesture(perform: covers).listRowSeparator(.hidden).listRowInsets(EdgeInsets())
                 ForEach(rows) { r in row(r).listRowInsets(side) }
             }
         }
         .listStyle(.inset).scrollContentBackground(.hidden)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
         .overlay { if nothing { none } }
         .dropDestination(for: URL.self) { u, _ in drop(u); return true } isTargeted: { dropping = $0 }
         .overlay { if dropping { over } }
@@ -43,17 +54,17 @@ struct ForYou: View {
             ContentUnavailableView {
                 Label("Add your music", systemImage: "music.note.list")
             } description: {
-                Text("ETA makes this list from your library, which is still empty. Add your music folder, or drop it here.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3, AAC and WMA. DSF and DFF are in beta.")
+                Text("Mix picks songs from your library that go together. It is still empty: add your music folder, or drop it here.\nETA Player plays FLAC, ALAC, WAV, AIFF, CAF, MP3, AAC and WMA. DSF and DFF are in beta.")
             } actions: { Button("Add Music…", action: add).buttonStyle(.borderedProminent) }
-        } else if p.list.question != nil || reads != nil { ProgressView(reads ?? "Choosing songs…") } else {
+        } else if p.list.question != nil || reads != nil { ProgressView(reads ?? "Picking songs…") } else {
             ContentUnavailableView {
                 Label("No songs to choose from", systemImage: "music.note.list")
-            } description: { Text(c.note ?? "ETA found no songs in your library.") } actions: { Button("Add Music…", action: add) }
+            } description: { Text(c.note ?? "Mix found no songs in your library.") } actions: { Button("Add Music…", action: add) }
         }
     }
 
     private var over: some View {
-        Text("Songs play right away. Folders join your library. ETA's list stays as it is.").font(.headline).padding(.horizontal, 20).padding(.vertical, 12).background(.regularMaterial, in: Capsule())
+        Text("Songs play right away. Folders join your library. Your Mix stays as it is.").font(.headline).padding(.horizontal, 20).padding(.vertical, 12).background(.regularMaterial, in: Capsule())
             .frame(maxWidth: .infinity, maxHeight: .infinity).overlay { RoundedRectangle(cornerRadius: 8).stroke(.tint, lineWidth: 3).padding(4) }.allowsHitTesting(false)
     }
 
@@ -62,13 +73,13 @@ struct ForYou: View {
     /// The album of the song that plays, large.
     private func header(_ t: Track) -> some View {
         let playing = p.player != nil && !p.paused
-        return HStack(spacing: 32) {
-            if art { CoverView(url: t.url, side: 230).shadow(color: .black.opacity(0.35), radius: 14, y: 8).onTapGesture {} }
+        return HStack(spacing: 24) {
+            if art { CoverView(url: t.url, side: 132).shadow(color: .black.opacity(0.35), radius: 10, y: 5).onTapGesture {} }
             VStack(alignment: .leading, spacing: 4) {
                 Group {   // a click beside these leads to the library, one on them doesn't
-                    Text(t.title).font(.system(size: 28, weight: .bold)).lineLimit(2)
-                    if !t.artist.isEmpty { Button(t.artist) { artist(t.artist) }.buttonStyle(.plain).help("Show only this artist in the library").font(.system(size: 24)).lineLimit(1) }
-                    if !t.album.isEmpty { Text(t.album).font(.title3).foregroundStyle(.secondary).lineLimit(1) }
+                    Text(t.title).font(.system(size: 26, weight: .bold)).lineLimit(1)
+                    if !t.artist.isEmpty { Button(t.artist) { artist(t.artist) }.buttonStyle(.plain).help("Show only this artist in the library").font(.title2).lineLimit(1) }
+                    if !t.album.isEmpty { Text(t.album).foregroundStyle(.secondary).lineLimit(1) }
                 }.onTapGesture {}
                 HStack(spacing: 12) {
                     Button { p.playPause() } label: {
@@ -78,23 +89,10 @@ struct ForYou: View {
                     Button(action: add) {
                         Image(systemName: "plus").font(.title3.weight(.semibold)).frame(width: 36, height: 36).background(.primary.opacity(0.12), in: Circle())
                     }.help("Play songs, or add folders to your library").accessibilityLabel("Add Music")
-                }.buttonStyle(.plain).padding(.top, 20)
-                numbers.font(.callout).foregroundStyle(.secondary).padding(.top, 14)
+                }.buttonStyle(.plain).padding(.top, 10)
             }
             Spacer(minLength: 0)
         }
-    }
-
-    /// Today's, from the listening log. Without a log it says so: a 0 would look like a number.
-    @ViewBuilder private var numbers: some View {
-        if log.paused {
-            HStack(spacing: 8) { Text("No numbers: the listening log is paused."); Button("Resume") { log.pause(false) }.buttonStyle(.link) }
-        } else if let d = log.today() {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Today: \(MenuBarPanel.time(d.time)), \(d.songs) song\(d.songs == 1 ? "" : "s") played").foregroundStyle(.primary)
-                Text(d.heard + d.skipped == 0 ? "None of ETA's choices has ended yet today" : "ETA's choices: \(d.heard) heard to the end, \(d.skipped) skipped")
-            }.monospacedDigit().accessibilityElement(children: .combine)
-        } else { Text("No numbers yet: the listening log is empty. It is kept only on this Mac.") }
     }
 
     @ViewBuilder private var says: some View {
@@ -109,12 +107,12 @@ struct ForYou: View {
             HStack(spacing: 14) {
                 Group {
                     if now { Image(systemName: p.paused ? "pause.fill" : "speaker.wave.2.fill").accessibilityLabel(p.paused ? "Paused" : "Playing") }
-                    else if r.mood != nil { Rings().stroke(.secondary, style: StrokeStyle(lineWidth: 1.2, lineCap: .round)).frame(width: 14, height: 14).help("ETA chose this song").accessibilityLabel("ETA's choice") }
+                    else if r.mood != nil { Rings().stroke(.secondary, style: StrokeStyle(lineWidth: 1.2, lineCap: .round)).frame(width: 14, height: 14).help("Mix picked this song").accessibilityLabel("Picked by Mix") }
                 }.frame(width: 26)
                 if art { CoverView(url: t.url, side: 40) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(t.title).fontWeight(now ? .semibold : .regular).foregroundStyle(t.playable ? .primary : .secondary)
-                    let more = [t.artist, r.why ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let more = [t.artist, r.why.map(\.said).joined(separator: ", ")].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !more.isEmpty { Text(more).font(.callout).foregroundStyle(.secondary) }
                 }.frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
                 Text(t.album).foregroundStyle(.secondary).frame(maxWidth: 190, alignment: .leading)
@@ -128,7 +126,7 @@ struct ForYou: View {
     /// Nothing while there is no log to go by.
     @ViewBuilder private func played(_ t: Track) -> some View {
         if let n = log.played(t) { Text("\(n.plays) play\(n.plays == 1 ? "" : "s"), \(Self.day(n.last))").monospacedDigit() }
-        else if log.today() != nil { Text("No plays yet").foregroundStyle(.tertiary) }
+        else if log.entries != nil { Text("No plays yet").foregroundStyle(.tertiary) }
     }
     static func day(_ d: Date, _ now: Date = .now) -> String {
         let c = Calendar.current
@@ -141,44 +139,63 @@ struct ForYou: View {
 // MARK: - The rings
 
 struct Rings: Shape {
+    var outer = true, inner = true
     func path(in r: CGRect) -> Path {
         var p = Path()
         let c = CGPoint(x: r.midX, y: r.midY), most = min(r.width, r.height) / 2
-        for (radius, from) in [(most - 1, -20.0), (most / 2 - 0.5, 160)] {
+        for (radius, from, there) in [(most - 1, -20.0, outer), (most / 2 - 0.5, 160, inner)] where there {
             p.addPath(Path { $0.addArc(center: c, radius: radius, startAngle: .degrees(from), endAngle: .degrees(from + 290), clockwise: false) })
         }
         return p
     }
 }
 
-/// Their colour says whether the song that plays is ETA's choice. The same in both places.
+/// Their colour says whether Mix picked the song that plays. They turn against each other while a new list is made, at least once around. The same in both places.
 struct RingsMark: View {
     @ObservedObject var p: Player
     var side: CGFloat = 20
+    @State private var turns = 0.0
+    @State private var turning: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var still
     static func on(_ p: Player) -> Bool { (p.starting ?? p.playing).map { t in p.list.rows.contains { $0.id == t.id && $0.mood != nil } } ?? false }
-    var body: some View { Rings().stroke(Self.on(p) ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary), style: StrokeStyle(lineWidth: 1.6, lineCap: .round)).frame(width: side, height: side) }
+    var body: some View {
+        ZStack {
+            Rings(inner: false).stroke(style: StrokeStyle(lineWidth: side / 12.5, lineCap: .round)).rotationEffect(.degrees(-360 * turns))
+            Rings(outer: false).stroke(style: StrokeStyle(lineWidth: side / 12.5, lineCap: .round)).rotationEffect(.degrees(360 * turns))
+        }.foregroundStyle(Self.on(p) ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).frame(width: side, height: side)
+            .opacity(still && p.list.renews ? 0.4 : 1)   // without motion they only turn pale
+            .onChange(of: p.list.renews) { if $1, !still { turn() } }
+    }
+    private func turn() {
+        guard turning == nil else { return }
+        turning = Task {
+            repeat { withAnimation(.linear(duration: 0.7)) { turns += 1 }; try? await Task.sleep(for: .seconds(0.7)) } while p.list.renews && !still
+            turning = nil
+        }
+    }
 }
 
-/// On ETA's page: the rings, and the moods beside them.
+/// On the page: the rings, of which a double-click makes a new list, and the moods beside them.
 struct MoodRow: View {
     @ObservedObject var p: Player
     @ObservedObject var c: Chooser
 
     var body: some View {
         HStack(spacing: 8) {
-            RingsMark(p: p).padding(.trailing, 4).accessibilityHidden(true)
+            Button { if NSApp.currentEvent.map({ [.leftMouseDown, .leftMouseUp].contains($0.type) }) != true || secondClick { c.refresh() } } label: { RingsMark(p: p, side: 28).frame(width: 40, height: 40).contentShape(Rectangle()) }   // from the keyboard and VoiceOver one press is enough
+                .help("Double-click for a new Mix. The song that plays goes on").accessibilityLabel("Refresh Mix").accessibilityValue(p.list.renews ? "Picking songs" : "")
             ForEach(Mood.allCases, id: \.self) { m in
                 let on = m == c.mood
                 Button { c.choose(m) } label: {
                     Text(m.title).fontWeight(on ? .semibold : .regular).padding(.horizontal, 14).frame(height: 30).background(.primary.opacity(on ? 0.2 : 0.07), in: Capsule()).contentShape(Capsule())
                 }.accessibilityAddTraits(on ? .isSelected : []).help(m.help)
             }
-            if p.list.question != nil { ProgressView().controlSize(.small).accessibilityLabel("Choosing songs") }
+            if p.list.question != nil { ProgressView().controlSize(.small).accessibilityLabel("Picking songs") }
         }.buttonStyle(.plain).accessibilityElement(children: .contain).accessibilityLabel("Mood")
     }
 }
 
-private extension Mood { var help: String { self == .shuffle ? "Any song of your library comes next" : "Other songs come next. The one that plays goes on" } }
+private extension Mood { var help: String { self == .shuffle ? "Any song of your library, at random" : "Songs that go together, not at random. The one that plays goes on" } }
 
 /// In the bar: the rings, and a click shows the moods.
 struct RingsButton: View {
@@ -188,7 +205,7 @@ struct RingsButton: View {
 
     var body: some View {
         Button { open.toggle() } label: { RingsMark(p: p).frame(width: 36, height: 36).contentShape(Rectangle()) }
-            .buttonStyle(.plain).help("What ETA plays next: \(c.mood.title)").accessibilityLabel("What ETA plays next").accessibilityValue(c.mood.title)
+            .buttonStyle(.plain).help("Mix: \(c.mood.title). Click to choose what comes next").accessibilityLabel("Mix").accessibilityValue(p.list.renews ? "\(c.mood.title), picking songs" : c.mood.title)
             .popover(isPresented: $open, arrowEdge: .bottom) { RingsMenu(p: p, c: c) }
     }
 }
@@ -200,13 +217,13 @@ struct RingsMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Play Next").font(.headline)
+                Text("Mix").font(.headline)
                 Spacer(minLength: 8)
-                if p.list.question != nil { ProgressView().controlSize(.small).accessibilityLabel("Choosing songs") }
+                if p.list.question != nil { ProgressView().controlSize(.small).accessibilityLabel("Picking songs") }
             }.frame(height: 24).padding(.horizontal, 8)
             ForEach(Mood.allCases, id: \.self) { m in
                 if m == .shuffle { Divider().padding(.horizontal, 8).padding(.vertical, 4) }
-                RingsRow(title: m.title, chosen: m == c.mood) { c.choose(m) }
+                RingsRow(title: m.title, chosen: m == c.mood) { c.choose(m) }.help(m.help)
             }
             if let note = c.note { Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8).padding(.top, 6) }
         }.padding(8).frame(width: 230)

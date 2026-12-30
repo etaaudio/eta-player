@@ -221,7 +221,7 @@ import SwiftUI
         case (.album, _):
             guard let a = shelf.songs(k.id, at: k.at.flatMap { Int(exactly: $0) } ?? 0) else { return }
             pauseMusic()
-            p.play(songs: a.all, from: a.from)
+            p.play(songs: a.all, from: a.from, album: true)
         case (.add, _):   // nothing can be added to ETA's list: it plays now, and then the list goes on
             guard let a = shelf.album(k.id) else { return }
             let some = (k.songs ?? Array(a.songs.indices)).filter(a.songs.indices.contains).map { a.songs[$0].url }
