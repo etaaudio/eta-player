@@ -160,7 +160,7 @@ extension PlaylistTest {
         do { let (p, _) = try await on(), n = names(p); p.chooser.library = { { Thread.sleep(forTimeInterval: 0.5); return library } }; p.chooser.choose(.shuffle)
             let q = Player(), d = Deck(); dress(q, d)
             check(names(q) == n && q.list.at == 0 && q.last?.id == q.tracks[0].id && q.list.question == nil, "a restart while songs are looked for keeps the list and its place")
-            q.playPause(); try await until(q) { q.starting == nil && q.player != nil }; check(d.said == ["start " + n[0]] && names(q) == n, "and Play goes on in it: \(d.said)")
+            q.playPause(); try await until(q) { q.starting == nil && q.player != nil }; check(d.said == ["start " + n[0]] && names(q)[0] == n[0], "and Play goes on in it: \(d.said)")
             UserDefaults.standard.set(Data("{\"rows\":3".utf8), forKey: "etaList"); check(Player().list.rows.isEmpty, "a damaged list is a new one") ; try await quiet(p) }
 
         // One song after the other.
@@ -255,6 +255,23 @@ extension PlaylistTest {
             check(p.playing?.id == p.tracks[0].id && p.busy, "Next before there is a next song: this one plays on"); try await until(p) { d.said.count == 2 && p.starting == nil }
             check(p.list.at == 1 && log.count == 1, "until it is found: \(d.said)")
             p.remove(folder: dir.path); p.run("play next"); p.stop(); try await quiet(p); try await rest(0.4); check(!p.busy && d.said.last == "stop", "Stop meanwhile: nothing starts") }
+
+        // Nothing to choose from: it is asked once, not for ever. A station isn't taken for a song that made no sound. Next pressed again while it waits is one skip.
+        do { forget(); let p = Player(), d = Deck(); dress(p, d); nonisolated(unsafe) var read = 0; p.chooser.library = { { read += 1; return [] } }
+            p.playPause(); try await rest(0.5); check(read <= 2 && p.list.question == nil && !p.busy, "an empty library is looked through once: \(read)") }
+        do { let (p, _) = try await on(), t = Track(Station(id: "1", name: "x", url: URL(string: "http://127.0.0.1:9/x")!)), n = p.list.at; p.ask = { _ in ["ok": true] }; p.asked += 1; p.starting = t
+            await p.done(p.asked, nil) { p.list.gave([t]) }; try await rest(0.2); check(p.list.at == n && p.starting == nil, "a station whose sound isn't there yet: the list doesn't go on") }
+        do { let (p, _) = try await on(); p.chooser.library = { { Thread.sleep(forTimeInterval: 0.3); return library } }; p.remove(folder: dir.path)
+            for _ in 0..<3 { p.run("play next") }; try await quiet(p); try await until(p) { p.list.at == 1 }; check(log.count == 1, "Next pressed three times while it waits is one skip: \(log)") }
+        // A new list that was being made when the player ended is made after a restart, with the same number.
+        do { let (p, _) = try await on(), n = names(p); p.chooser.library = { { Thread.sleep(forTimeInterval: 0.5); return library } }; p.chooser.choose(.shuffle)
+            let q = Player(), d = Deck(), dice = p.list.dice; dress(q, d); check(q.list.unfinished && names(q) == n, "a new list that wasn't finished"); q.chooser.more(); try await quiet(q)
+            check(names(q) != n && !q.list.unfinished && q.list.dice == dice && !(Player().list.unfinished), "is made after the restart, once"); try await quiet(p) }
+        // ETA answers while an album is on its way that then can't be started.
+        do { var l = ETAList(); let t = album.map(Track.init), q = l.ask(.shuffle, fresh: false)!; func eta(_ i: Int) -> ETAList.Row { .init(track: Track(URL(fileURLWithPath: library[i].path)), from: .mix(.shuffle)) }
+            _ = l.take([eta(0), eta(1)], for: q); l.plays(l.rows[0].id); l.gave([l.rows[0].track]); let old = l, new = l.ask(.shuffle, fresh: true)!; let i = l.choose(t, from: 0); l.plays(l.rows[i].id)
+            _ = l.take([eta(2), eta(3)], for: new); l.back(to: old)
+            check(l.rows.map(\.track.url.lastPathComponent) == ["s0.wav", "s2.wav", "s3.wav"] && l.at == 0, "its answer stays: \(l.rows.map(\.track.title))") }
 
         // The add-on is asked with what was played and skipped. Until it answers, the library is shuffled.
         do { forget(); let p = Player(), d = Deck(), exe = dir.appendingPathComponent("suggests"), told = dir.appendingPathComponent("told.json"); dress(p, d)

@@ -30,6 +30,7 @@ struct ETAList {
     private(set) var revision = 0           // of ETA's choices
     private(set) var question: Question?    // still without an answer
     private(set) var dice = ETAList.roll()   // the engine's: the same question gets the same songs again, also after a crash
+    private(set) var unfinished = false     // a new list was being made when the player ended: the same question is asked again
     static let few = 5, most = 100, batch = 200   // fewer than `few` to come: more are asked for. most: so many stay that were played. batch: what etad takes
 
     init() {}
@@ -73,7 +74,10 @@ struct ETAList {
     }
 
     /// The last choice couldn't be played, and the song before it plays on.
-    mutating func back(to old: ETAList) { (rows, now, question) = (old.rows, old.now, nil) }
+    mutating func back(to old: ETAList) {   // ETA may have answered meanwhile: its songs stay
+        let first = old.rows[..<old.open], there = Set(first.map(\.id)), mine = rows.lastIndex { $0.mood == nil } ?? -1
+        (rows, now) = (first + rows[(mine + 1)...].filter { !there.contains($0.id) }, old.now)
+    }
 
     /// What the player gets to play this row: with the songs before it, for Previous, and none after it that may still change.
     func batch(_ row: Int) -> (songs: [Track], start: Int) {
@@ -104,7 +108,7 @@ struct ETAList {
         if again { dice = Self.roll() }
         var kept = fresh ? rows[..<open] : rows[...]
         if kept.isEmpty, let first = rows.first { kept = [first] }   // nothing was ever played: the engine goes by the song that will be
-        revision += 1
+        revision += 1; unfinished = false
         question = Question(number: revision, mood: mood, fresh: fresh, instead: instead, played: kept.map(\.track.url.path), after: kept.last?.id)
         return question
     }
@@ -132,10 +136,10 @@ struct ETAList {
 
 // MARK: - Kept for the next start
 
-/// As it is saved: with what a row shows, so that nothing has to be read from a NAS that is off. What was asked, and what the player had, is not in it: both are over then.
+/// As it is saved: with what a row shows, so that nothing has to be read from a NAS that is off. What the player had is not in it: that is over then.
 extension ETAList: Codable {
     private struct Kept: Codable { var path, title, artist, album, format: String, seconds: Double, mood: String?, whole: Bool?, why: [String]? }   // whole: an album. Words, as a newer version may have others
-    private enum Key: CodingKey { case rows, at, dice }
+    private enum Key: CodingKey { case rows, at, dice, renews }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Key.self)
@@ -145,6 +149,7 @@ extension ETAList: Codable {
             return Row(track: t, from: k.mood.map { .mix(Mood(rawValue: $0) ?? .shuffle) } ?? (k.whole == true ? .album : .picked), why: (k.why ?? []).compactMap(Why.init))
         }
         dice = try c.decodeIfPresent(Int.self, forKey: .dice) ?? dice
+        unfinished = try c.decodeIfPresent(Bool.self, forKey: .renews) ?? false
         now = try c.decodeIfPresent(Int.self, forKey: .at).flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
     }
     func encode(to e: Encoder) throws {
@@ -152,6 +157,7 @@ extension ETAList: Codable {
         let some = rows.filter { $0.track.playable || $0.id == now }   // one that can't be played would look as if it could
         try c.encode(some.map { r in Kept(path: r.track.url.path, title: r.track.title, artist: r.track.artist, album: r.track.album, format: r.track.format, seconds: r.track.seconds, mood: r.mood?.rawValue, whole: r.from == .album ? true : nil, why: r.why.isEmpty ? nil : r.why.map(\.rawValue)) }, forKey: .rows)
         try c.encode(dice, forKey: .dice)
+        if renews || unfinished { try c.encode(true, forKey: .renews) }
         try c.encodeIfPresent(some.firstIndex { $0.id == now }, forKey: .at)
     }
 }

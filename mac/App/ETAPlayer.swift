@@ -114,7 +114,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
 @MainActor final class Player: ObservableObject {
     static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
-    @Published var list = ETAList() { didSet { if list.rows != oldValue.rows || list.now != oldValue.now { save() } } }
+    @Published var list = ETAList() { didSet { if list.rows != oldValue.rows || list.now != oldValue.now || list.renews != oldValue.renews { save() } } }
     let chooser = Chooser()   // of the songs that ETA adds to it
     var tracks: [Track] { list.tracks }
     @Published var status: [String: Any] = [:] { didSet { if let t = playing { if t != last { last = t }; if starting == nil, t.station == nil, t.id != list.now { list.plays(t.id) }; mark(t) }; keepPlace() } }
@@ -148,7 +148,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         chooser.p = self
         list = UserDefaults.standard.data(forKey: "etaList").flatMap { try? JSONDecoder().decode(ETAList.self, from: $0) } ?? ETAList()   // no didSet in here. The playlist of 2.8 and before stays saved, unread, for whoever goes back to it
         last = Self.kept()
-        if let i = list.at, list.rows[i].track.url == last?.url { last = list.rows[i].track }
+        if let i = list.at, let now = [i, i - 1].first(where: { list.rows.indices.contains($0) && list.rows[$0].track.url == last?.url }) { last = list.rows[now].track; list.plays(last!.id) }   // the one before: it ended before the next song had begun
         place = UserDefaults.standard.data(forKey: "lastPlace").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }; saved = place
         reach()
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
@@ -286,13 +286,14 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
     /// The song never made a sound: the player passed over it, as over any that can't be played there. So does the list, if it was ETA's choice, but not for ever.
     private func skipSilent() {
-        guard let i = list.at, list.rows[i].mood != nil, silent < 5, list.following != nil else { return }
+        guard list.given.last?.station == nil, let i = list.at, list.rows[i].mood != nil, silent < 5, list.following != nil else { return }
         silent += 1
         next(ended: nil)
     }
 
     /// The list's next song. ended: the one before was heard to its end; false: Next was pressed; nil: neither.
     private func next(ended: Bool?) {
+        if ended == false, due == asked { return }   // it was pressed before
         let row = list.at.map { list.rows[$0] }, at = starting == nil ? player?["position_s"] as? Double ?? 0 : 0, long = player?["duration_s"] as? Double ?? 0
         if let r = list.following { go(r, passes: true) } else { asked += 1; due = asked; starting = nil }   // what plays goes on until there is one
         guard let row, row.mood != nil, let ended else { return chooser.more() }
@@ -417,7 +418,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         if let e {
             message = e
             if asked == mine { if player == nil { stopped = starting } else if let before { list.back(to: before) } }
-        } else { started() }
+        } else if asked == mine || busy { started() }   // else Stop was pressed
         await poll()?.value
         guard asked == mine else { return }
         starting = nil
