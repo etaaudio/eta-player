@@ -35,6 +35,8 @@ double jnum(const char *j, const char *key)
     return p && (*p == '-' || (*p >= '0' && *p <= '9')) ? strtod(p, NULL) : NAN;
 }
 
+double jnum_or(const char *j, const char *key, double otherwise) { double v = jnum(j, key); return isfinite(v) ? v : otherwise; }
+
 bool jbool(const char *j, const char *key)
 {
     const char *p = jfind(j, key);

@@ -215,8 +215,6 @@ static DWORD WINAPI poller(void *arg)
 
 void poll_start(void) { HANDLE t = CreateThread(NULL, 0, poller, NULL, 0, NULL); if (t) CloseHandle(t); }
 
-double jnum_or(const char *j, const char *key, double otherwise) { double v = jnum(j, key); return isfinite(v) ? v : otherwise; }
-
 /* A string value as it is in the JSON (ids: hex, MACs, udp:[fe80::...]); "" if absent or null. */
 char *jraw(const char *j, const char *key, char *out, size_t cap)
 {

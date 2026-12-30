@@ -85,7 +85,6 @@ enum { HEADING = 9999 };
 int ask(const char *cmd, char *out, size_t cap);
 int ask_within(int ms, const char *cmd, char *out, size_t cap);
 void jsub(const char *j, const char *key, char *out, size_t cap);
-double jnum_or(const char *j, const char *key, double otherwise);
 const wchar_t *jstr(const char *j, const char *key, wchar_t *out, int cap);
 char *jraw(const char *j, const char *key, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
