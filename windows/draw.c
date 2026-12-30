@@ -624,13 +624,13 @@ void samples_tidy(const shelf *s)
 }
 
 /* Half of these threads are for the samples, so that they show even while the others wait for a NAS that is off. */
-/* A hard disk reads covers one at a time faster than several at once: whose turn it is, or NULL for an SSD, a network folder and whatever doesn't say. */
-static SRWLOCK *turn_of(const char *song)
+static int letter_of(const char *path) { int c = (path[0] | 32) - 'a'; return c < 0 || c > 25 || path[1] != ':' ? -1 : c; }
+bool on_hard_disk(const char *path)
 {
-    static struct { volatile LONG is; SRWLOCK turn; } drive[26];   /* is: 1 a hard disk, 2 not */
-    int c = (song[0] | 32) - 'a';
-    if (c < 0 || c > 25 || song[1] != ':') return NULL;
-    if (!drive[c].is) {
+    static volatile LONG drive[26];   /* 1 a hard disk, 2 not */
+    int c = letter_of(path);
+    if (c < 0) return false;
+    if (!drive[c]) {
         wchar_t p[] = L"\\\\.\\A:";
         STORAGE_PROPERTY_QUERY q = { .PropertyId = StorageDeviceSeekPenaltyProperty, .QueryType = PropertyStandardQuery };
         DEVICE_SEEK_PENALTY_DESCRIPTOR s = { 0 };
@@ -639,10 +639,11 @@ static SRWLOCK *turn_of(const char *song)
         HANDLE h = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);   /* access 0: only asks about it, which needs no rights */
         bool is = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q, &s, sizeof s, &n, NULL) && n >= sizeof s && s.IncursSeekPenalty;
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-        drive[c].is = is ? 1 : 2;
+        drive[c] = is ? 1 : 2;
     }
-    return drive[c].is == 1 ? &drive[c].turn : NULL;
+    return drive[c] == 1;
 }
+static SRWLOCK *turn_of(const char *song) { static SRWLOCK turn[26]; return on_hard_disk(song) ? &turn[letter_of(song)] : NULL; }   /* whose turn it is on a hard disk; NULL: no need to wait */
 
 static DWORD WINAPI reader(void *arg)
 {

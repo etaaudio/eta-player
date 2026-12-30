@@ -122,5 +122,6 @@ void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /*
 #define GLOW_ROOM 0.15f                                               /* on each side, for a square of 1 */
 void lean_glow(view *v, lean l, bool turned, ink c);                  /* a blurred square; l: with that room around it. turned: as far as covers turn, always the same */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */
+bool on_hard_disk(const char *path);                             /* it reads files one at a time faster than several at once. false: an SSD, a network folder, or it doesn't say */
 void covers_start(HWND tell_wnd, UINT msg);
 #endif

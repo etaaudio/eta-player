@@ -4,6 +4,7 @@
  *     tidy_windows_test.exe <eta-player.exe>, while no other ETA Player runs */
 #define COBJMACROS
 #include <windows.h>
+#include <winioctl.h>
 #include <oleacc.h>
 #include <fcntl.h>
 #include <io.h>
@@ -481,6 +482,30 @@ static void album_art(void)
     press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
 }
 
+static int total(void)   /* how many albums the slab says there are */
+{
+    thing t;
+    if (!see(MAIN, SLAB, &t)) return -1;
+    IAccessible_Release(t.a);
+    const wchar_t *at = wcsstr(t.name, L" of ");
+    return at ? _wtoi(at + 4) : -1;
+}
+static void many_files(void)   /* one that hangs holds up only itself: whoever opens it waits for as long as the test has this lock on it. Wine doesn't know such locks */
+{
+    static OVERLAPPED o;
+    DWORD k;
+    int was = total();
+    if (GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) { puts("NOT TRIED: a file that hangs"); return; }
+    CreateDirectoryA("Music\\Hangs", NULL); silence("Music\\Hangs\\Hangs.wav");
+    CreateDirectoryA("Music\\Reads", NULL); silence("Music\\Reads\\Reads.wav");
+    HANDLE h = CreateFileA("Music\\Hangs\\Hangs.wav", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (!check(h != INVALID_HANDLE_VALUE && !DeviceIoControl(h, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &k, &o) && GetLastError() == ERROR_IO_PENDING, "the test can make a file hang")) return;
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(total() == was + 1), "the library shows the other new songs while one file hangs");
+    CloseHandle(h);
+    check(UNTIL(total() == was + 2), "and that one once it can be read");
+}
+
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)
 {
@@ -503,7 +528,7 @@ int main(int argc, char **argv)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!begins()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); many_files(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
