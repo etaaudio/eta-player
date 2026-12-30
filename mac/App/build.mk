@@ -12,6 +12,8 @@ LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swif
 # Internet radio: the stream and the stations, without the view; with RADIOVIEW, all of it.
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
 RADIOVIEW := ../eta-radio/RadioView.swift
+# The list that ETA makes, without its page (ForYou.swift).
+LIST := App/MusicList.swift App/ForYouMix.swift App/SuggestAddon.swift App/Chooser.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
@@ -67,14 +69,14 @@ $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windo
 	$(OUTC) -Werror $(OUTNAMES) -c $(OUTPLAYER) -o $(OUT)/output/player.o
 	rm -f $@ && ar rcs $@ $(OUT)/output/*.o
 
-$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o $(OUT)/art_query.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
+$(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o $(OUT)/art_query.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/ForYou.swift $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/ForYou.swift $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
 
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
 check:
-	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(RADIO) $(RADIOVIEW)
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/ForYou.swift $(RADIO) $(RADIOVIEW)
 
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
 test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
@@ -96,14 +98,16 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(addprefix ../eta-library/,Albums.swift SameCover.swift WordList.swift) $(TAGS) App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/ForYouMix.swift App/SuggestAddon.swift ../tests/suggest_test.swift -o $(OUT)/suggest_test
+	$(OUT)/suggest_test
 	{ sed -n '/^struct Told/,/^}/p' App/MediaKeys.swift; cat ../tests/media_keys_test.swift; } > $(OUT)/media_keys_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 $(OUT)/media_keys_test.swift -o $(OUT)/media_keys_test
 	$(OUT)/media_keys_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; sed '/^\/\/ MARK: - How it looks/,$$d' App/MenuBar.swift; cat ../tests/playlist_test.swift; } > $(OUT)/playlist_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift -framework Security -o $(OUT)/playlist_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/MetaEngine.swift $(LIST) $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/playlist_test.swift ../tests/list_test.swift -framework Security -o $(OUT)/playlist_test
 	$(OUT)/playlist_test
 	{ sed '/^\/\/ MARK: - Views/,$$d' App/ETAPlayer.swift; cat ../tests/listening_log_test.swift; } > $(OUT)/listening_log_test.swift
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/ListeningLog.swift $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/listening_log_test.swift -framework Security -o $(OUT)/listening_log_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h App/Etad.swift App/Output.swift App/Crossfeed.swift App/MetaEngine.swift App/ListeningLog.swift $(LIST) $(RADIO) $(OUT)/RadioCore.o $(TAGS) $(OUT)/output.a $(OUT)/listening_log_test.swift -framework Security -o $(OUT)/listening_log_test
 	$(OUT)/listening_log_test
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/Tidy.swift; cat ../tests/tidy_test.swift; } > $(OUT)/tidy_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/MetaEngine.swift App/CoverCopy.swift $(TAGS) $(OUT)/tidy_test.swift -o $(OUT)/tidy_test
@@ -117,4 +121,9 @@ addon:
 	[ -n "$(META)" ]
 	mkdir -p "$(ADDONS)"
 	cp "$(META)" "$(ADDONS)/eta-meta.new" && sh ../packaging/mac-sign.sh -i eta-meta "$(ADDONS)/eta-meta.new" && mv -f "$(ADDONS)/eta-meta.new" "$(ADDONS)/eta-meta"
-.PHONY: app check test-app addon
+# "make addon-suggest SUGGEST=<whole path to eta-suggest>": the same for the engine of the moods.
+addon-suggest:
+	[ -n "$(SUGGEST)" ]
+	mkdir -p "$(ADDONS)"
+	cp "$(SUGGEST)" "$(ADDONS)/eta-suggest.new" && sh ../packaging/mac-sign.sh -i eta-suggest "$(ADDONS)/eta-suggest.new" && mv -f "$(ADDONS)/eta-suggest.new" "$(ADDONS)/eta-suggest"
+.PHONY: app check test-app addon addon-suggest

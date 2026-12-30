@@ -30,10 +30,14 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Many files at once while reading folders | yes | to do |
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
-| Playlist | yes | yes |
-| A folder dropped on the playlist, or chosen with Add Music there, joins the library too | yes | yes |
-| Radio: only by a double-click on Playlist; stations of one's own and a search in Radio Browser | yes | to do |
-| The same top bar over the covers, an open album, the playlist and the radio: an order leads to the covers in that order | yes | yes |
+| A playlist of one's own, to add to, sort and clear | no | yes |
+| For You in the playlist's place: a list that ETA makes by itself, by a mood (Calm, Balanced, Energetic) or as a shuffle of the library. Nobody edits it, a click plays a song and the list goes on from there, and skips teach it. The moods need a suggestions add-on signed by ETA | yes | to do |
+| The rings, on that page and in the top bar between the search and DSP: which mood comes next | yes | to do |
+| The listener's own numbers there, from the listening log: plays and the last time for each song, today's time and songs, and how many of ETA's choices were heard to the end or skipped | yes | to do |
+| Songs dropped on the window play right away, and the list stays as it is | yes | no |
+| A folder dropped on the playlist (Mac: For You), or chosen with Add Music there, joins the library | yes | yes |
+| Radio: only by a double-click on For You; stations of one's own and a search in Radio Browser | yes | to do |
+| The same top bar over the covers, an open album, the playlist (Mac: For You) and the radio: an order leads to the covers in that order | yes | yes |
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |

@@ -2,6 +2,10 @@
 
 ## Not released yet
 
+- **Mac:** For You takes the place of the playlist. ETA makes this list by itself: what plays, and what comes next. Choose Calm, Balanced, Energetic or Shuffle library on the page, or with the two rings in the top bar between the search and DSP. The moods need ETA's suggestions add-on; without it ETA shuffles your library, and says so. A click plays a song, and the list goes on from there. A skip tells ETA what to choose less often. You can't add, remove or move songs. An album from the library still plays whole and in order, and so does what you choose in the search or on the iPhone; then the list goes on.
+- **Mac:** music you drop on the window doesn't change the list. Songs play right away, and folders join your library, so that ETA can choose from them later.
+- **Mac:** For You shows your own numbers from the listening log: how often each song was played and when last, today's listening time and songs, and how many of ETA's choices you heard to the end or skipped. They stay on this Mac. Pause and Clear under More, Listening Log, are for them too.
+- **Mac:** a playlist you made with an earlier version isn't shown any more. It isn't deleted: if you go back to 2.8, it is there as you left it.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.
 - **Mac and Windows:** Play Mode icons stay sharp. The ones that are not chosen are white in the dark look. The chosen icon keeps its colour and the pill.
 - **Mac:** ETA Player can live in the menu bar, and does by default. A click on its icon minimizes the window to the Dock, and the music plays on. A click while the window is minimized, hidden, covered or closed shows it again. A right-click (or Control-click) opens a panel with the song and its cover, Play/Pause and Stop, the next three songs (Up Next), and, from the listening log, how often this song was played and today's listening time. View and More have "Show in Menu Bar" to turn it off.
