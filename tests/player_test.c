@@ -5,6 +5,7 @@
 #include <winsock2.h>
 #include <afunix.h>
 #include <windows.h>
+#include <winioctl.h>
 #include <oleacc.h>
 #include <fcntl.h>
 #include <io.h>
@@ -447,6 +448,107 @@ static void once_more(void)
     check(UNTIL(goes_on(from)), "and Play goes on there too");
 }
 
+/* A song on its way: its file can't be opened by others while `h` is open, so ETA Player's thread that starts it waits there. */
+static HANDLE slow(const char *name)
+{
+    static OVERLAPPED o;
+    HANDLE h = INVALID_HANDLE_VALUE;
+    DWORD k;
+    memset(&o, 0, sizeof o);
+    bool ok = UNTIL((h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL)) != INVALID_HANDLE_VALUE
+        && ((!DeviceIoControl(h, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &k, &o) && GetLastError() == ERROR_IO_PENDING) || (CloseHandle(h), false)));   /* not while the library reads it */
+    check(ok, "the test can make a song slow to load");
+    return h;
+}
+static int becomes(int from)   /* of the queue that came since: 0 none or stopped, 1 plays, 2 waits. As eta-send's player.c does it */
+{
+    int is = 0;
+    for (int i = from; i < nheard; i++) {
+        const char *q = heard[i];
+        if (!strncmp(q, "play files ", 11)) is = 1;
+        else if (!strcmp(q, "play stop")) is = 0;
+        else if (is) is = !strcmp(q, "play pause") ? 2 : !strcmp(q, "play toggle") ? 3 - is : !strcmp(q, "play resume") || !strncmp(q, "play seek ", 10) ? 1 : is;
+    }
+    return is;
+}
+static void pause_while_it_loads(void)
+{
+    twice_on(L"Song 3"); PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));   /* its place is kept, and Play reads the file for it */
+    plays("{\"state\":\"playing\",\"track\":\"Elsewhere.flac\",\"index\":250,\"count\":251,\"format\":\"S16\",\"rate\":44100,\"position_s\":5,\"duration_s\":300}");
+    if (!check(UNTIL(!there(MAIN, L"Song 3, playing") && there(MAIN, L"Pause")), "another song plays")) return;
+
+    int from = nheard;
+    HANDLE h = slow("Music\\Song 3.wav");
+    twice_on(L"Song 3"); press(MAIN, L"Pause"); UNTIL(asked(from, "play "));
+    check(!asked(from, "play files"), "the song is still on its way");
+    CloseHandle(h);
+    UNTIL(asked(from, "play seek")); Sleep(500);
+    check(becomes(from) == 2, "Pause while a song loads: it waits, paused");
+
+    UNTIL(there(MAIN, L"Pause"));
+    from = nheard; h = slow("Music\\Song 3.wav");
+    twice_on(L"Song 3"); press(MAIN, L"Pause"); press(MAIN, L"Play");
+    Sleep(300); CloseHandle(h);
+    UNTIL(asked(from, "play seek")); Sleep(500);
+    check(becomes(from) == 1, "Pause and then Play while it loads: it plays");
+
+    UNTIL(there(MAIN, L"Pause"));
+    from = nheard; h = slow("Music\\Song 3.wav");
+    twice_on(L"Song 3"); press(MAIN, L"Pause"); twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    CloseHandle(h); Sleep(500);
+    check(becomes(from) == 1 && !asked(from, "play files 2\t"), "another song chosen after Pause plays");
+
+    UNTIL(there(MAIN, L"Pause"));
+    from = nheard; h = slow("Music\\Song 3.wav");
+    twice_on(L"Song 3"); press(MAIN, L"Pause"); press(MAIN, L"Stop"); UNTIL(asked(from, "play stop"));
+    plays("null"); CloseHandle(h); Sleep(500);
+    check(!asked(from, "play files") && UNTIL(!there(MAIN, L"Pause")), "Stop after Pause stops");
+}
+static bool box_says(const wchar_t *what) { wchar_t t[600] = L""; HWND h = box(); if (h) GetDlgItemTextW(h, 0xFFFF, t, 600); return wcsstr(t, what) != NULL; }
+static void close_player(void) { TerminateProcess(it.hProcess, 0); WaitForSingleObject(it.hProcess, 5000); UNTIL(!FindWindowW(MAIN, NULL)); }
+/* This PC's output, one that isn't there: a song that starts on it ends with another box, "The output isn't connected" or as Windows says it. */
+static void full_volume(void)
+{
+    #define WARNS UNTIL(box_says(L"full volume"))
+    #define TRIED (UNTIL(box()) && !box_says(L"full volume"))
+    static const char INI[] = "[player]\r\noutput=none\r\nconvert=1\r\nvolume=20\r\n";
+    close_player();
+    put("ETA\\player.ini", INI, sizeof INI - 1);
+    if (!check(starts() && UNTIL(there(MAIN, L"Output.")), "it opens with this PC's output")) return;
+    press(MAIN, L"Output.");
+    press(MAIN, L"Convert when needed");
+    check(WARNS, "Convert When Needed off, the volume at 20 % and nothing playing: the user is warned of full volume");
+    if (box()) answer(IDOK);
+    key(VK_SPACE);
+    check(TRIED, "and then Play plays");
+    if (box()) answer(IDOK);
+    press(MAIN, L"Convert when needed"); Sleep(300);
+    press(MAIN, L"Convert when needed");   /* the second process still runs, with nothing to play */
+    check(WARNS, "off once more after the last song: warned again");
+    close_player();   /* a crash before the answer */
+    if (!check(starts() && UNTIL(there(MAIN, L"Output.")), "it opens again")) return;
+    key(VK_SPACE);
+    check(WARNS, "after a crash, Play warns first");
+    if (box()) answer(IDOK);
+    Sleep(2500);
+    check(!box(), "and starts nothing by itself");
+    key(VK_SPACE);
+    check(TRIED, "the next Play plays");
+    if (box()) answer(IDOK);
+
+    press(MAIN, L"Output."); press(MAIN, L"Convert when needed"); Sleep(300);
+    HANDLE h = slow("Music\\Song 3.wav");   /* the last song, from its place */
+    key(VK_SPACE); Sleep(300);
+    press(MAIN, L"Convert when needed");
+    check(WARNS, "off while a song loads: warned");
+    if (box()) answer(IDOK);
+    CloseHandle(h); Sleep(2500);
+    check(!box(), "and that song doesn't start by itself");
+    key(VK_SPACE);
+    check(TRIED, "but with Play");
+    if (box()) answer(IDOK);
+}
+
 /* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
 static char all[20000];
 static const char *said(const char *what)
@@ -540,7 +642,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); pause_while_it_loads(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); full_volume(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");
