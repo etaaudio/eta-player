@@ -15,7 +15,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Double-click on Genre or Format: by both | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
 | Double-click on a cover plays the album | yes | yes |
-| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | no |
+| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | yes |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |

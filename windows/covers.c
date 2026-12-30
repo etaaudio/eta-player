@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_EDITIONS,
-       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME, C_BESIDE };
+       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME, C_BESIDE, C_PICTURES };
 
 news *lib;
 const wchar_t *lib_doing;
@@ -330,11 +330,7 @@ static ink shine(const album *a)
 }
 
 /* A square of `size` in the middle of x, y, turned; half 0.5: the square itself, more or less: one around it or in it, turned with it. */
-static lean leaning(float x, float y, float size, float tilt, float half)
-{
-    float cs = cosf(tilt), sn = sinf(tilt), deep = 0.45f, near_ = 1 / (1 - deep * half * sn), far_ = 1 / (1 + deep * half * sn);   /* the edge towards the middle is the far one */
-    return (lean){ x - half * cs * size * far_, x + half * cs * size * near_, y, 2 * half * size * far_, 2 * half * size * near_ };
-}
+static lean leaning(float x, float y, float size, float tilt, float half) { return leaning_box(x, y, size, tilt, half, half); }
 
 /* While the row moves fast, faster than its pictures come: the small ones of the next picture are asked for in time. */
 static bool rushing;
@@ -602,6 +598,7 @@ static void reach(const album *a, int i, float see)   /* scrolls to song i, only
     float y = 262 + 42 * (float)i + heads(a, i, HEAD);
     if (y < page_at) page_at = i ? y : 0; else if (y + 42 > page_at + see) page_at = y + 42 - see;
 }
+static box cover_shown;   /* on the album's page */
 static void page(view *v, const album *a, box b, float below)
 {
     search s = search_parse(query);
@@ -617,7 +614,8 @@ static void page(view *v, const album *a, box b, float below)
     if (y + 262 > b.y) {
         shadow(v, at(28, y + 16, 230, 230), 0, 14, 8, 0.35f);
         cover_box(v, a->face, a->dated, at(28, y + 16, 230, 230));
-        spot_add(v, at(28, y + 16, 230, 230), C_KEEP, 0, ROLE_AREA, L"");
+        cover_shown = at(28, y + 16, 230, 230);
+        wcscpy(spot_add(v, cover_shown, C_PICTURES, 0, ROLE_BUTTON, L"Cover: show all its pictures")->tip, L"Double-click to see all its pictures");
         const wchar_t *t = W(a->title);
         float th = para(NULL, 0, 0, w, t, 28, BOLD, LEFT, 2, fg(1)), q = y + (262 - th - 4 - 34 - 42 - 36) / 2;
         para(v, x, q, w, t, 28, BOLD, LEFT, 2, fg(1));
@@ -1214,6 +1212,7 @@ void covers_show_playing(void)
     bring = true;
 }
 static void to_library(const char *id_) { char id[2300]; snprintf(id, sizeof id, "%s", id_); search_open(false); if (!browsing) press_id(NULL, ID_PLAYER + 1, 0, false); covers_open(id); }
+bool covers_only_twice(int id) { return id == C_PICTURES; }
 bool covers_twice(bool second)   /* by the second click the album is open, or its cover on the way to the middle */
 {
     int i = second ? find(clicked) : -1;
@@ -1244,6 +1243,13 @@ void covers_click(view *v, int id, int arg, bool twice)
     case C_CLEAR: remember(); lo = -1; narrow(); break;
     case C_SONG: if (a && arg < a->n) { if (twice) play_album(a, arg); song_pick = arg; } break;
     case C_PLAY: if (a) play_album(a, 0); break;
+    case C_PICTURES: if (o) {
+        float k = v ? v->dpi / 96 : 1;
+        POINT p = { (LONG)((cover_shown.x + cover_shown.w + 12) * k), (LONG)(cover_shown.y * k) };
+        ClientToScreen(win, &p);
+        pictures_show(o, p);
+    }
+    break;
     case C_BACK: if (!twice) covers_open(NULL); break;
     case C_ADD: { char **p = NULL; int n = pick_paths(true, &p); for (int i = 0; i < n; i++) { library_add(p[i]); free(p[i]); } free(p); break; }
     case C_QUERY: set_query(""); break;

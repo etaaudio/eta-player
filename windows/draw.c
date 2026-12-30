@@ -824,6 +824,8 @@ picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h)
     return p;
 }
 void picture_free(picture *p) { if (p) drop(p); }
+bool picture_look(const uint8_t *file, size_t n, uint8_t px[24 * 24 * 4]) { int w, h; uint8_t *b = shrink(file, n, SMALL, &w, &h, px); free(b); return b; }
+void picture_fit(const picture *p, float *w, float *h) { float most = (float)(p->w > p->h ? p->w : p->h); *w = 0.5f * (float)p->w / most; *h = 0.5f * (float)p->h / most; }
 
 static picture *find(const char *song, double changed, bool large, bool row)
 {
@@ -1048,10 +1050,14 @@ void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom)
     ID2D1GradientStopCollection_Release(c);
 }
 /* In upright columns that end where the screen's own do: each is as high as the picture is there, so the edges are smooth, and none overlaps the next. */
-void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
+lean leaning_box(float x, float y, float size, float tilt, float w, float h)
+{
+    float cs = cosf(tilt), sn = sinf(tilt), deep = 0.45f, near_ = 1 / (1 - deep * w * sn), far_ = 1 / (1 + deep * w * sn);   /* the edge towards the middle is the far one */
+    return (lean){ x - w * cs * size * far_, x + w * cs * size * near_, y, 2 * h * size * far_, 2 * h * size * near_ };
+}
+static void lean_part(view *v, picture *p, float x, float y, float wide_, float tall, lean l, float down, float refl, float alpha)
 {
     ID2D1Bitmap *b = bitmap(v, p);
-    float side = (float)(p->w < p->h ? p->w : p->h), x = ((float)p->w - side) / 2, y = ((float)p->h - side) / 2;
     if (!b || l.right - l.left < 0.01f) return;
     float px = 96 / v->dpi, step = floorf(fmaxf(v->dpi / 96, 1)) * px;   /* one pixel; two on a 200% screen */
     bool flat = fabsf(l.hr - l.hl) < 0.01f;
@@ -1060,12 +1066,18 @@ void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
     for (float a = fmaxf(l.left, 0), z; a < l.right && a < v->w; a = z) {
         z = flat ? l.right : fminf((floorf(a / step + 0.01f) + 1) * step, l.right);
         float h = lean_height(l, (a + z) / 2), part = refl > 0 ? fminf(refl / h, 1) : 1, top = l.y - h / 2;
-        D2D1_RECT_F s = { x + side * lean_place(l, a), y + side * (1 - part), x + side * lean_place(l, z), y + side }, d = { a, top, z, top + h };
+        D2D1_RECT_F s = { x + wide_ * lean_place(l, a), y + tall * (1 - part), x + wide_ * lean_place(l, z), y + tall }, d = { a, top, z, top + h };
         if (refl > 0) { d.bottom = -(l.y + h / 2 + down); d.top = d.bottom - h * part; }
         ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
     }
     if (refl > 0) ID2D1RenderTarget_SetTransform(v->t, &one);
 }
+void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha)
+{
+    float side = (float)(p->w < p->h ? p->w : p->h);
+    lean_part(v, p, ((float)p->w - side) / 2, ((float)p->h - side) / 2, side, side, l, down, refl, alpha);
+}
+void draw_lean_whole(view *v, picture *p, lean l) { lean_part(v, p, 0, 0, (float)p->w, (float)p->h, l, 0, 0, 1); }
 enum { BLURRED = 160 };
 /* Direct2D's own blur needs a newer kind of target: pictures of it, made once for each window: the square, and it turned to the left and to the right as far as covers turn, as a whole:
  * most of them stand like that, and one piece is drawn much faster than column by column. The colour comes when it is drawn. */

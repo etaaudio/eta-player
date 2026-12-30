@@ -120,14 +120,18 @@ void cover_gone(const char *song, double changed);               /* its sample g
 bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it is: the sum of its file, or 0 for none; false: not read yet */
 picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h);   /* one that is no song's: for a thread. w, h: the file's own size; NULL: it can't be opened, or is too large */
 void picture_free(picture *p);
+bool picture_look(const uint8_t *file, size_t n, uint8_t px[24 * 24 * 4]);   /* shrunk, for eta_look; for a thread */
+void picture_fit(const picture *p, float *w, float *h);          /* half of its width and height, the larger one 0.5 */
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
+lean leaning_box(float x, float y, float size, float tilt, float w, float h);   /* its middle at x, y; tilt: how far it is turned; w, h: half of its width and height, for a size of 1 */
 void lean_fill(view *v, lean l, ink c);
 void lean_floor(view *v, lean l, float down, float h, ink top, ink bottom);   /* what is `down` below it and h high, from one colour to another */
 #define GLOW_ROOM 0.15f                                               /* on each side, for a square of 1 */
 void lean_glow(view *v, lean l, bool turned, ink c);                  /* a blurred square; l: with that room around it. turned: as far as covers turn, always the same */
 void draw_lean(view *v, picture *p, lean l, float down, float refl, float alpha);   /* refl above 0: that much of it upside down, `down` below it */
 bool on_hard_disk(const char *path);                             /* it reads files one at a time faster than several at once. false: an SSD, a network folder, or it doesn't say */
+void draw_lean_whole(view *v, picture *p, lean l);                    /* not cut to a square: for a lean of picture_fit */
 void covers_start(HWND tell_wnd, UINT msg);
 #endif

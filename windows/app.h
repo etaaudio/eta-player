@@ -80,6 +80,9 @@ void press_id(view *v, int id, int arg, bool twice); /* what a click there does:
 int  menu(HWND h, const wchar_t *const *items, const int *ids, int n);   /* at the mouse; 0: none. An item NULL: a line; ids negative: ticked, 0: can't be chosen, HEADING: names what follows */
 enum { HEADING = 9999 };
 
+/* ---- pictures.c ---- */
+void pictures_show(const album *a, POINT beside);    /* all of the album's, until the user closes them; beside: on the screen */
+
 /* ---- send.c: eta-send's status socket ---- */
 int ask(const char *cmd, char *out, size_t cap);
 int ask_within(int ms, const char *cmd, char *out, size_t cap);
@@ -188,6 +191,7 @@ extern bool editions;      /* all editions of an album are one */
 void covers_order(view *v, float x, float y, float right);   /* the switch for the order and the button for editions, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
 bool covers_beside(int id);                          /* empty space around the covers: a click there leaves the search */
+bool covers_only_twice(int id);                      /* a click there does nothing with the mouse, a double-click what the keyboard and screen readers do with one press */
 bool covers_twice(bool second);                      /* the mouse goes down: the second click of a double-click on a cover plays its album; true: it did */
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */

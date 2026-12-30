@@ -565,6 +565,22 @@ static void large_covers(void)
     check(begins() && OPEN && UNTIL(there(MAIN, L"Zebra, ")) && UNTIL(sharp()), "and after a start the cover is still sharp");
     MoveFileA("Away", "Music");
 }
+static void all_pictures(void)   /* of an open album: its cover, one in a folder of scans, which is there twice, and one inside the song */
+{
+    #define PANE_KEY(k) PostMessageW(FindWindowW(MENU, NULL), WM_KEYDOWN, k, 0)
+    song_in("Book", "Pages"); put("Music\\Book\\cover.png", BLUE, sizeof BLUE);
+    CreateDirectoryA("Music\\Book\\Scans", NULL); stripes("Music\\Book\\Scans\\back.png"); put("Music\\Book\\Scans\\front.png", BLUE, sizeof BLUE);
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    look_for(L"Pages"); UNTIL(albums(L" of 1")); KEY(VK_ESCAPE); KEY(VK_RETURN);
+    place(L"Cover: show", WM_LBUTTONDOWN, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5); Sleep(300);
+    check(!there(MENU, L"") && !there(MAIN, SLAB), "a click on the cover of an open album does nothing");
+    place(L"Cover: show", WM_LBUTTONDOWN, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5); place(L"Cover: show", WM_LBUTTONDBLCLK, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5);
+    check(UNTIL(there(MENU, L"cover.png, 1 of 3")), "a double-click shows all its pictures, the cover first, and one that is there twice once");
+    PANE_KEY(VK_RIGHT); check(UNTIL(there(MENU, L"back.png, 2 of 3")), "then those in a folder of scans");
+    PANE_KEY(VK_RIGHT); check(UNTIL(there(MENU, L"In \u201cPages.wav\u201d, 3 of 3")), "and the one inside the song");
+    PANE_KEY(VK_ESCAPE); check(UNTIL(!FindWindowW(MENU, NULL)) && !there(MAIN, SLAB), "Escape closes them, and the album stays open");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_ESCAPE);
+}
 static void many_files(void)   /* one that hangs holds up only itself: whoever opens it waits for as long as the test has this lock on it. Wine doesn't know such locks */
 {
     static OVERLAPPED o;
@@ -581,7 +597,7 @@ static void many_files(void)   /* one that hangs holds up only itself: whoever o
     check(UNTIL(total() == was + 2), "and that one once it can be read");
 }
 
-static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "many_files", many_files } };   /* each goes on from what the ones before left */
+static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "many_files", many_files } };   /* each goes on from what the ones before left */
 
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)

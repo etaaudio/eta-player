@@ -1051,7 +1051,7 @@ static void mouse(UINT msg, LPARAM lp)
         v->down_id = 0;
         ReleaseCapture();
         bool slides = was == P_SEEK || was == P_SCROLL;
-        if (click && id == was && arg == a && !slides && !(shut && covers_beside(id))) press_id(v, id, arg, twice);
+        if (click && id == was && arg == a && !slides && !(shut && covers_beside(id)) && (twice || !covers_only_twice(id))) press_id(v, id, arg, twice);
         redraw();
         break;
     }
