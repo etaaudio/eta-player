@@ -32,7 +32,7 @@ import Foundation
     }
 
     /// Fills the list when few songs are left. Asked twice, it does so once.
-    func more() { if let p, p.list.ahead < ETAList.few { ask(fresh: false) } }
+    func more() { if let p, p.list.unfinished || p.list.ahead < ETAList.few { ask(fresh: p.list.unfinished) } }
 
     private func ask(fresh: Bool, instead: Bool = false, again: Bool = false) {
         guard let p else { return }
@@ -56,7 +56,7 @@ import Foundation
             note = said + "."
         } else if !q.instead { note = nil }
         p.came()
-        if q.mood != mood, !q.instead { ask(fresh: true) }   // the shuffle was only for the start
+        if case .success = found, q.mood != mood, !q.instead { ask(fresh: true) }   // the shuffle was only for the start
     }
 
     // MARK: looking for them. Slow

@@ -65,9 +65,10 @@ import SwiftUI
         return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (hours.contains($1.start) ? $1.seconds : 0) })
     }
 
+    var speaks: Bool { !paused && !(plays.isEmpty && choices.isEmpty) }
     /// For the cards of Mix. Nil: the log is paused or empty.
     var entries: (plays: [Insights.Play], ends: [Insights.End])? {
-        paused || plays.isEmpty && choices.isEmpty ? nil : (plays.map { .init(key: $0.key, title: $0.title, artist: $0.artist, album: $0.album, start: $0.start, seconds: $0.seconds) }, choices.map { .init(time: $0.time, heard: $0.choice == .heard) })
+        !speaks ? nil : (plays.map { .init(key: $0.key, title: $0.title, artist: $0.artist, album: $0.album, start: $0.start, seconds: $0.seconds) }, choices.map { .init(time: $0.time, heard: $0.choice == .heard) })
     }
 
     private func count(_ p: Play) { times[p.key] = ((times[p.key]?.plays ?? 0) + 1, p.start) }

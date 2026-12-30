@@ -126,7 +126,7 @@ struct MixPage: View {
     /// Nothing while there is no log to go by.
     @ViewBuilder private func played(_ t: Track) -> some View {
         if let n = log.played(t) { Text("\(n.plays) play\(n.plays == 1 ? "" : "s"), \(Self.day(n.last))").monospacedDigit() }
-        else if log.entries != nil { Text("No plays yet").foregroundStyle(.tertiary) }
+        else if log.speaks { Text("No plays yet").foregroundStyle(.tertiary) }
     }
     static func day(_ d: Date, _ now: Date = .now) -> String {
         let c = Calendar.current
