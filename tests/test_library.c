@@ -376,6 +376,17 @@ static void test_editions(void)
     printf("ok   library: editions of an album are one, each by name, or each by itself\n");
 }
 
+/* A song that plays and isn't listed itself: 1 if the one that stands for it has its title and length, 0 if not, -1 without one. */
+static int plays(const shelf *s, const char *dir, const char *title, sound f, const char *artist, double seconds)
+{
+    char path[200];
+    snprintf(path, sizeof path, "/m/%s/9", dir);
+    song *t = song_new(path, 0, &(tags){ .title = (char *)title, .artist = (char *)artist, .seconds = seconds, .f = f }, false);
+    int j = -1, i = shelf_song(s, t, &j);
+    bool is = i >= 0 && j >= 0 && j < s->a[i].n && !strcmp(s->a[i].songs[j]->title, title) && fabs(s->a[i].songs[j]->seconds - seconds) <= 2;
+    song_drop(t);
+    return i < 0 ? -1 : is ? 1 : 0;
+}
 static void test_singles(void)
 {
 #define BELLS { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", CD, "Volt/Amp", .cover = 1 }
@@ -400,6 +411,10 @@ static void test_singles(void)
     shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", CD, 2)); assert(s->n == 1 && s->a->n == 2 && in(s, "/m/Unsorted/Missing tags/x\n") == s->a); shelf_free(s);   /* an album has it: it stands behind that one */
     s = ONE(NULL, BELLS, STRAY("Volt/Amp", CD, 2)); assert(s->n == 1 && s->a->n == 2); shelf_free(s);
+    s = ONE(NULL, { "VoltAmp/Back", "Back", "Tin Bells|Back by Dusk", HI, "Volt/Amp", .cover = 1 }, STRAY("", CD, 1)); assert(s->n == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 202) == 1);   /* while it plays, its album is the open one: also with a better format, and without an artist tag */
+    assert(plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "Cover Band", 202) == -1 && plays(s, "Unsorted/Missing tags/x", "Back by Dusk", CD, "", 260) == -1); shelf_free(s);
+    s = ONE(NULL, BELLS, { "Tern/Low", "Low", "Glass Pier|Ferry", CD, "Tern", .cover = 2, .longer = 20 }, { "Unsorted/Mixes/F04", "", "Back by Dusk", CD, "Volt/Amp", .longer = 1 }, { "Unsorted/Mixes/F04", "", "Ferry", CD, "Tern", .from = 2, .longer = 20 });   /* two of one folder, each behind an album of its own */
+    assert(s->n == 2 && plays(s, "Unsorted/Mixes/F04", "Back by Dusk", CD, "Volt/Amp", 202) == 1 && plays(s, "Unsorted/Mixes/F04", "Ferry", CD, "Tern", 222) == 1); shelf_free(s);
     s = ONE(NULL, BELLS, STRAY("", HI, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);            /* a better copy */
     s = ONE(NULL, BELLS, STRAY("", CD, 60)); assert(s->n == 2 && in(s, S)); shelf_free(s);           /* another recording */
     s = ONE(NULL, BELLS, STRAY("Cover Band", CD, 1)); assert(s->n == 2 && in(s, S)); shelf_free(s);  /* another artist's */

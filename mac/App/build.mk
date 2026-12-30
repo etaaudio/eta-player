@@ -20,6 +20,7 @@ LIBCORE := ../eta-library/LibraryCore
 # "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
 TIDY := App/Tidy.swift App/CoverCopy.swift App/ArtPicker.swift App/AlbumInside.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift App/OddNumbers.swift
+WHOLE = $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/MixPage.swift App/MixCards.swift $(RADIO) $(RADIOVIEW)   # the whole app, in Swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
 # This Mac's own outputs: Output.c with eta-send's player and etad's decoder. player.c gets OutputFiles.c's names for its decoder; the system calls only
 # Linux has are in a branch that never runs here (the files are the user's own), so any number does.
@@ -71,15 +72,15 @@ $(OUT)/output.a: App/Output.c $(OUTSRC) $(OUTPLAYER) $(wildcard App/*.h ../windo
 
 $(OUT)/eta-player: $(TIDY) App/cd.h App/steps.h $(OUT)/cd.o $(OUT)/art_query.o App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Bridge.h App/Output.h $(OUT)/output.a App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/MixPage.swift App/MixCards.swift $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o App/Info.plist App/ETAPlayer.icns App/Assets.car
 	@mkdir -p $(OUT)
-	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/MixPage.swift App/MixCards.swift $(RADIO) $(RADIOVIEW) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
+	swiftc -O -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(WHOLE) $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio $(LINK) -o $@
 
 
 # The whole app compiles: checked without making it, which ETA does for its installer.
 check:
-	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/MixPage.swift App/MixCards.swift $(RADIO) $(RADIOVIEW)
+	swiftc -typecheck -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(WHOLE)
 
 # Which release "Check for update" offers, on answers like GitHub's (nothing is asked over the network).
-test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
+test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o
 	@mkdir -p $(OUT)
 	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -framework Security -o $(OUT)/mac_output_test
 	$(OUT)/mac_output_test
@@ -117,6 +118,9 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a
 	{ sed '/^\/\/ MARK: - How it looks/,$$d' App/OddNumbers.swift; cat ../tests/odd_numbers_test.swift; } > $(OUT)/odd_numbers_test.swift
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(filter-out %/CoverFlow.swift %/Covers.swift %/SearchBubble.swift,$(LIBRARY)) App/Cover.swift App/CoverHue.swift $(OUT)/LibraryCore.o $(OUT)/odd_numbers_test.swift -o $(OUT)/odd_numbers_test
 	$(OUT)/odd_numbers_test
+	{ sed 's/^@main enum Start/enum Start/' App/ETAPlayer.swift; cat ../tests/window_test.swift; } > $(OUT)/window_test.swift
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header App/Bridge.h $(filter-out App/ETAPlayer.swift,$(WHOLE)) $(OUT)/window_test.swift $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(OUT)/art_query.o -framework AudioToolbox -framework CoreAudio -o $(OUT)/window_test
+	CFFIXED_USER_HOME=$$(mktemp -d) $(OUT)/window_test
 
 ADDONS ?= $(HOME)/Library/Application Support/ETA/Add-ons
 addon:

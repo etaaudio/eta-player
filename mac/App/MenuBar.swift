@@ -130,7 +130,7 @@ struct MenuBarPanel: View {
     @AppStorage("albumArt") private var art = true
 
     var body: some View {
-        let t = p.starting ?? p.shown, next = p.upNext(3), plays = p.player != nil && !p.paused
+        let t = p.starting ?? p.shown, next = p.upNext(3), plays = p.plays
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 if art { CoverView(url: t?.url, side: 56) }
