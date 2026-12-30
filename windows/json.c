@@ -109,7 +109,7 @@ char *jquote(const char *text)
     for (const uint8_t *s = (const uint8_t *)text; *s;) {
         int n = utf8_len(s);
         if (!n) { memcpy(o, "\xEF\xBF\xBD", 3); o += 3; s++; continue; }
-        if (*s < 0x20) o += sprintf(o, "\\u%04x", *s);
+        if (*s < 0x20) o += snprintf(o, 7, "\\u%04x", *s);   /* a Mac refuses sprintf */
         else { if (*s == '"' || *s == '\\') *o++ = '\\'; memcpy(o, s, (size_t)n); o += n; }
         s += n;
     }

@@ -5,6 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 OUT=${TMPDIR:-/tmp}/eta-player-tests; mkdir -p "$OUT"
 C="${CC:-cc} -Wall -Wextra -Werror -fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all -g"
+# The Mac reads the same files when ETA is built, and its compiler refuses sprintf: so does this one.
+if [ "$(uname)" != Darwin ]; then echo 'extern int sprintf(char *, const char *, ...) __attribute__((deprecated("a Mac refuses it: snprintf")));' > "$OUT/as_a_mac.h"; C="$C -include $OUT/as_a_mac.h"; fi
 $C -std=c11 tests/test_modes.c -o "$OUT/test_modes" -lm
 echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
