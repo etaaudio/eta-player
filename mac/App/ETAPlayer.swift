@@ -282,7 +282,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     /// A socket command; shows the error if it fails.
     func run(_ cmd: String) { if !radio(cmd) { _ = sent(cmd) } }
-    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
+    func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
             let r = cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd)
