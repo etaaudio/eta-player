@@ -102,8 +102,9 @@ static inline int drops_recent(const dropouts *d, double now) { return !d->any ?
 
 /* eta-send's queue came to its end, and wasn't stopped: the last status was near the end of a song. Of any song, for eta-send passes over those it can't open and says nothing of the last ones. */
 static inline bool queue_over(bool was_playing, int index, double at, double lasts) { return was_playing && index >= 0 && lasts > 0 && at > lasts - 3; }
-/* The last song goes on where it was. eta-send says 0 until it has gone to the place it was sent to, so within a song a 0 says nothing. */
-static inline double place_keep(bool same, double at, double says) { return same && says <= 0 ? at : says; }
+/* The last song goes on where it was. eta-send says 0 until it has gone to the place it was sent to: while it is `going` there, a 0 says nothing. */
+static inline double place_keep(bool same, bool going, double at, double says) { return same && going && says <= 0 ? at : says; }
+static inline bool place_going(bool same, bool going, double says) { return same && going && says <= 0; }
 /* Another song is saved at once, its place every 5 s: the PC may go off at any time. */
 static inline bool place_due(bool same, double at, double saved) { return !same || fabs(at - saved) >= 5; }
 /* Where the song starts. lasts 0: not known yet. Not behind its end: another file may have its name by now. */

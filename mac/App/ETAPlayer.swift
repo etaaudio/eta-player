@@ -138,6 +138,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     struct Place: Codable, Equatable { var path: String, at: Double }
     private(set) var place: Place?   // where the last file is or was, also before a restart: it goes on there. One for all songs, not one each. A station leaves it alone, so that the song goes on after the radio
     private var saved: Place?
+    private var going = false   // it was sent to its place, and no status since says that it is there
     private var wanted: String?   // Play was pressed for a song of the saved playlist that isn't read yet, for as long as `opening` is `asked`
     var picked = false            // unless another row was selected since a song was started
     private(set) var rests = false   // it is a station that was paused, not stopped: the media keys are still its
@@ -198,7 +199,14 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private func mark(_ t: Track) {
         guard t.station == nil, let pl = player, pl["state"] as? String != "loading" else { return }
         let at = pl["position_s"] as? Double ?? 0
-        if at > 0 || place?.path != t.url.path { place = Place(path: t.url.path, at: at) }   // 0 in the same song: etad says so until it has gone to the place it was sent to
+        let same = place?.path == t.url.path
+        if at > 0 || !same || !going { place = Place(path: t.url.path, at: at) }   // etad says 0 until it has gone to the place it was sent to
+        if at > 0 || !same { going = false }
+    }
+    /// Previous and a jump: the place is there at once. Stop may come before a status says so.
+    private func went(_ cmd: String) {
+        guard let t = playing, t.url.path == place?.path, let to = cmd == "play prev" ? 0 : cmd.hasPrefix("play seek ") ? Double(cmd.dropFirst(10)) : nil else { return }
+        place?.at = to; going = to > 0
     }
     /// Not every second: a playlist of thousands of paths is saved with it.
     private func keepPlace() {
@@ -281,7 +289,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     }
 
     /// A socket command; shows the error if it fails.
-    func run(_ cmd: String) { if !radio(cmd) { _ = sent(cmd) } }
+    func run(_ cmd: String) { if !radio(cmd) { went(cmd); _ = sent(cmd) } }
     private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
@@ -374,8 +382,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
         let songs = rows.map { tracks[$0] }, at = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
-        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
-        asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
+        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl }; going = at > 0 }   // until then the old song plays, from the old queue
+        asked += 1; starting = tracks[row]; stopped = nil; picked = false; going = at > 0; hush()
         let mine = asked, send = send, ask = ask, here = here, moving = moving
         Task.detached {
             await moving?.value

@@ -214,7 +214,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
         // Quick clicks while the service or the NAS is slow: the last one counts. The service here is one with a state.
         final class Slow: @unchecked Sendable {
-            let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false, refuseSeek = false, pos = 0.0, state = "playing", link = "STREAMING"   // link: to the receiver
+            let l = NSLock(); var log: [String] = [], at = -1, sending = 0.0, stops: [Double] = [], fails = false, refuseSeek = false, late = false, pos = 0.0, state = "playing", link = "STREAMING"   // link: to the receiver; late: it says 0 until it is where it was sent to
             func ask(_ c: String) -> [String: Any] {
                 if c == "play stop" { let d = l.withLock { stops.isEmpty ? 0 : stops.removeFirst() }; usleep(UInt32(d * 1e6)); l.withLock { log.append("stop"); at = -1 } }
                 else if c.hasPrefix("play ") {
@@ -223,7 +223,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
                         if c == "play resume" { state = "playing" }
                         if c.hasPrefix("play seek ") {
                             if refuseSeek { return true }
-                            pos = Double(c.dropFirst(10)) ?? -1
+                            if !late { pos = Double(c.dropFirst(10)) ?? -1 }
                         }
                         return false
                     }
@@ -258,14 +258,22 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
 
         // A song goes on where it was, whatever stopped it.
         do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.stop()
-            check(p.shown.map { p.startsAt($0) } == 42, "its place shows after Stop"); p.playPause(selected: nil); try await pause(0.3)
+            check(p.shown.map { p.startsAt($0) } == 42, "its place shows after Stop"); s.late = true; p.playPause(selected: nil); try await pause(0.3)
             check(s.log == ["start 2", "stop", "start 2", "seek 42.0"], "Play goes on there: \(s.log)")
-            await hears(p, s, 0); check(p.startsAt(p.tracks[2]) == 42, "not yet there, the service says 0: that is no place")
+            await hears(p, s, 0); check(p.startsAt(p.tracks[2]) == 42, "not yet there, the service says 0: that is no place"); s.late = false
             s.at = 1; await hears(p, s, 0, "loading"); check(p.startsAt(p.tracks[2]) == 42, "nor has the next song one while it loads")
             s.at = 2; await hears(p, s, 60); check(abs(Player().startsAt(p.tracks[2]) - 60) < 5, "without a Stop, as after a crash, it is a few seconds off at most")
             s.log = []; p.playTo(nil); p.playPause(selected: nil); try await pause(0.3); check(s.log == ["stop", "start 2", "seek 60.0"], "Play To another output: it goes on there: \(s.log)")
             p.stop(); try await pause(0.2); s.log = []; s.sending = 0.4; p.playPause(selected: nil); try await pause(0.2); p.stop(); try await pause(0.8)
             check(s.log == ["start 2", "seek 60.0", "stop"] && !p.busy && s.at == -1, "Stop while it is handed over comes after the jump: \(s.log)") }
+        // Back to its start is a place too, also when Stop comes before the music is heard there.
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.run("play prev"); p.stop(); try await pause(0.3)
+            check(p.startsAt(p.tracks[2]) == 0 && Player().startsAt(p.tracks[2]) == 0, "Previous, then Stop at once: it is at its start"); s.log = []; p.playPause(selected: nil); try await pause(0.3)
+            check(s.log == ["start 2"], "and Play starts it there: \(s.log)")
+            await hears(p, s, 42); p.run("play seek 0.0"); p.stop(); try await pause(0.3); check(p.startsAt(p.tracks[2]) == 0, "so is the line, pulled to its start")
+            p.playPause(selected: nil); try await pause(0.3); await hears(p, s, 42); await hears(p, s, 0); p.stop(); try await pause(0.3); check(p.startsAt(p.tracks[2]) == 0, "and a 0 of the service, once it was heard further on")
+            p.playPause(selected: nil); try await pause(0.3); await hears(p, s, 42); p.run("play seek 70.0"); p.stop(); try await pause(0.3); check(p.startsAt(p.tracks[2]) == 70, "a jump forward counts at once, too")
+            s.late = true; p.playPause(selected: nil); try await pause(0.3); await hears(p, s, 0); p.stop(); try await pause(0.3); check(p.startsAt(p.tracks[2]) == 70, "but not the 0 from before it got there") }
         do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.play(row: 1); try await pause(0.3); p.stop(); p.playPause(selected: nil); try await pause(0.3)
             check(s.log == ["start 2", "start 1", "stop", "start 1"], "another song starts at its start, and doesn't get the place of the one before: \(s.log)")
             await hears(p, s, 50); s.at = -1; await p.poll()?.value; p.playPause(selected: nil); try await pause(0.3)

@@ -76,7 +76,7 @@ void small_press(int id)
         break;
     }
     case S_CLOSE: case S_BACK: PostMessageW(small_win, WM_CLOSE, 0, 0); break;
-    case S_PREV: run("play prev"); break;
+    case S_PREV: previous(); break;
     case S_PLAY: play_pause(); break;
     case S_NEXT: run("play next"); break;
     case S_STOP: stop_music(); break;

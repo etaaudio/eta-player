@@ -353,6 +353,16 @@ static void last_song(void)
     from = nheard;
     key(VK_SPACE);
     check(UNTIL(goes_on(from)), "and Play goes on there");
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
+    from = nheard;
+    press(MAIN, L"Previous"); UNTIL(asked(from, "play prev"));   /* the service still says 1.5 s when Stop comes: that is of before */
+    press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "Previous, then Stop at once: it is at its start");
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files 2\t")); Sleep(300);
+    check(asked(from, "play files 2\t") && !asked(from, "play seek"), "and Play starts it there");
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing")); press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "played on, it has a place again");
     static char half[44 + 176400];
     FILE *f = fopen("Music\\Song 3.wav", "rb");
     if (f) { fread(half, 1, 44, f); fclose(f); }

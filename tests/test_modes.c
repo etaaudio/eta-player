@@ -69,7 +69,9 @@ int main(void)
     assert(want_next(&w, 50000, 1000, -1, 1, t, sizeof t) && !want_next(&w, 50000, 1000, -1, 2, t, sizeof t) && want_on(&w, 8) && !want_on(&w, 8.1));   /* its buffer got lost, and no other status comes */
     switches();
     assert(queue_over(true, 11, 200, 202) && queue_over(true, 10, 200, 202) && !queue_over(true, 11, 90, 202) && !queue_over(false, 11, 202, 202) && !queue_over(true, -1, 0, 0));   /* 10: the last song can't be opened */
-    assert(place_keep(true, 90, 0) == 90 && place_keep(true, 90, 91) == 91 && place_keep(true, 90, 3) == 3 && place_keep(false, 90, 0) == 0);   /* 0 until the seek is carried out; and the user went back in it */
+    assert(place_keep(true, true, 90, 0) == 90 && place_keep(true, true, 90, 91) == 91 && place_keep(true, true, 90, 3) == 3 && place_keep(false, true, 90, 0) == 0);   /* 0 until the seek is carried out; and the user went back in it */
+    assert(place_keep(true, false, 90, 0) == 0 && place_keep(true, false, 90, 91) == 91);   /* it was there already: Previous, or the line pulled to the start */
+    assert(place_going(true, true, 0) && !place_going(true, true, 90) && !place_going(false, true, 0) && !place_going(true, false, 0));
     assert(!place_due(true, 94.9, 90) && place_due(true, 95, 90) && place_due(true, 3, 90) && place_due(false, 90, 90));
     assert(place_start(90, 200) == 90 && place_start(90, 0) == 90 && place_start(200, 200) == 0 && place_start(201, 200) == 0 && place_start(0, 200) == 0);
     skip sk = { 0 };

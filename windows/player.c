@@ -33,7 +33,7 @@ static int stopped_row = -1;   /* the song that was stopped: Play starts it agai
 static double stopped_at = -9, stop_until;
 static bool awaited;   /* a song was asked for, and no status since says what became of it */
 static bool ours, heard;   /* what plays is from `queue`; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
-static struct { char *path; double at, saved; } place;   /* the last song that played, how far it was, and how far on the disk: Play goes on there */
+static struct { char *path; double at, saved; bool going; } place;   /* the last song that played, how far it was, and how far on the disk: Play goes on there. going: it was sent there, and no status since says that it is there */
 static int loading;
 static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
@@ -244,9 +244,16 @@ static void keep_place(const char *path, double at_)
 {
     bool same = place.path && !strcmp(place.path, path);
     if (!same) { free(place.path); place.path = _strdup(path); }
-    place.at = place_keep(same, place.at, at_);
+    place.at = place_keep(same, place.going, place.at, at_);
+    place.going = place_going(same, place.going, at_);
     if (place_due(same, place.at, place.saved)) save_place();
 }
+static void went(double to)   /* Previous and a jump: the place is there at once. Stop may come before a status says so */
+{
+    if (!playing || now_row < 0 || !place.path || strcmp(tracks[now_row]->path, place.path)) return;
+    place.at = to; place.going = to > 0;
+}
+void previous(void) { went(0); run("play prev"); }
 static void on_player(const char *j);
 static void list_changed(void) { if (!playing && !awaited) on_player(NULL); redraw(); }   /* the last song, which shows while nothing plays, may have come or gone, or have its name and length now */
 void add_songs(song *const *s, int n)
@@ -296,7 +303,9 @@ void play_row(int row)
     nqueue = n;
     awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
-    play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
+    double from = place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0;
+    place.going = from > 0;
+    play_files(p, n, start, from);
 }
 static void near_queue(int at_)   /* what plays and what comes next: their keys are heard while music plays */
 {
@@ -525,7 +534,7 @@ void seek_line(view *v, box b, int id)
     round_box(v, at(b.x, b.y + (b.h - h) / 2, b.w, h), 3, fg(0.2f));
     round_box(v, at(b.x, b.y + (b.h - h) / 2, b.w * k, h), 3, fg(0.75f));
 }
-static void seek(double to) { held = to; held_until = now_s() + 1; run("play seek %.1f", to); redraw(); }   /* held: until the new position arrives */
+static void seek(double to) { went(to); held = to; held_until = now_s() + 1; run("play seek %.1f", to); redraw(); }   /* held: until the new position arrives */
 void seek_free(void) { holding = false; held = -1; redraw(); }
 void seek_drag(int phase, box b, float x)
 {
@@ -934,7 +943,7 @@ void press_id(view *v, int id, int arg, bool again)
         break;
     case P_MORE: more(); break;
     case P_PILL: panel_show(true); break;
-    case P_PREV: run("play prev"); break;
+    case P_PREV: previous(); break;
     case P_PLAY: case P_TOP_PLAY: play_pause(); break;
     case P_NEXT: run("play next"); break;
     case P_STOP: stop_music(); break;
@@ -1235,7 +1244,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_NETS: if (pane_open()) free((char *)lp); else panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
-        if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
+        if (wp == 6) run("play next"); else if (wp == 7) previous(); else if (wp == 2) stop_music();
         else if (wp == 0 && paused) run("play resume"); else if (wp == 1 && !paused) run("play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
