@@ -1,6 +1,6 @@
 // The listening log: which songs were played on this Mac, when and for how long. It stays on this Mac, in one file. SPDX-License-Identifier: MIT
 //
-// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared`: `stats(for:)` has the song's plays and today's time, `top(_:)` the songs played most.
+// More has its Pause and Clear. What the menu bar shows comes from `ListeningLog.shared`: `stats(for:)` has the song's plays and today's time, `top(_:)` the songs played most. Mix has `played(_:)`, and `entries` for its cards.
 import AppKit
 import Combine
 import SwiftUI
@@ -25,6 +25,12 @@ import SwiftUI
         let today: TimeInterval   // seconds, of all songs
     }
 
+    /// What became of one of ETA's choices: a line of the file, too. A version that doesn't know it passes over it.
+    struct Choice: Codable, Equatable {
+        enum End: String, Codable { case heard, skipped }
+        var choice: End, path, title, artist, album: String, mood: Mood, time: Date, seconds: Double?   // seconds: of one that was skipped, how much was heard
+    }
+
     struct Top: Equatable { let title, artist: String, plays: Int, seconds: TimeInterval }
 
     /// The song that plays or played last. It is in `plays`, as the last one, once enough of it was heard.
@@ -37,13 +43,18 @@ import SwiftUI
     static let shared = ListeningLog(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/ETA Player/listening.jsonl"))
     @Published private(set) var paused: Bool
     private(set) var plays: [Play]
+    private(set) var choices: [Choice]
+    private var times: [String: (plays: Int, last: Date)] = [:]   // of each song, by its key: a list asks for many
+    private(set) var changes = 0   // of what the cards show, but for the seconds of the song that plays
     private var now: Now?
     private let file: URL, settings: UserDefaults
     private var follow: AnyCancellable?
 
     // ponytail: all plays are read at the start and stay in memory, about 250 bytes each. Add up old years if that gets slow
     init(_ file: URL, settings: UserDefaults = .standard) {
-        (self.file, self.settings, paused, plays) = (file, settings, settings.bool(forKey: "listeningLogPaused"), Self.read(file))
+        (self.file, self.settings, paused) = (file, settings, settings.bool(forKey: "listeningLogPaused"))
+        (plays, choices) = Self.read(file)
+        for p in plays { count(p) }
         now = plays.last.map { Now(play: $0, at: .infinity, counts: true, saved: $0.seconds) }   // the player goes on with its last song after a restart, and that is no new play
     }
 
@@ -54,6 +65,29 @@ import SwiftUI
         let key = song.map(Play.key), hours = today.start ..< today.end   // the interval's own contains() takes the next midnight, too
         return Stats(plays: plays.count { $0.key == key }, today: plays.reduce(0) { $0 + (hours.contains($1.start) ? $1.seconds : 0) })
     }
+
+    var speaks: Bool { !paused && !(plays.isEmpty && choices.isEmpty) }
+    /// For the cards of Mix. Nil: the log is paused or empty.
+    var entries: (plays: [Insights.Play], ends: [Insights.End])? {
+        !speaks ? nil : (plays.map { .init(key: $0.key, title: $0.title, artist: $0.artist, album: $0.album, start: $0.start, seconds: $0.seconds) }, choices.map { .init(time: $0.time, heard: $0.choice == .heard) })
+    }
+
+    private func count(_ p: Play) { times[p.key] = ((times[p.key]?.plays ?? 0) + 1, p.start) }
+
+    /// How often a song was played, and when last. Nil: the log is paused, or doesn't have it.
+    func played(_ t: Track) -> (plays: Int, last: Date)? { paused ? nil : times[Play.key(t)] }
+
+    /// One of ETA's choices was heard to its end, or skipped.
+    func chose(_ h: Outcome, _ row: ETAList.Row, time: Date = .now) {
+        guard !paused, let mood = row.mood else { return }
+        var part: Double?
+        if case .skip(let s) = h.kind { part = s }
+        let t = row.track, c = Choice(choice: part == nil ? .heard : .skipped, path: h.path, title: t.title, artist: t.artist, album: t.album, mood: mood, time: time, seconds: part)
+        choices.append(c); add(c)
+        changes += 1; objectWillChange.send()
+    }
+    /// What ETA learns from after a restart.
+    var learnt: [Outcome] { choices.suffix(100).map { Outcome(path: $0.path, kind: $0.choice == .heard ? .listen : .skip(played: $0.seconds ?? 0)) } }
 
     /// The songs played most since the log began, each with the title and artist of its latest play. Of two with as many plays the one heard longer comes first, then it goes by title and artist. None while the log is paused.
     func top(_ most: Int) -> [Top] {
@@ -74,7 +108,8 @@ import SwiftUI
     /// Deletes what is recorded. False: the file couldn't be deleted, and nothing was cleared.
     func clear() -> Bool {
         do { try FileManager.default.removeItem(at: file) } catch CocoaError.fileNoSuchFile {} catch { return false }
-        (plays, now) = ([], nil)
+        (plays, choices, times, now) = ([], [], [:], nil)
+        changes += 1; objectWillChange.send()
         return true
     }
 
@@ -104,7 +139,7 @@ import SwiftUI
         }
         guard let n = now else { return }
         if n.counts { plays[plays.count - 1] = n.play }
-        else if n.play.seconds >= (long > 0 ? min(30, long / 2) : 30) { plays.append(n.play); now?.counts = true; save() }
+        else if n.play.seconds >= (long > 0 ? min(30, long / 2) : 30) { plays.append(n.play); count(n.play); now?.counts = true; save(); changes += 1; objectWillChange.send() }
     }
 
     /// Not another song, one that began again, or one left on another day.
@@ -117,23 +152,27 @@ import SwiftUI
     /// Adds a line. A play that went on after it was saved has several, and the last one counts.
     private func save() {
         guard let n = now, n.counts, n.play.seconds != n.saved else { return }
+        if add(n.play) { now?.saved = n.play.seconds }
+    }
+
+    @discardableResult private func add(_ line: some Encodable) -> Bool {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             let coder = JSONEncoder()
             coder.dateEncodingStrategy = .iso8601
-            try FileHandle(fileDescriptor: fd, closeOnDealloc: true).write(contentsOf: Data("\n".utf8) + coder.encode(n.play))   // the line's end comes first: a line that was cut off spoils no other
-            now?.saved = n.play.seconds
-        } catch { NSLog("ETA Player: the listening log can't be written (%@)", "\((error as NSError).domain) \((error as NSError).code)") }
+            try FileHandle(fileDescriptor: fd, closeOnDealloc: true).write(contentsOf: Data("\n".utf8) + coder.encode(line))   // the line's end comes first: a line that was cut off spoils no other
+            return true
+        } catch { NSLog("ETA Player: the listening log can't be written (%@)", "\((error as NSError).domain) \((error as NSError).code)"); return false }
     }
 
-    private static func read(_ file: URL) -> [Play] {
+    private static func read(_ file: URL) -> (plays: [Play], choices: [Choice]) {
         let coder = JSONDecoder()
         coder.dateDecodingStrategy = .iso8601
-        return ((try? Data(contentsOf: file)) ?? Data()).split(separator: UInt8(ascii: "\n")).reduce(into: []) { all, line in
-            guard let p = try? coder.decode(Play.self, from: line) else { return }
-            if let l = all.last, l.key == p.key, l.start == p.start { all[all.count - 1] = p } else { all.append(p) }
+        return ((try? Data(contentsOf: file)) ?? Data()).split(separator: UInt8(ascii: "\n")).reduce(into: ([], [])) { all, line in
+            guard let p = try? coder.decode(Play.self, from: line) else { if let c = try? coder.decode(Choice.self, from: line) { all.choices.append(c) }; return }
+            if let l = all.plays.last, l.key == p.key, l.start == p.start { all.plays[all.plays.count - 1] = p } else { all.plays.append(p) }
         }
     }
 }

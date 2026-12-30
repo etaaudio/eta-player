@@ -11,7 +11,8 @@
 - **A row of covers.** Sort it by color, tempo, key, genre, format, artist or decade, and drag the bubble along the glass bar to move through it.
 - **A search that forgives typos.** It finds songs, artists and albums, and also `year:1970-1979` or `format:dsd`. Type `color:` for the color wheel.
 - **One album for all its editions** on the Mac. Remasters and deluxe editions share a cover, each under its own heading.
-- **Internet radio** on the Mac: double-click Playlist for your stations and a search for more.
+- **Mix** on the Mac: ETA picks songs from your library that go together, calm, balanced or energetic, and learns when you press Next. Cards show your own numbers, such as days in a row and top artists. Windows has a playlist you make yourself.
+- **Internet radio** on the Mac: double-click Mix for your stations and a search for more.
 
 ![The search with the color wheel on blue, and the blue covers listed below it](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-search.png)
 
@@ -22,7 +23,7 @@
 - **Four play modes** for a receiver. Quick is for video, Everyday for most music, Smooth for weak Wi-Fi, and Stored sends whole songs ahead.
 - **DSP, only if you want it.** The sine wave at the top opens one window with Crossfeed for headphones, Dither and how DSD is played. For a DAC on this computer it also has Volume and Sample Rate. A double-click on the sine wave turns the sound modes on or off.
 
-![The playlist with Red Clay Radio, and the receiver panel beside it: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
+![The song list with Red Clay Radio, in an earlier version, and the receiver panel beside it: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
 
 The Mac and the Windows app differ in places: [FEATURES.md](FEATURES.md) lists what each can do. The pictures show the Mac app, and the music in them is made up.
 
