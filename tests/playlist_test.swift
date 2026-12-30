@@ -221,6 +221,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
                     let refuse = l.withLock { () -> Bool in
                         log.append(String(c.dropFirst(5)))
                         if c == "play resume" { state = "playing" }
+                        if c == "play pause" || c == "play toggle" && state == "playing" { state = "paused" } else if c == "play toggle" { state = "playing" }
                         if c.hasPrefix("play seek ") {
                             if refuseSeek { return true }
                             pos = Double(c.dropFirst(10)) ?? -1
@@ -291,6 +292,41 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             p.playPause(selected: nil); try await pause(0.3)
             check(s.log.contains("start 2") && s.at == 2 && p.busy, "if the place can't be found, the song still starts: \(s.log)") }
         do { let (p, s) = try await clicked(); p.watched = false; p.play(row: 1); try await pause(0.5); check(p.player != nil && s.at == 1, "a song that starts with the window hidden is noticed") }
+
+        // Pause while a song is on its way: the last press counts, whenever it comes.
+        func comes(_ p: Player, _ s: Slow, _ row: Int, _ state: String, _ what: String) async throws {
+            try await pause(0.9)
+            check(s.at == row && s.state == state && p.starting == nil && p.paused == (state == "paused") && p.playing?.id == p.tracks[row].id && p.message == nil, "\(what): \(s.log) \(s.state) \(p.message ?? "")")
+        }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil)
+            try await comes(p, s, 2, "paused", "Pause while the first song loads: it waits at its start"); check(s.pos == 0, "at its start")
+            p.playPause(selected: nil); try await comes(p, s, 2, "playing", "until Play") }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil); p.playPause(selected: nil)
+            try await comes(p, s, 2, "playing", "Pause, then Play before it has loaded: it plays") }
+        do { let (p, s) = try await clicked(); p.play(row: 2); try await pause(0.3); await hears(p, s, 42); p.stop(); try await pause(0.2); s.sending = 0.4
+            p.playPause(selected: nil); try await pause(0.1); p.run("play pause"); try await comes(p, s, 2, "paused", "a media key or the phone pauses it too"); check(s.pos == 42, "and it waits at its place: \(s.pos)") }
+        for (first, second) in [(0.0, 0.1), (0.1, 0.1), (0.1, 0.6), (0.6, 0.1)] { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2)
+            try await pause(first); p.run("play pause"); try await pause(second); p.run("play pause"); try await comes(p, s, 2, "paused", "Pause twice is Pause, after \(first) and \(second) s more") }
+        do { let (p, s) = try await clicked(); p.play(row: 1); try await pause(0.3); p.moving = Task { _ = try? await pause(0.4) }; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil)
+            try await comes(p, s, 2, "paused", "Pause while an old song still plays is for the new one"); check(s.log.starts(with: ["start 1", "pause", "start 2"]), "and the old one is silent before that: \(s.log)") }
+        do { let (p, s) = try await clicked(); p.play(row: 1); try await pause(0.3); p.moving = Task { _ = try? await pause(0.4) }; p.play(row: 2); try await pause(0.1); p.playPause(selected: nil); p.playPause(selected: nil)
+            try await comes(p, s, 2, "playing", "and Play again lets the new one play") }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.run("play pause"); p.play(row: 2); try await comes(p, s, 2, "playing", "a click on the paused song is Play") }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.run("play pause"); p.play(row: 3); try await pause(0.4); try await comes(p, s, 3, "playing", "another song after Pause plays") }
+        do { let (p, s) = try await clicked(); s.sending = 0.4; p.play(row: 2); try await pause(0.1); p.run("play pause"); p.stop(); try await pause(0.9)
+            check(!p.busy && s.at == -1 && s.log.last == "stop", "Stop after Pause stops it: \(s.log)") }
+        for old in [false, true] { let (p, s) = try await clicked(), pipe = dir.appendingPathComponent("read \(old).wav"); mkfifo(pipe.path, 0o600)
+            if old { p.play(row: 1); try await pause(0.3) }
+            p.play(album: [dir.appendingPathComponent("last one.wav"), pipe], from: 0); p.playPause(selected: nil)
+            await Task.detached { release(pipe.path) }.value; try await wait("an album is read after Pause") { p.loading == 0 }
+            try await comes(p, s, 4, "paused", "it waits too" + (old ? ", and the old song is silent" : "")); check(!old || s.log.starts(with: ["start 1", "pause"]), "at once: \(s.log)")
+            p.playPause(selected: nil); try await comes(p, s, 4, "playing", "until Play") }
+        do { let pipe = dir.appendingPathComponent("saved.wav"), one = dir.appendingPathComponent("last one.wav"); mkfifo(pipe.path, 0o600)
+            let (p, s) = try await clicked(); p.play(album: [one], from: 0); try await pause(0.4); p.stop()
+            UserDefaults.standard.set([pipe.path, one.path], forKey: "playlist"); let q = Player(); q.watched = true; q.send = { s.send($0, $1) }; q.ask = { s.ask($0) }
+            q.playPause(selected: nil); q.playPause(selected: nil); await Task.detached { release(pipe.path) }.value; try await wait("the saved playlist is read after Pause") { q.tracks.count == 2 }
+            let row = q.tracks.firstIndex { $0.url == one } ?? -1; s.l.withLock { s.log = [] }
+            try await pause(0.9); check(row == 1 && q.paused && s.state == "paused" && q.playing?.id == q.tracks[row].id, "its last song waits: \(s.log)") }
         UserDefaults.standard.removeObject(forKey: "playlist")
 
         let t0 = Date(), same = sideBySide(Array(0..<64)) { i -> Int in usleep(50_000); return i }
