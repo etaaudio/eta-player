@@ -50,11 +50,11 @@ echo "ok   ETA Filter: none is loaded that isn't whole, isn't signed by the righ
 
 # The one that comes with the player and the one in the user's folder: a player with both, as each system has them
 case $(uname) in
-    Darwin) app="$T/ETA Player.app/Contents/MacOS" bundled="$T/ETA Player.app/Contents/Resources/Add-ons/eta-filter" own="$T/home/Library/Application Support/ETA/Add-ons/eta-filter" B=Resources/Add-ons O="Application Support" ;;
-    *) app="$T/Program Files/ETA" bundled="$T/Program Files/ETA/Add-ons/eta-filter" own="$T/home/ETA/Add-ons/eta-filter" B="Program Files" O=home ;;
+    Darwin) app="$T/ETA Player.app/Contents/MacOS" bundled="$T/ETA Player.app/Contents/Resources/Add-ons/eta-filter" own="$T/person/Library/Application Support/ETA/Add-ons/eta-filter" B=Resources/Add-ons O="Application Support" ;;
+    *) app="$T/Program Files/ETA" bundled="$T/Program Files/ETA/Add-ons/eta-filter" own="$T/person/ETA/Add-ons/eta-filter" B="Program Files" O=person ;;
 esac
-mkdir -p "$app" "$T/home"; cp "$T"/convert* "$app/"
-home=$T/home; if command -v cygpath >/dev/null; then home=$(cygpath -w "$home"); fi
+mkdir -p "$app" "$T/person"; cp "$T"/convert* "$app/"
+home=$T/person; if command -v cygpath >/dev/null; then home=$(cygpath -w "$home"); fi
 put() { at=$1; shift; make "$@"; rm -rf "$at"; mkdir -p "$at"; cp "$T/a"/* "$at/"; }   # put <folder> <what make takes>
 player() {   # player <a part of the path of the one it has to load, or nothing> <what the loader says to it, if none> <what this is>
     HOME="$home" LOCALAPPDATA="$home" ETA_FILTER_TEST_FROM="$1" ETA_FILTER_TEST_BAD="$2" ETA_FILTER_TEST_SIGNER="$fp" "$app/convert" > "$T/said" 2>&1 || { cat "$T/said"; echo "FAIL: $3"; exit 1; }
