@@ -72,7 +72,49 @@ static double *filtered(eta_phys p, uint32_t rate, const double *x, uint32_t n, 
 /* The ETA Filter add-on, through the loader (windows/eta_filter_load.h). The processing is in the private add-on, and so are the tests of it.
  * Here: without the add-on nothing of the filter runs; one that isn't right isn't loaded; and with one that is, the filter runs, is switched without clicks, and never clips.
  * tests/eta_filter.sh gives ETA_FILTER_TEST_ADDON: a folder with an add-on, ETA_FILTER_TEST_SIGNER: the SHA-256 fingerprint (hex) of the certificate to trust, else ETA's,
- * and ETA_FILTER_TEST_BAD: what the loader has to say to it, if it must not be loaded. */
+ * and ETA_FILTER_TEST_BAD: what the loader has to say to it, if it must not be loaded. ETA_FILTER_TEST_FROM: only which one of the players' own two folders
+ * is taken: a part of the path of the library that has to be loaded, or empty: none. */
+static void versions_test(void)
+{
+    static const char *const UP[] = { "0.0.9", "0.1.0-1", "0.1.0-alpha", "0.1.0-beta", "0.1.0-beta.1", "0.1.0-beta.2", "0.1.0-beta.10", "0.1.0-rc.1", "0.1.0", "0.1.1", "0.2.0-beta.1", "0.10.0", "1.0.0" };
+    static const char *const NOT[] = { "", "1", "1.2", "1.2.", "1.2.3.4", "v1.2.3", "1.2.3-", "1.2.3-a.", "1.2.3-a b", "1.2.3-a-b", "1.2.3 ", "1.2.x", "beta" };
+    for (int i = 0; i < (int)(sizeof UP / sizeof *UP); i++) {
+        assert(version_ok(UP[i]));
+        for (int k = 0; k < (int)(sizeof UP / sizeof *UP); k++) { int c = version_cmp(UP[i], UP[k]); assert(i < k ? c < 0 : i > k ? c > 0 : !c); }
+    }
+    for (size_t i = 0; i < sizeof NOT / sizeof *NOT; i++) assert(!version_ok(NOT[i]));
+    assert(!version_cmp("0.01.0", "0.1.0"));
+    puts("ok   add-ons: which version is the older one");
+}
+#if defined _WIN32 || defined __APPLE__
+static addon_signer signer(const char *hex)
+{
+    addon_signer by = { { 0 }, NULL };
+    for (int i = 0; hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
+    return by;
+}
+static int which_test(const char *from, const char *want)
+{
+    addon_signer by = signer(getenv("ETA_FILTER_TEST_SIGNER"));
+    char at[3 * 1024] = "none";
+    const char *bad = eta_filter_load(NULL, &by);
+    if (!bad) {
+#ifdef _WIN32
+        wchar_t w[1024];
+        assert(GetModuleFileNameW(FILTER_LIB.lib, w, 1024));
+        utf8(w, at, sizeof at);
+#else
+        Dl_info i;
+        void *f;
+        memcpy(&f, &FILTER_LIB.api, sizeof f);
+        assert(dladdr(f, &i));
+        snprintf(at, sizeof at, "%s", i.dli_fname);
+#endif
+    }
+    printf("loaded: %s. %s\n", at, bad ? bad : "");
+    return !(*from ? !bad && strstr(at, from) : bad && want && strstr(bad, want) && !eta_filter_installed());
+}
+#endif
 static void eta_filter_loaded_test(void);
 static void eta_filter_test(void)
 {
@@ -101,8 +143,7 @@ static void eta_filter_test(void)
     const char *dir = getenv("ETA_FILTER_TEST_ADDON"), *hex = getenv("ETA_FILTER_TEST_SIGNER"), *want = getenv("ETA_FILTER_TEST_BAD");
     if (!dir) return;
 #if defined _WIN32 || defined __APPLE__
-    addon_signer by = { { 0 }, NULL };
-    for (int i = 0; hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
+    addon_signer by = signer(hex);
     const char *bad = eta_filter_load(dir, hex ? &by : NULL);
     if (bad) printf("     %s: %s\n", dir, bad);
     fflush(stdout);   /* an assertion that fails would lose it on Windows */
@@ -153,6 +194,10 @@ static void eta_filter_loaded_test(void)
 
 int main(void)
 {
+#if defined _WIN32 || defined __APPLE__
+    if (getenv("ETA_FILTER_TEST_FROM")) return which_test(getenv("ETA_FILTER_TEST_FROM"), getenv("ETA_FILTER_TEST_BAD"));
+#endif
+    versions_test();
     eta_filter_test();
     eta_phys q;
     const uint32_t both[] = { 44100, 48000, 0 }, usb[] = { 44100, 48000, 88200, 96000, 0 }, tv[] = { 48000, 96000, 192000, 0 }, old[] = { 8000, 0 };

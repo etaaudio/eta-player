@@ -4,6 +4,37 @@
  * Both players use it. SPDX-License-Identifier: MIT */
 #ifndef ADDON_CHECK_H
 #define ADDON_CHECK_H
+#include <stdbool.h>
+#include <string.h>
+
+/* ---- versions ---- */
+
+#define DIGITS "0123456789"
+/* What add-ons are numbered with: 0.1.0 or 0.1.0-beta.1. */
+static inline bool version_ok(const char *v)
+{
+    for (int i = 0; i < 3; i++) { size_t n = strspn(v, DIGITS); if (!n || (i < 2 && v[n] != '.')) return false; v += n + (i < 2); }
+    if (!*v) return true;
+    if (*v != '-') return false;
+    do { size_t n = strspn(++v, DIGITS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"); if (!n) return false; v += n; } while (*v == '.');
+    return !*v;
+}
+/* Below 0: a is the older one. 0.1.0-beta.2 < 0.1.0-beta.10 < 0.1.0 < 0.10.0. Both are version_ok. */
+static inline int version_cmp(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        size_t n = strcspn(a, ".-"), m = strcspn(b, ".-");
+        bool x = strspn(a, DIGITS) == n, y = strspn(b, DIGITS) == m;
+        if (x != y) return x ? -1 : 1;   /* a number is older than a word */
+        if (x) { while (n > 1 && *a == '0') { a++; n--; } while (m > 1 && *b == '0') { b++; m--; } if (n != m) return n < m ? -1 : 1; }
+        int c = memcmp(a, b, n < m ? n : m);
+        if (c || n != m) return c ? c : n < m ? -1 : 1;
+        a += n; b += m;
+        if (*a != *b) return *a == '-' ? -1 : *b == '-' ? 1 : *a ? 1 : -1;   /* a beta is older than its release, beta than beta.1 */
+        if (!*a) return 0;
+    }
+}
+
 #if defined _WIN32 || defined __APPLE__   /* the players' systems. Elsewhere only their tests are built, without add-ons */
 #define ADDON_MOST (32u << 20)   /* bytes of any of its files */
 #include <stdbool.h>
@@ -35,7 +66,7 @@ enum { PATH = 3 * 1024 + 40 };
 
 /* ---- files ---- */
 
-static bool in_folder(const char *folder, const char *name, char out[PATH]) { int n = snprintf(out, PATH, "%s/%s", folder, name); return n > 0 && n < PATH; }
+static bool in_folder(const char *folder, const char *name, char out[PATH]) { int n = *folder ? snprintf(out, PATH, "%s/%s", folder, name) : 0; return n > 0 && n < PATH; }
 static FILE *opened(const char *path)
 {
 #ifdef _WIN32
@@ -193,6 +224,29 @@ static inline const char *addon_check(const char *folder, const char *lib, const
 #endif
     free(sums); free(sig); free(data);
     return bad;
+}
+
+/* ---- which of two: the one in the user's own folder, or the one that came with the player ---- */
+
+/* The version of an add-on that addon_check took: its file "version", if it is the one that ETA signed. False: it isn't known. */
+static inline bool addon_version(const char *folder, char out[40])
+{
+    size_t n = 0, k = 0;
+    uint8_t sum[32], *sums = file_of(folder, FILES[0], 1 << 16, &n), *v = file_of(folder, "version", 39, &k);
+    bool ok = sums && v && sha256(v, k, sum) && listed((char *)sums, "version", sum);
+    if (ok) { v[strcspn((char *)v, "\r\n")] = 0; strcpy(out, (char *)v); ok = version_ok(out); }
+    free(sums); free(v);
+    return ok;
+}
+/* Whether the user's own one goes first: only if it is from ETA, whole, and known to be newer. So an old download never hides a newer one that came with an update,
+ * and neither does one that doesn't say its version. The other one is what is left if the first can't be loaded. */
+static inline bool addon_own_first(const char *own, const char *bundled, const char *lib, const addon_signer *by)
+{
+    char a[40], b[40];
+    FILE *f = NULL;
+    bool ok = !addon_check(own, lib, by, &f);
+    if (f) fclose(f);
+    return ok && addon_version(own, a) && addon_version(bundled, b) && version_cmp(a, b) > 0;
 }
 #endif
 #endif
