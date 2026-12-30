@@ -21,6 +21,7 @@ final class Deck: @unchecked Sendable {
                 case "play prev": at = max(0, at - 1); place = 0
                 case "play toggle": paused.toggle()
                 case "play resume": paused = false
+                case "play pause": paused = true
                 case _ where c.hasPrefix("play seek "): place = Double(c.dropFirst(10)) ?? 0
                 default: at = -1
                 }
@@ -255,6 +256,11 @@ extension PlaylistTest {
             check(p.playing?.id == p.tracks[0].id && p.busy, "Next before there is a next song: this one plays on"); try await until(p) { d.said.count == 2 && p.starting == nil }
             check(p.list.at == 1 && log.count == 1, "until it is found: \(d.said)")
             p.remove(folder: dir.path); p.run("play next"); p.stop(); try await quiet(p); try await rest(0.4); check(!p.busy && d.said.last == "stop", "Stop meanwhile: nothing starts") }
+
+        // Pause while the next song is looked for: this one is silent at once, and that one waits.
+        do { let (p, d) = try await on(); p.chooser.library = { { Thread.sleep(forTimeInterval: 0.3); return library } }; p.remove(folder: dir.path); p.run("play next"); p.playPause()
+            check(!p.plays, "Pause while the next song is looked for"); try await until(p) { p.list.at == 1 && p.starting == nil }; check(p.paused && d.said[1] == "pause", "it waits: \(d.said)")
+            p.playPause(); try await until(p) { !p.paused }; check(p.plays && p.list.at == 1, "until Play") }
 
         // Nothing to choose from: it is asked once, not for ever. A station isn't taken for a song that made no sound. Next pressed again while it waits is one skip.
         do { forget(); let p = Player(), d = Deck(); dress(p, d); nonisolated(unsafe) var read = 0; p.chooser.library = { { read += 1; return [] } }

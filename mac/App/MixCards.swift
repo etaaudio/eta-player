@@ -48,7 +48,7 @@ struct MixCards: View {
             GaugeCard(i: i).frame(minWidth: 184)
             GenresCard(shares: i.genres).frame(minWidth: 206)
             ArtistsCard(artists: i.artists, art: art).frame(minWidth: 206)
-        }.frame(height: 262)
+        }.frame(height: 270)
     }
     /// "3 today, 12 more than the 30 days before".
     private static func compared(_ today: String, _ more: Double?, _ say: (Double) -> String) -> String {
