@@ -84,3 +84,4 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
+| Switch to ODE, for a βETA OS receiver that has ODE on its card | yes | yes |
