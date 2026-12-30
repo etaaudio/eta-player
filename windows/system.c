@@ -133,9 +133,10 @@ void keys_tell(void)
 enum { MOST = 256 << 20 };
 #define HOST L"github.com"
 /* kind: what was asked. ETA's own releases (repo: ETA) and the receiver's system are looked for in the same way. */
-typedef struct { enum { CHECK, GET, LOOK, START } kind; bool rx, test, nothing; char repo[40], running[40], version[40], sum[65], name[100], path[3 * LONG_PATH]; wchar_t error[400], file[LONG_PATH]; } answer;
+typedef struct { enum { CHECK, GET, LOOK, START, SWITCH } kind; bool rx, test, nothing; char repo[40], running[40], version[40], sum[65], name[100], path[3 * LONG_PATH]; wchar_t error[400], file[LONG_PATH]; } answer;
 static bool busy;
 rel_rx rx_new;   /* the receiver's row: the window's thread only */
+double rx_switched;   /* when "Switch to ODE" was asked for here; 0: it wasn't, or its end was seen */
 
 /* One request. Returns the status code, 0 with *why when there was no answer. Into *out, or the file f with its checksum; or only where it leads (to). */
 static int fetch(const wchar_t *host, const wchar_t *path, char **out, size_t most, HANDLE f, uint8_t sum[32], wchar_t *to, const wchar_t **why)
@@ -243,6 +244,13 @@ static DWORD WINAPI dropped_file(void *arg)
     PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
     return 0;
 }
+static DWORD WINAPI switch_over(void *arg)
+{
+    answer *a = arg;
+    give(a, "rx switch", "ode-os");
+    PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
+    return 0;
+}
 static DWORD WINAPI get(void *arg)
 {
     answer *a = arg;
@@ -330,6 +338,15 @@ static bool say(const wchar_t *title, const wchar_t *text, const wchar_t *yes)  
     TaskDialogIndirect(&c, &r, NULL, NULL);
     return r == 100;
 }
+void rx_switch(void)
+{
+    if (!say(L"Switch to ODE?", W(rel_switch_ask(jbool(status_j, "rx_no_way_back"))), L"Switch to ODE")) return;
+    answer *a = calloc(1, sizeof *a);
+    if (!a) return;
+    a->rx = true;
+    a->kind = SWITCH;
+    if (on_thread(switch_over, a)) rx_switched = now_s();
+}
 static bool brings_other(const char *path)
 {
     wchar_t w[LONG_PATH];
@@ -346,7 +363,8 @@ static void rx_answer(answer *a)
 {
     char e[sizeof rx_new.error] = "";
     utf8(a->error, e, sizeof e);
-    if (a->kind == CHECK) rel_checked(&rx_new, e[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW, a->test, a->version, a->name, a->sum, e);
+    if (a->kind == SWITCH) { rx_switched = e[0] ? 0 : now_s(); if (e[0]) say(L"Couldn't switch to ODE", a->error, NULL); }
+    else if (a->kind == CHECK) rel_checked(&rx_new, e[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW, a->test, a->version, a->name, a->sum, e);
     else if (a->kind == GET) rel_got(&rx_new, e, now_s());
     else if (e[0]) { if (a->kind == START) rx_new.started = 0; say(L"This file can't update the receiver", a->error, NULL); }
     else if (a->kind == START) { rx_new.started = now_s(); panel_show(true); }
@@ -370,7 +388,7 @@ static void rx_answer(answer *a)
 static bool rx_busy(void)   /* the installer stops eta-send, which would be in the middle of it */
 {
     if (!panel_updating()) return false;
-    say(L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
+    say(panel_switching() ? L"The receiver is switching to ODE" : L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
     return true;
 }
 void update_answer(LPARAM lp)

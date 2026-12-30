@@ -159,7 +159,9 @@ enum Releases {
     @Published private(set) var getting: String?   // the version being downloaded
     @Published private(set) var error: String?
     @Published private(set) var started = false    // from the row: an older update's failure isn't shown
-    var look: (String?, String) async -> Releases.Found = { await Releases.check(repo: $0, running: $1) }, get = Releases.get, give: @Sendable (URL) -> String? = { Etad.update($0, ask: false).error }   // the test has its own
+    enum Switch: Equatable { case none, asking, asked, refused(String) }
+    @Published private(set) var toODE = Switch.none   // from here: how an older switch ended isn't shown
+    var look: (String?, String) async -> Releases.Found = { await Releases.check(repo: $0, running: $1) }, get = Releases.get, give: @Sendable (URL) -> String? = { Etad.update($0, ask: false).error }, ask: @Sendable (String) -> [String: Any] = { Etad.ask($0) }   // the test has its own
 
     static func receiver(_ p: Player) -> String { (p.status["rx_system"] as? String ?? "") + (p.status["rx_version"] as? String ?? "") }
 
@@ -191,11 +193,28 @@ enum Releases {
         }
     }
 
+    /// etad stops the music and asks the receiver to start ODE, once the user has agreed.
+    func switchToODE(_ p: Player) {
+        guard toODE != .asking else { return }
+        toODE = .asking
+        Task {
+            let r = await Task.detached { [ask] () -> (reply: [String: Any], status: [String: Any]) in (ask("rx switch ode-os"), ask("status")) }.value
+            if r.reply["ok"] as? Bool == true { p.switches += 1; p.status["switch"] = r.status["switch"]; toODE = .asked } else { toODE = .refused(r.reply["error"] as? String ?? "The switch failed.") }
+        }
+    }
+
+    /// Whether the status' "update" or "switch" is still under way
+    static func runs(_ s: Any?) -> Bool { (s as? [String: Any]).map { !UpdateReceiver.ended.contains($0["state"] as? String ?? "") } ?? false }
+
+    /// Whether a switch to ODE is being asked for or is under way
+    func switches(_ st: [String: Any]) -> Bool { toODE == .asking || Self.runs(st["switch"]) }
+
     /// The panel is closed: next time the row starts afresh, unless something is still under way.
     func closed(_ p: Player) {
-        let goes = (p.status["update"] as? [String: Any]).map { !UpdateReceiver.ended.contains($0["state"] as? String ?? "") } ?? false
-        if !checking, getting == nil, !(started && goes) { found = nil; error = nil; started = false }
+        if !checking, getting == nil, !(started && Self.runs(p.status["update"])) { found = nil; error = nil; started = false }
     }
+    /// The same for the switch
+    func closedODE(_ p: Player) { if toODE != .asking, !Self.runs(p.status["switch"]) { toODE = .none } }
 }
 
 /// The paired receiver's row in the panel: its name and DAC, the update button, and its switch.
@@ -257,6 +276,50 @@ struct CheckUpdate: View {
     }
 }
 
+/// "Switch to ODE" at the panel's foot, for a βETA OS receiver with ODE on its card; and what came of it.
+struct SwitchToODE: View {
+    @ObservedObject var p: Player
+    @ObservedObject private var u = ReceiverUpdate.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let r = Self.row(p.status, asked: u.toODE, getting: u.getting != nil) {
+                HStack(spacing: 8) {
+                    if r.spin { ProgressView().controlSize(.small) }
+                    Text(r.note).font(.callout).foregroundStyle(r.red ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if let b = r.button {
+                        Button(b) { if say("Switch to ODE?", Self.question(p.status), [b, "Not Now"]) { u.switchToODE(p) } }.controlSize(.small).fixedSize()
+                    }
+                }.padding(.horizontal, 16).padding(.vertical, 10).overlay(alignment: .top) { Divider() }
+            }
+        }.onDisappear { u.closedODE(p) }
+    }
+
+    static func question(_ st: [String: Any]) -> String {
+        "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System → βETA OS."
+            + (st["rx_no_way_back"] as? Bool == true ? "\n\nODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and βETA OS is back." : "")
+    }
+
+    /// "Switch to ODE", only while βETA OS says that ODE is on its card; and what came of it. Nil: neither.
+    static func row(_ st: [String: Any], asked: ReceiverUpdate.Switch, getting: Bool) -> CheckUpdate.Row? {
+        if asked == .asking || ReceiverUpdate.runs(st["switch"]) { return CheckUpdate.Row(title: "", note: "Switching to ODE…", spin: true) }
+        var r = CheckUpdate.Row(title: "", note: "")
+        let s = st["switch"] as? [String: Any], why = s?["error"] as? String ?? "The switch failed."
+        switch (asked, s?["state"] as? String) {
+        case (.refused(let e), _): r.note = e; r.red = true
+        case (.asked, "done"): r.note = "ODE is running."
+        case (.asked, "failed"):   // etad's own: "ODE didn't start. βETA OS is running again.", or why it wasn't begun
+            r.note = !why.hasPrefix("ODE doesn't answer") ? why
+                : "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: βETA OS comes back, or ODE starts again."
+            r.red = true
+        default: break
+        }
+        if st["rx_other"] as? String == "ode-os", !getting, !ReceiverUpdate.runs(st["update"]) { r.button = "Switch to ODE" }
+        return r.note.isEmpty && r.button == nil ? nil : r
+    }
+}
+
 /// "Check for Updates…" in the ETA Player menu: ETA itself (this app, its driver and service). macOS's Installer installs it.
 @MainActor final class PlayerUpdate: ObservableObject {
     @Published private(set) var busy = false
@@ -282,19 +345,20 @@ struct CheckUpdate: View {
         }
     }
 
-    /// True while the receiver is being updated: the Installer would end etad, which sends the update.
+    /// True while the receiver is being updated or switches to ODE: the Installer would end etad, which sends the update and follows the switch.
     private func receiverFirst() -> Bool {
-        guard let u = (Etad.ask("status")["update"] as? [String: Any])?["state"] as? String, !UpdateReceiver.ended.contains(u) else { return false }
-        say("The receiver is being updated", "Wait until it finishes. Then update ETA.")
+        let st = Etad.ask("status"), switches = ReceiverUpdate.shared.switches(st)
+        guard switches || ReceiverUpdate.runs(st["update"]) else { return false }
+        say(switches ? "The receiver is switching to ODE" : "The receiver is being updated", "Wait until it finishes. Then update ETA.")
         return true
     }
+}
 
-    /// True for the first button
-    @discardableResult private func say(_ title: String, _ text: String, _ buttons: [String] = ["OK"]) -> Bool {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        buttons.forEach { a.addButton(withTitle: $0) }
-        return a.runModal() == .alertFirstButtonReturn
-    }
+/// True for the first button
+@MainActor @discardableResult private func say(_ title: String, _ text: String, _ buttons: [String] = ["OK"]) -> Bool {
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = text
+    buttons.forEach { a.addButton(withTitle: $0) }
+    return a.runModal() == .alertFirstButtonReturn
 }

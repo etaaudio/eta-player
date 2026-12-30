@@ -22,7 +22,7 @@ Mac only. Windows parity is for later, and FEATURES.md is left alone, so the fea
 
 ## Blast Radius
 
-With no radio on, playing goes the way it did. Skips and listens are added to `listening.jsonl`, unless `listeningLogPaused` is set. They have no `key` or `start`, so the listening log to come (#111) passes over them. Until that is merged, the app has no Pause or Clear for them.
+With no radio on, playing goes the way it did. Skips and listens are added to `listening.jsonl`, unless `listeningLogPaused` is set. They have no `key` or `start`, so the listening log passes over them. Its Pause and Clear cover them.
 
 ## Verification
 

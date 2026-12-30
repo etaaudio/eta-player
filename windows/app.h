@@ -94,13 +94,13 @@ bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
 LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
-void run_turn(char *cmd, LONG n);                   /* on this thread, when it is its turn, or not at all; cmd is freed */
+void run_turn(char *cmd, LONG n, double from);      /* on this thread, when it is its turn, or not at all; cmd is freed. from: where the song starts, in seconds */
 void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
 void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
-void run_now(char *cmd);                             /* on this thread; cmd is freed */
+bool run_now(char *cmd);                             /* on this thread; cmd is freed. False: it failed */
 void poll_start(void);
 
 /* ---- output.c ---- */
@@ -135,7 +135,7 @@ bool playable(const song *s);
 void decode_start(void);
 bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
-void play_files(const char *const *paths, int n, int start);
+void play_files(const char *const *paths, int n, int start, double from);   /* from: so many seconds into that one */
 int  decode_check(const wchar_t *from, const wchar_t *to);
 bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
@@ -220,7 +220,8 @@ const wchar_t *panel_says(void);
 void panel_outs(const outs *o);                      /* the menu of outputs */
 void panel_here(const char *j);                      /* what plays on this PC (out_ask's `status`) */
 void panel_nets(char *j);                            /* the network menu; j: eta-send's `interfaces` */
-bool panel_updating(void);                           /* the receiver gets an update, or is about to */
+bool panel_switching(void);                          /* the receiver switches to ODE, or was just asked to */
+bool panel_updating(void);                           /* the receiver gets an update, or is about to, or it switches to ODE */
 extern char status_j[16384];
 
 /* ---- small.c ---- */
@@ -247,6 +248,7 @@ void update_check(void);
 void update_answer(LPARAM lp);
 void rx_check(const char *system, const char *version);   /* a newer version of the receiver's system; panel.c shows what comes of it */
 void rx_install(void);
+void rx_switch(void);                               /* "Switch to ODE", once the user has agreed */
 bool rx_file(const char *path);                     /* a dropped update file; false: it isn't one */
 
 /* ---- access.c ---- */

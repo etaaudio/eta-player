@@ -18,7 +18,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "";   /* heard: the commands; player and asks: what plays, and who wants to pair, for the status */
+static char dir[MAX_PATH], heard[100][8000], player[500] = "null", asks[100] = "", ode[400] = "", state[20] = "STREAMING";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -38,8 +38,8 @@ static DWORD WINAPI eta_send(void *l)
         while (n < (int)sizeof q - 1 && (k = recv(s, q + n, (int)sizeof q - 1 - n, 0)) > 0 && q[(n += k) - 1] != '\n') {}
         q[n ? n - 1 : 0] = 0;
         AcquireSRWLockExclusive(&lock);
-        if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"READY\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
-            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],\"player\":%s}\n", dither, feed ? "6.0 700 280" : "off", asks, player);
+        if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"%s\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
+            "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],%s\"player\":%s}\n", state, dither, feed ? "6.0 700 280" : "off", asks, ode, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
         else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 100) { strcpy(heard[nheard], q); nheard++; }
             if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
@@ -202,6 +202,31 @@ static void receiver(void)
     check(opens && UNTIL(!FindWindowW(MENU, NULL)), "two clicks on a slow list open one menu");
     close_settings();
 }
+static void press_in_box(int id) { HWND h = box(); PostMessageW(h, WM_USER + 102, (WPARAM)id, 0); UNTIL(box() != h); }   /* TDM_CLICK_BUTTON */
+#define BETA "\"rx_system\":\"beta-os\",\"rx_version\":\"2.5.0\",\"rx_no_way_back\":true,\"update\":null,"
+static void switch_to_ode(void)
+{
+    #define ODE L"Switch to ODE"
+    says(ode, BETA "\"rx_other\":\"\",\"switch\":null,");
+    press(MAIN, L"Receiver"); UNTIL(there(MAIN, L"Close the settings")); Sleep(1500);   /* the status was read since */
+    check(!there(MAIN, ODE), "no Switch to ODE without ODE on the card");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":null,");
+    int from = nheard;
+    press(MAIN, ODE);
+    check(UNTIL(box()), "Switch to ODE asks first");
+    press_in_box(IDCANCEL); Sleep(300);
+    check(!asked(from, "rx switch"), "Not Now: nothing is asked of the receiver");
+    press(MAIN, ODE); UNTIL(box()); press_in_box(100);
+    check(UNTIL(asked(from, "rx switch ode-os")), "Switch to ODE: eta-send is told");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":{\"state\":\"restarting\",\"system\":\"ode-os\",\"error\":null},");
+    Sleep(2500);   /* longer than the button is away after a click by itself */
+    check(!there(MAIN, ODE), "it isn't offered again while the Pi restarts");
+    says(ode, BETA "\"rx_other\":\"ode-os\",\"switch\":{\"state\":\"failed\",\"system\":\"ode-os\",\"error\":\"ODE didn't start. \316\262ETA OS is running again.\"},");
+    check(UNTIL(there(MAIN, ODE)), "but again when \316\262ETA OS is back");
+    says(ode, "");
+    UNTIL(!there(MAIN, ODE));
+    close_settings();
+}
 static void quick_clicks(void)
 {
     press(MAIN, L"Receiver"); press(MAIN, L"Details for Experts");
@@ -289,6 +314,59 @@ static void keys(void)
     key(VK_RETURN); press(MAIN, L"Next");
     check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
 }
+static void put(const char *name, const void *p, size_t n);
+static bool starts(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
+static bool goes_on(int from)   /* the third song, from 1.5 s on */
+{
+    const char *play = asked(from, "play files 2\t"), *seek = asked(from, "play seek 1.5");
+    return play && seek && play < seek;
+}
+static void last_song(void)
+{
+    #define PLAYS(state) plays("{\"state\":\"" state "\",\"track\":\"Song 3.wav\",\"index\":2,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.5,\"duration_s\":2}")
+    int from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
+    plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "the playlist is over: its last song shows, at its start");
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files")); Sleep(300);
+    check(asked(from, "play files 8\t") && !asked(from, "play seek"), "and Play starts that one, not the row that was clicked long ago");
+    from = nheard;
+    twice_on(L"Song 3"); UNTIL(asked(from, "play files 2\t"));
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
+    from = nheard;
+    twice_on(L"Song 3"); press(MAIN, L"Next");
+    UNTIL(asked(from, "play next")); Sleep(300);   /* a new start would be there by now */
+    check(asked(from, "play next") && !asked(from, "play files"), "the song that plays, chosen again, plays on");
+    says(state, "READY"); Sleep(2500);   /* another computer took the receiver: the player still says "playing" */
+    from = nheard;
+    twice_on(L"Song 3");
+    check(UNTIL(goes_on(from)), "but if another computer took the receiver, it takes it back, and the song goes on");
+    says(state, "STREAMING");
+    PLAYS("paused"); UNTIL(there(MAIN, L"Song 3, paused"));
+    from = nheard;
+    twice_on(L"Song 3");
+    check(UNTIL(asked(from, "play resume")) && !asked(from, "play files"), "and goes on if it was paused");
+    press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "after Stop its place stays in sight");
+    from = nheard;
+    key(VK_SPACE);
+    check(UNTIL(goes_on(from)), "and Play goes on there");
+    static char half[44 + 176400];
+    FILE *f = fopen("Music\\Song 3.wav", "rb");
+    if (f) { fread(half, 1, 44, f); fclose(f); }
+    memcpy(half + 4, "\x34\xB1\2", 4); memcpy(half + 40, "\x10\xB1\2", 4);
+    put("Music\\Song 3.wav", half, sizeof half);
+    from = nheard;
+    key(VK_SPACE); UNTIL(asked(from, "play files 2\t")); Sleep(300);
+    check(asked(from, "play files 2\t") && !asked(from, "play seek"), "but from its start if the file got shorter than that meanwhile");
+    CopyFileA("Music\\Song 1.wav", "Music\\Song 3.wav", FALSE);
+    from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next"); UNTIL(asked(from, "play next"));
+    Sleep(300);
+    check(asked(from, "play next") && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
+}
 static void small_player(void)
 {
     PROCESS_INFORMATION again;
@@ -360,9 +438,16 @@ static void tidy_up(void)
     check(UNTIL(!runs()), "OK: it closes");
     check(asked(from, "play stop"), "and the music on a receiver stops");
 }
+static void once_more(void)
+{
+    int from = nheard;
+    if (runs()) return;   /* tidy_up has said so */
+    if (!check(starts() && UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "started again, it has the last song and its place")) return;
+    key(VK_SPACE);
+    check(UNTIL(goes_on(from)), "and Play goes on there too");
+}
 
 /* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
-static void put(const char *name, const void *p, size_t n);
 static char all[20000];
 static const char *said(const char *what)
 {
@@ -412,7 +497,7 @@ static void dsd_here(void)
     remove("Music\\d.dsf"); remove("said.txt");
 }
 
-static DWORD WINAPI limit(void *a) { (void)a; Sleep(60000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(90000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
 {
@@ -453,9 +538,9 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, eta_send, (void *)l, 0, NULL);
     dsd_here();
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
-    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); quick_clicks(); position_line(); keys(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

@@ -253,7 +253,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
             return s.split(separator: "\n").map { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary) ?? [:] }
         }
         let listen: [String: Any] = ["radio": "listen", "path": "/m/1.flac", "title": "A \"line\"\nand another", "artist": "Copper Fable", "album": "Ultramarine", "mood": "calm", "time": "1970-01-01T00:00:00Z"]
-        let skip = listen.merging(["radio": "skip", "seconds": 3.5]) { $1 }   // neither has `key` or `start`: the listening log to come would take it as a song played
+        let skip = listen.merging(["radio": "skip", "seconds": 3.5]) { $1 }   // neither has `key` or `start`: ListeningLog would take it as a song played
         settings.set(true, forKey: "listeningLogPaused"); write(.listen); ck("paused", lines() == nil)
         settings.set(false, forKey: "listeningLogPaused"); write(.skip(played: 3.5)); write(.listen)
         ck("a line each", lines() == [skip as NSDictionary, listen as NSDictionary])

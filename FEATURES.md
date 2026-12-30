@@ -37,7 +37,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
-| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop and Up Next; View and More have "Show in Menu Bar" | yes | no |
+| The last song goes on where it was, after Stop, closing and a restart, another output or the radio (Mac); from its start only if it ended or can't be wound | yes | yes |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar" | yes | no |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -68,6 +69,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | yes |
 | Media keys | yes | yes |
 | Plays along with Apple's Music app | yes | no |
+| A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | no |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
@@ -75,5 +77,9 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
 | Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
+| Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
+| Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
+| Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |
 | Release Dates (beta): find when each album first came out and add that to its files, with the ETA Meta engine | yes | yes |
 | Updates for ETA Player and the receiver | yes | yes |
+| Switch to ODE, for a βETA OS receiver that has ODE on its card | yes | yes |

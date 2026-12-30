@@ -166,7 +166,7 @@ struct Hearing<ID: Hashable> {
 
 // MARK: - The log
 
-/// Skips and listens, in the file of the listening log to come: that passes over lines without `key` and `start`, so these have neither.
+/// Skips and listens, in the listening log's file: its Pause and Clear are for these, too. It passes over lines without `key` and `start`, so these have neither.
 enum RadioLog {
     private struct Line: Encodable { let radio, path, title, artist, album: String, mood: Mood, time: Date, seconds: Double? }
 
@@ -177,7 +177,7 @@ enum RadioLog {
         if case .skip(let s) = e.kind { played = s }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)   // anew each time: the file may have been deleted
+            let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)   // anew each time: Clear deletes the file
             guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             let coder = JSONEncoder()
             coder.dateEncodingStrategy = .iso8601; coder.outputFormatting = .withoutEscapingSlashes

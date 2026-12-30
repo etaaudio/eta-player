@@ -5,7 +5,7 @@
 #include "release.h"
 #include <iphlpapi.h>
 
-enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP };
+enum { R_NOTHING = ID_PANEL, R_CLOSE, R_ALLOW, R_STOP, R_MODE, R_DSD, R_SENDER, R_MOVE, R_DETAILS, R_RX, R_DAC, R_OTHER, R_POP, R_SIZE, R_ONLY, R_SCROLL, R_NET, R_UPDATE, R_SWITCH, R_OUT, R_CONVERT, R_VOLUME, R_RATES, R_ORDER, R_CROSSKIND, R_DITHER, R_AMOUNT, R_CUTOFF, R_DELAY, R_RESISTOR, R_SOURCE, R_QUEUE, R_ALL, R_DOP };
 enum { GOOD, BAD, READY };
 typedef struct { int kind; const wchar_t *title; wchar_t text[200]; bool quiet, lost; } verdict;
 typedef struct { char id[80], sel[80], status[16]; wchar_t name[100], about[300]; bool on, paired; } heard;
@@ -24,7 +24,8 @@ static char let_in[40];        /* the one that was allowed: the receiver may lis
 static double let_in_until;
 static char told[200];
 extern rel_rx rx_new;   /* system.c */
-static bool up, updating, paired, details, other_dacs, auto_switch, usb_auto;
+extern double rx_switched;
+static bool up, updating, switching, paired, details, other_dacs, auto_switch, usb_auto;
 static int buffer = 50000, cycle = 500, min_us = 10000, usb, usb_most, rate, dsd_rate, wifi = -1, ahead = -1;
 static double level, ppm;
 static wchar_t rx_name[100], dac_name[100], problem_text[200], switched[300], notice[300];
@@ -222,6 +223,8 @@ void panel_status(const char *j)
     if (jstr(j, "interface", w, N(w))[0]) wifi = over_air(w);
     jsub(j, "update", s, sizeof s);
     updating = rel_runs(jraw(s, "state", a, sizeof a));
+    jsub(j, "switch", s, sizeof s);
+    switching = rel_runs(jraw(s, "state", a, sizeof a));
 
     jsub(j, "rx", s, sizeof s);
     snprintf(k, sizeof k, "%s %d %d", jraw(j, "peer_id", a, sizeof a), buffer, cycle);
@@ -248,7 +251,8 @@ void panel_here(const char *j)
     memcpy(again, status_j, sizeof again);
     panel_status(again);
 }
-bool panel_updating(void) { return updating || rel_begins(&rx_new, now_s()); }
+bool panel_switching(void) { return rel_switch_runs(switching ? "asking" : "", rx_switched, now_s()); }
+bool panel_updating(void) { return updating || panel_switching() || rel_begins(&rx_new, now_s()); }
 void panel_peers(const char *p) { snprintf(peers_j, sizeof peers_j, "%s", p); want_on(&wish, now_s()); who_asks(); outputs(status_j); receivers(status_j); }   /* every 2 s, also when no status comes */
 
 const wchar_t *panel_waiting(void)
@@ -371,9 +375,10 @@ static void mode_slider(view *v, box b, bool can)
         float a = !can || no[0] ? 0.4f : 1;
         int weight = i == on ? SEMIBOLD : REGULAR;
         ink tint = dark ? rgba(0.45f, 0.7f, 1, a) : rgba(0, 0.42f, 0.9f, a);
-        if (n > 3) { icon(v, c.x + w / 2, c.y + 13, MODE_ICONS[i], 15, tint); text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
+        ink icon_c = i == on ? tint : fg(a);
+        if (n > 3) { icon(v, c.x + w / 2, c.y + 13, MODE_ICONS[i], 15, icon_c); text(v, at(c.x, c.y + 22, w, 18), MODES[i], 13, weight, CENTRE, fg(a)); continue; }
         float tw = text_width(MODES[i], 14, weight), x = c.x + (w - tw - 21) / 2;
-        icon(v, x + 8, c.y + c.h / 2, MODE_ICONS[i], 15, tint);
+        icon(v, x + 8, c.y + c.h / 2, MODE_ICONS[i], 15, icon_c);
         text(v, at(x + 21, c.y, tw + 4, c.h), MODES[i], 14, weight, LEFT, fg(a));
     }
 }
@@ -761,6 +766,29 @@ static float update_row(view *v, float x, float y, float w)
     if (r.note[0]) y += para(v, x, y, w, W(r.note), 12, REGULAR, LEFT, 4, r.red ? dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1) : fg(0.6f)) + 2;
     return y + 6;
 }
+/* "Switch to ODE", only while βETA OS says that ODE is on its card; and what came of it */
+static float switch_row(view *v, float x, float y, float w)
+{
+    char other[20], u[1024], updates[20], state[20], e[400];
+    wchar_t we[200];
+    jraw(status_j, "rx_other", other, sizeof other);
+    jsub(status_j, "update", u, sizeof u);
+    jraw(u, "state", updates, sizeof updates);
+    jsub(status_j, "switch", u, sizeof u);
+    jraw(u, "state", state, sizeof state);
+    rel_row r = rel_switch_says(other, rel_update_for_switch(&rx_new, updates, now_s()), state, utf8(jstr(u, "error", we, N(we)), e, sizeof e), rx_switched, now_s());
+    if (rx_switched > 0 && now_s() - rx_switched < 2) go_on();   /* the status that comes next may stay as it is */
+    if (r.note[0]) y += para(v, x, y, w, W(r.note), 12, REGULAR, LEFT, 0, r.red ? dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1) : fg(0.6f)) + 6;
+    if (r.button) {
+        float bw = text_width(W(r.button), 13, REGULAR) + 24;
+        box b = at(x + w - bw, y + 1, bw, 26);
+        spot_add(v, b, R_SWITCH, 0, ROLE_BUTTON, W(r.button));
+        round_box(v, b, 13, fg(is_hot(v, R_SWITCH, 0) ? 0.2f : 0.1f));
+        text(v, b, W(r.button), 13, REGULAR, CENTRE, fg(1));
+        y += 34;
+    }
+    return y;
+}
 static float receiver_rows(view *v, float x, float y, float w)
 {
     y = heading(v, x, y, L"Receivers");
@@ -876,6 +904,7 @@ static float inside(view *v, float x, float y, float w)
     if (problem_text[0]) y = warn(v, x, y, w, problem_text, dark ? rgba(1, 0.45f, 0.4f, 1) : rgba(0.78f, 0.1f, 0.1f, 1), false);
     if (switched[0]) y = warn(v, x, y, w, switched, orange(), false);
     if (notice[0]) y = warn(v, x, y, w, notice, orange(), false);
+    y = switch_row(v, x, y, w);
     y += 8;
     if (details) y = expert(v, x, y, w);
     if (details || now.lost || updating) y = receiver_rows(v, x, y, w);
@@ -889,7 +918,7 @@ float panel_room(void)
     if (t < 1) go_on();
     return room_from + (to - room_from) * k;
 }
-void panel_show(bool on) { if (on == panel_open) return; room_from = panel_room(); panel_open = on; room_since = now_s(); pop = 0; if (on) scroll = 0; redraw(); }
+void panel_show(bool on) { if (on == panel_open) return; room_from = panel_room(); panel_open = on; room_since = now_s(); pop = 0; if (on) scroll = 0; else if (!switching && now_s() - rx_switched > 2) rx_switched = 0; redraw(); }
 bool panel_holds(float x, float y) { return panel_room() > 0 && (in_box(whole, x, y) || pop); }
 
 /* The pop-up of an icon: its setting on a slider, and what else could play. */
@@ -1148,6 +1177,7 @@ void panel_click(view *v, int id, int arg)
     case R_DITHER: choose(&dither); break;
     case R_SENDER: choose(&sender); break;
     case R_NET: { char *j = calloc(1, 16384); HANDLE t = j ? CreateThread(NULL, 0, nets, j, 0, NULL) : NULL; if (t) CloseHandle(t); else free(j); break; }
+    case R_SWITCH: rx_switch(); break;
     case R_UPDATE: {
         char s[60], n[40];
         jraw(status_j, "rx_version", n, sizeof n);

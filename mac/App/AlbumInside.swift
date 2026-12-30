@@ -44,3 +44,34 @@ struct AlbumInside: Equatable, Sendable {
         Dictionary(all.map { ($0, 1) }, uniquingKeysWith: +).first { !$0.key.isEmpty && $0.value * 2 > all.count }?.key ?? ""
     }
 }
+
+extension AlbumInside {
+    /// The pictures Album Art has to choose from for an album without a cover: the files the library finds for it (Art.files) that a cover can be made of, the likeliest first.
+    /// albums: the folders of all albums, whose pictures are their own. Reads the disk: not for the main thread.
+    static func pictures(_ folder: String, among albums: [String], kinds: Set<String>) -> [String] {
+        let songs = files(folder, kinds), taken = Art.taken(Set(albums + songs.map { $0.deletingLastPathComponent().path }))
+        return Art.files(songs, taken: taken).map(\.id).filter { ["jpg", "jpeg", "png"].contains(($0 as NSString).pathExtension.lowercased()) }
+    }
+}
+
+/// Pick Covers: the albums without a cover that have pictures, the one with the most first, as it needs a choice most. Those without any are left out, and counted.
+struct CoverTour: Equatable, Sendable {
+    let ids: [Int], none: Int, pictures: [Int: Int]
+    private(set) var at = 0, used: Set<Int> = []
+
+    init(_ albums: [(id: Int, pictures: Int)]) {
+        let some = albums.enumerated().filter { $0.element.pictures > 0 }
+        ids = some.sorted { a, b in a.element.pictures != b.element.pictures ? a.element.pictures > b.element.pictures : a.offset < b.offset }.map(\.element.id)
+        none = albums.count - some.count
+        pictures = Dictionary(some.map { ($0.element.id, $0.element.pictures) }) { a, _ in a }
+    }
+    /// The album on screen; nil: all have been seen.
+    var album: Int? { at < ids.count ? ids[at] : nil }
+    var skipped: Int { ids.count - used.count }
+    /// With one picture only, one click uses it.
+    var quick: Bool { album.map { pictures[$0] == 1 } ?? false }
+    mutating func skip() { at = min(at + 1, ids.count) }
+    mutating func back() { at = max(at - 1, 0) }
+    mutating func chose(_ id: Int) { used.insert(id); if id == album { skip() } }
+    mutating func undone(_ id: Int) { used.remove(id) }
+}
