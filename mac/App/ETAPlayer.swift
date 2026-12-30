@@ -305,7 +305,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         return true
     }
     private nonisolated static func tell(_ cmd: String, _ ask: (String) -> [String: Any]) -> [String: Any] { cmd.hasPrefix("play ") && Here.shared.device != nil ? Here.shared.ask(cmd) : ask(cmd) }
-    private func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
+    func sent(_ cmd: String, after: Task<Void, Never>? = nil) -> Task<Void, Never> {
         Task.detached { [ask] in
             await after?.value
             let r = Self.tell(cmd, ask)

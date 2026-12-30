@@ -90,6 +90,7 @@ final class Here: @unchecked Sendable {
             if fresh, loud < 100 { _ = talk("play volume \(loud)", 10_000) }
             if fresh, let out, case let r = Self.rate(out.id), r > 0 { _ = talk("play only \(r)", 10_000) }
             if fresh, let out, case let f = Feed.of(out.id), f.on { _ = talk(f.command, 10_000) }
+            if fresh, let out, Self.off(out.id) { _ = talk("play dither off", 10_000) }
             if fresh, let out, let f = Self.filter(out.id) { _ = talk("play filter \(f ? "on" : "off")", 10_000) }
             if fresh, let out, Self.dop(out.id) { _ = talk("play dsd dop", 10_000) }
             if fresh, !(UserDefaults.standard.object(forKey: "album queue") as? Bool ?? true) { _ = talk("play album-queue off", 10_000) }
@@ -149,15 +150,19 @@ final class Here: @unchecked Sendable {
     func crossfeed() { one.withLock { if let out { _ = talk(Feed.of(out.id).command) } } }
     /// An output's ETA Filter as the user switched it. Nil: never, so it is automatic (windows/filter.h).
     static func filter(_ id: String) -> Bool? { UserDefaults.standard.object(forKey: "filter \(id)") as? Bool }
-    func filter() { one.withLock { if let out, let f = Self.filter(out.id) { _ = talk("play filter \(f ? "on" : "off")") } } }
-    func rate(_ r: Int) {
-        one.withLock {
-            guard let out else { return }
-            var all = UserDefaults.standard.dictionary(forKey: "rates") ?? [:]
-            all[out.id] = r; UserDefaults.standard.set(all, forKey: "rates")
-            _ = talk("play only \(r)")
-        }
+    func filter() { one.withLock { if let out { _ = talk("play filter \(Self.filter(out.id).map { $0 ? "on" : "off" } ?? "auto")") } } }
+    /// The DSP switch is off, for this output or for "receiver": until something is turned on again, a lossy song plays as it is.
+    static func off(_ id: String) -> Bool { UserDefaults.standard.bool(forKey: "dsp off \(id)") }
+    static func off(_ id: String, _ off: Bool) { UserDefaults.standard.set(off, forKey: "dsp off \(id)") }
+    func dither() { one.withLock { if let out { _ = talk("play dither \(Self.off(out.id) ? "off" : "auto")") } } }
+    /// The rate the user chose for an output, without what a screen starts with.
+    static func chosen(_ id: String) -> Int { UserDefaults.standard.dictionary(forKey: "rates")?[id] as? Int ?? 0 }
+    /// Nil: none, as when the output was new.
+    @MainActor static func choose(_ r: Int?, _ id: String) {
+        var all = UserDefaults.standard.dictionary(forKey: "rates") ?? [:]
+        all[id] = r; UserDefaults.standard.set(all, forKey: "rates")
     }
+    func rate() { one.withLock { if let out { _ = talk("play only \(Self.rate(out.id))") } } }
 
     /// With Convert When Needed on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
     func setVolume() { one.withLock { _ = talk("play volume \(loud)") } }

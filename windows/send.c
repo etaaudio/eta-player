@@ -151,13 +151,36 @@ bool run_now(char *cmd)
     free(cmd);
     return ok;
 }
+/* Pause and Play while a song is on its way. What plays until then hears of it at once, and the song when it is there: `play files` and `play seek` both end a pause. */
+static volatile LONG hold;   /* the song's number: it waits. Below 0: it plays */
+static SRWLOCK hold_one = SRWLOCK_INIT;
+bool on_hold(bool otherwise) { LONG h = hold, n = asked; return h == n || (h != -n && otherwise); }
+static void hold_tell(LONG n, bool there)   /* there: the song just came. Each command has its own thread, and the last one says what was pressed last */
+{
+    static LONG told;
+    char r[1024];
+    AcquireSRWLockExclusive(&hold_one);
+    LONG h = hold;
+    if ((h == n || h == -n) && n == asked && (there || h != told)) { ask(h > 0 ? "play pause" : "play resume", r, sizeof r); told = h; }
+    ReleaseSRWLockExclusive(&hold_one);
+}
+static DWORD WINAPI hold_thread(void *n) { hold_tell((LONG)(LONG_PTR)n, false); return 0; }
+void hold_song(bool on)
+{
+    LONG n = asked;
+    hold = on ? n : -n;
+    HANDLE t = CreateThread(NULL, 0, hold_thread, (void *)(LONG_PTR)n, 0, NULL);
+    if (t) CloseHandle(t);
+}
 void run_turn(char *cmd, LONG n, double from)
 {
     char seek[40], r[1024];
     AcquireSRWLockExclusive(&one_by_one);
     mine = n;
     if (n > done && (n == asked || !strcmp(cmd, "play stop"))) {
-        if (run_now(cmd) && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+        bool song = strcmp(cmd, "play stop"), ok = run_now(cmd);
+        if (ok && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+        if (ok && song) hold_tell(n, true);
     } else free(cmd);
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
@@ -183,6 +206,31 @@ void run(const char *fmt, ...)
     if (c) vsnprintf(c, 1024, fmt, ap);
     va_end(ap);
     run_owned(c);
+}
+
+/* Each waits for the thread of the one before, else a slow On could arrive after Off. Only the window's thread starts them. */
+typedef struct { HANDLE before; char cmd[]; } next;
+static DWORD WINAPI next_thread(void *arg)
+{
+    next *a = arg;
+    if (a->before) { WaitForSingleObject(a->before, INFINITE); CloseHandle(a->before); }
+    char *c = _strdup(a->cmd);
+    free(a);
+    if (c) run_now(c);
+    return 0;
+}
+void run_next(const char *fmt, ...)
+{
+    static HANDLE before;
+    next *a = malloc(sizeof *a + 200);
+    if (!a) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(a->cmd, 200, fmt, ap);
+    va_end(ap);
+    a->before = before;
+    HANDLE t = CreateThread(NULL, 0, next_thread, a, 0, NULL);
+    if (t) before = t; else free(a);   /* `before` stays, for the next one */
 }
 
 static DWORD WINAPI poller(void *arg)
