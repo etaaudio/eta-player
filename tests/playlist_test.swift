@@ -115,8 +115,8 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(q.shown.map { q.startsAt($0) } == 0.3, "and where it was")
             q.playPause(); try await wait("Play starts it there") { sent == [["last one.wav"]] && said == ["play seek 0.3"] }
             let r = fresh([two])
-            r.playPause(); try await wait("a list without it: it joins that and plays, from there too") { sent == [["last one.wav"]] && said == ["play seek 0.3"] && r.tracks.map(\.url) == [two, one] }
-            r.list.gave(r.tracks); r.status = ["player": ["state": "playing", "index": 2, "track": "last one.wav", "position_s": 0.6]]; r.stop(); await r.moving?.value   // of a longer file, whose name this one has by now
+            r.playPause(); try await wait("a list without it: it takes the place of what was chosen before and plays, from there too") { sent == [["last one.wav"]] && said == ["play seek 0.3"] && r.tracks.map(\.url) == [one] }
+            r.list.gave(r.tracks); r.status = ["player": ["state": "playing", "index": 1, "track": "last one.wav", "position_s": 0.6]]; r.stop(); await r.moving?.value   // of a longer file, whose name this one has by now
             let short = fresh([one])   // a file that got shorter
             check(short.shown.map { short.startsAt($0) } == 0, "its old place is behind its end")
             short.playPause(); try await wait("it plays from its start") { sent == [["last one.wav"]] && !short.busy }; check(said.isEmpty, "without a jump: \(said)")
@@ -193,7 +193,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             check(s.log == ["start 2", "start 1", "stop", "start 1"], "another song starts at its start, and doesn't get the place of the one before: \(s.log)")
             await hears(p, s, 50); s.at = -1; await p.poll()?.value; p.playPause(); try await pause(0.3)
             check(s.log.suffix(2) == ["start 1", "seek 50.0"], "a service that died in the middle of a song: \(s.log)")
-            p.play(row: 3); try await pause(0.3); await hears(p, s, 98); s.at = -1; await p.poll()?.value
+            p.play(row: 3); try await pause(0.3); await hears(p, s, 98); s.at = -1; await p.poll()?.value; try await pause(0.3)   // ETA looks for a next song, and has no library here
             check(!p.busy && p.startsAt(p.tracks[3]) == 0 && Player().startsAt(p.tracks[3]) == 0, "a song that ended by itself has no place")
             p.playPause(); try await pause(0.3); check(s.log.last == "start 3", "and starts anew: \(s.log)") }
         do { let (p, s) = try await clicked(), pipe = dir.appendingPathComponent("asked before.wav"); mkfifo(pipe.path, 0o600); p.play(row: 2); try await pause(0.3); await hears(p, s, 42)
