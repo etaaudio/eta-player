@@ -13,12 +13,15 @@ LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swif
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
 RADIOVIEW := ../eta-radio/RadioView.swift
 # The list that ETA makes, without its page (MixPage.swift).
-LIST := App/ETAList.swift App/MixShuffle.swift App/SuggestAddon.swift App/Chooser.swift App/Insights.swift
+LIST := App/ETAList.swift App/MixShuffle.swift App/Versions.swift App/SuggestAddon.swift App/Chooser.swift App/Insights.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.
 # "make addon META=<one with live search>" puts that into this user's folder for add-ons, signed with ETA's key: the player takes no other.
 META ?=
+# BUNDLED=<whole path to a folder> puts the add-ons in it into the app, as they are: <folder>/<add-on>/<its files>, as ETA signed and released them. ETA's packaging/addons.sh makes it.
+# The app's signature covers them and leaves their own alone. Without it, the player finds only add-ons in the user's folder.
+BUNDLED ?=
 TIDY := App/Tidy.swift App/CoverCopy.swift App/ArtPicker.swift App/AlbumInside.swift App/ReleaseDates.swift App/FoundDates.swift App/MetaEngine.swift App/OddNumbers.swift
 WHOLE = $(TIDY) App/ETAPlayer.swift App/Output.swift App/PlayTo.swift App/Crossfeed.swift App/Cover.swift App/CoverHue.swift App/Install.swift App/UpdateReceiver.swift App/CheckUpdate.swift App/Remote.swift App/RemoteBell.swift App/RemoteLibrary.swift App/RemoteLink.swift App/MusicApp.swift App/MediaKeys.swift App/ListeningLog.swift App/MenuBar.swift App/Etad.swift $(SENDER)/App/EtaPanel.swift $(LIBRARY) $(LIST) App/MixPage.swift App/MixCards.swift $(RADIO) $(RADIOVIEW)   # the whole app, in Swift
 TAGS := ../eta-library/SongTags.swift ../eta-library/SoundFormat.swift $(OUT)/LibraryCore.o
@@ -46,7 +49,9 @@ app: $(OUT)/eta-player driver daemon cli
 	cp ../eta-sender/man/eta.1 ../eta-sender/man/etad.8 $(TUIMAN) "$(APP)/Contents/Resources/Install/"
 	[ -z "$(TUI)" ] || cp "$(TUI)" "$(APP)/Contents/Resources/Install/eta-tui"
 	date +%s > "$(APP)/Contents/Resources/Install/build"   # which parts are newer: ETA Player never installs older ones
+	[ -z "$(BUNDLED)" ] || cp -R "$(BUNDLED)" "$(APP)/Contents/Resources/Add-ons"
 	sh ../packaging/mac-sign.sh "$(APP)"
+	[ -z "$(BUNDLED)" ] || { diff -r "$(BUNDLED)" "$(APP)/Contents/Resources/Add-ons" && codesign --verify --strict "$(APP)"; }
 
 $(OUT)/RadioCore.o: ../eta-radio/RadioCore.c ../eta-radio/RadioCore.h
 	@mkdir -p $(OUT)
@@ -84,7 +89,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(
 	@mkdir -p $(OUT)
 	$(OUTC) -Werror ../tests/mac_output_test.c $(addprefix $(OUT)/output/,OutputFiles.o decode.o eta_decode.o eta_flac.o eta_format.o eta_proto.o player.o) -framework AudioToolbox -framework CoreAudio -framework CoreFoundation -framework Security -o $(OUT)/mac_output_test
 	$(OUT)/mac_output_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/CheckUpdate.swift App/UpdateReceiver.swift App/Install.swift ../tests/check_update_test.swift -o $(OUT)/check_update_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Versions.swift App/CheckUpdate.swift App/UpdateReceiver.swift App/Install.swift ../tests/check_update_test.swift -o $(OUT)/check_update_test
 	$(OUT)/check_update_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h App/Cover.swift App/CoverHue.swift App/CoverCopy.swift ../eta-library/FolderScan.swift $(TAGS) ../tests/cover_test.swift -o $(OUT)/cover_test
 	$(OUT)/cover_test
@@ -99,7 +104,7 @@ test-app: $(OUT)/RadioCore.o $(OUT)/LibraryCore.o $(OUT)/output.a $(OUT)/cd.o $(
 	$(OUT)/addon_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 -import-objc-header $(LIBCORE).h $(addprefix ../eta-library/,Albums.swift SameCover.swift WordList.swift) $(TAGS) App/RemoteLink.swift ../tests/remote_test.swift -o $(OUT)/remote_test
 	$(OUT)/remote_test
-	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MixShuffle.swift App/SuggestAddon.swift ../tests/suggest_test.swift -o $(OUT)/suggest_test
+	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/MixShuffle.swift App/Versions.swift App/SuggestAddon.swift ../tests/suggest_test.swift -o $(OUT)/suggest_test
 	$(OUT)/suggest_test
 	swiftc -swift-version 5 -parse-as-library -target $(ARCH)-apple-macos14.0 App/Insights.swift App/MixShuffle.swift ../tests/insights_test.swift -o $(OUT)/insights_test
 	$(OUT)/insights_test
