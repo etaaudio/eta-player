@@ -69,6 +69,9 @@ int main(void)
     assert(want_next(&w, 50000, 1000, -1, 1, t, sizeof t) && !want_next(&w, 50000, 1000, -1, 2, t, sizeof t) && want_on(&w, 8) && !want_on(&w, 8.1));   /* its buffer got lost, and no other status comes */
     switches();
     assert(queue_over(true, 11, 200, 202) && queue_over(true, 10, 200, 202) && !queue_over(true, 11, 90, 202) && !queue_over(false, 11, 202, 202) && !queue_over(true, -1, 0, 0));   /* 10: the last song can't be opened */
+    assert(place_keep(true, 90, 0) == 90 && place_keep(true, 90, 91) == 91 && place_keep(true, 90, 3) == 3 && place_keep(false, 90, 0) == 0);   /* 0 until the seek is carried out; and the user went back in it */
+    assert(!place_due(true, 94.9, 90) && place_due(true, 95, 90) && place_due(true, 3, 90) && place_due(false, 90, 90));
+    assert(place_start(90, 200) == 90 && place_start(90, 0) == 90 && place_start(200, 200) == 0 && place_start(201, 200) == 0 && place_start(0, 200) == 0);
     skip sk = { 0 };
     assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped a", 2) && skip_shows(&sk, "skipped a", 2) && !skip_shows(&sk, "skipped a", 3) && skip_shows(&sk, "skipped b", 5));
     assert(!skip_shows(&sk, "", 0) && skip_shows(&sk, "skipped b", 1));   /* another queue */
@@ -95,5 +98,5 @@ int main(void)
     assert(fit_near(6000, 4000, 1000, 1) == 8000 && !fit_near(6000, 4000, 1000, -1) && fit_near(11000, 250, 1000, 1) == 12000 && fit_near(10000, 250, 1000, -1) == 9750 && !fit_near(500000, 500, 1000, 1));
     assert(!fit_card(20000, 500, 1500, t, sizeof t)[0] && strstr(fit_card(21000, 4000, 1500, t, sizeof t), "20 or 24 ms") && strstr(fit_card(5000, 4000, 1500, t, sizeof t), "8 ms or more"));
     assert(fit_samples(20000, 44100) == 882 && fit_samples(500000, 768000) == 384000);
-    puts("ok   modes: every mode is reached, dropouts, sizes that fit, and quick clicks");
+    puts("ok   modes: every mode is reached, dropouts, sizes that fit, quick clicks, and where the last song goes on");
 }
