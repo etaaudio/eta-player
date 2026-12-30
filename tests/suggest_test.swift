@@ -37,7 +37,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
 
     static func taste() {
         let all = [song("/j", genre: "Jazz; Fusion", bpm: 100), song("/r", genre: "Rock"), song("/fast", bpm: 151), song("/none")], byPath = Dictionary(uniqueKeysWithValues: all.map { ($0.path, $0) })
-        func weight(_ e: [(String, Double?)], _ s: MixSong) -> Double { Taste(e.map { Heard(path: $0, kind: $1.map { .skip(played: $0) } ?? .listen) }, in: byPath).weight(s) }
+        func weight(_ e: [(String, Double?)], _ s: MixSong) -> Double { Taste(e.map { Outcome(path: $0, kind: $1.map { .skip(played: $0) } ?? .listen) }, in: byPath).weight(s) }
         let rock = song("/x", genre: " ROCK ;Pop"), jazz = song("/y", genre: "jazz"), fusion = song("/z", genre: "Fusion")
         ck("no events", weight([], rock) == 1)
         for (played, strength) in [(0.0, 1.0), (5, 1), (17.5, 0.55), (30, 0.1), (200, 0.1)] { ck("skipped after \(played) s", near(weight([("/r", played)], rock), 1 - 0.25 * strength)) }
@@ -57,7 +57,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
 
     static func shuffle() {
         var dice = Dice(s: 7)
-        func pick(_ n: Int, _ from: [MixSong], after: MixSong? = nil, used: Set<String> = [], _ events: [Heard] = []) -> [MixSong] {
+        func pick(_ n: Int, _ from: [MixSong], after: MixSong? = nil, used: Set<String> = [], _ events: [Outcome] = []) -> [MixSong] {
             Shuffle.pick(n, from: from, after: after, used: used, taste: Taste(events, in: Dictionary(uniqueKeysWithValues: from.map { ($0.path, $0) })), using: &dice)
         }
         func same(_ a: String, _ b: String) -> Bool { !a.isEmpty && a.lowercased() == b.lowercased() }
@@ -94,18 +94,18 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
 
         // Skips
         let mixed = (0..<40).map { song("/\($0)", genre: $0 < 20 ? "Jazz" : "Rock") }
-        let skips = Array(repeating: Heard(path: "/0", kind: .skip(played: 1)), count: 9)   // jazz: 0.4 against 1
+        let skips = Array(repeating: Outcome(path: "/0", kind: .skip(played: 1)), count: 9)   // jazz: 0.4 against 1
         let jazz = (0..<4000).count { _ in pick(1, mixed, skips)[0].genre == "Jazz" }
         ck("a skipped genre comes less often, but comes", (1010...1280).contains(jazz))   // 1143 +- 4.7 sigma
 
         let large = (0..<100_000).map { song("/large/\($0)", "Artist \($0 % 5000)", "Album \($0 % 9000)", genre: "Genre \($0 % 20)", bpm: Double(60 + $0 % 120)) }
-        let taste = Taste([Heard(path: "/large/1", kind: .skip(played: 1))], in: ["/large/1": large[1]]), start = Date()
+        let taste = Taste([Outcome(path: "/large/1", kind: .skip(played: 1))], in: ["/large/1": large[1]]), start = Date()
         let got = Shuffle.pick(25, from: large, after: large[1], used: ["/large/2"], taste: taste, using: &dice), took = -start.timeIntervalSinceNow
         ck("100,000 songs, in \(took) s", got.count == 25 && apart(got) && took < 5)   // this is built without -O
     }
 
     static func heard() {
-        func say(_ at: Double, _ of: Double) -> String { if case .skip(let p) = Heard(path: "/a", left: at, of: of).kind { "skipped \(p)" } else { "heard" } }
+        func say(_ at: Double, _ of: Double) -> String { if case .skip(let p) = Outcome(path: "/a", left: at, of: of).kind { "skipped \(p)" } else { "heard" } }
         ck("Next at the start and in the middle", say(0, 200) == "skipped 0.0" && say(179, 200) == "skipped 179.0")
         ck("Next near the end", say(197, 200) == "heard" && say(181, 200) == "heard")
         ck("a short song", say(16.5, 20) == "skipped 16.5" && say(17.5, 20) == "heard")
@@ -144,7 +144,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         ck("asked for one that isn't there", fails { try find(["ETA_SUGGEST_BIN": "/nowhere/eta-suggest"]).get() } == .missing)
 
         // The question
-        let r = SuggestAddon.Request(seed: "/m/\"1\" ä.flac", mood: "calm", count: 3, played: ["/m/0.flac", "/m/2.flac"], feedback: [Heard(path: "/m/0.flac", kind: .skip(played: 3)), Heard(path: "/m/2.flac", kind: .listen)])
+        let r = SuggestAddon.Request(seed: "/m/\"1\" ä.flac", mood: "calm", count: 3, played: ["/m/0.flac", "/m/2.flac"], feedback: [Outcome(path: "/m/0.flac", kind: .skip(played: 3)), Outcome(path: "/m/2.flac", kind: .listen)])
         let asked: NSDictionary = ["version": 1, "seed": "/m/\"1\" ä.flac", "mood": "calm", "count": 3, "played": ["/m/0.flac", "/m/2.flac"], "feedback": [["path": "/m/0.flac", "event": "skip", "played_s": 3], ["path": "/m/2.flac", "event": "listen"]]]
         func ask(_ script: String, _ q: SuggestAddon.Request? = nil, limit: Double = 10) -> Result<[String], Error> { put(script); return Result { try SuggestAddon.ask(exe, q ?? r, limit: limit).map(\.path) } }
         func answer(_ p: String...) -> String { "{\"version\":1,\"songs\":[\(p.map { "{\"path\":\"\($0)\"}" }.joined(separator: ","))]}" }

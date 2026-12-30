@@ -79,7 +79,7 @@ import SwiftUI
     }
 
     /// One of ETA's choices was heard to its end, or skipped.
-    func chose(_ h: Heard, _ row: MusicList.Row, time: Date = .now) {
+    func chose(_ h: Outcome, _ row: ETAList.Row, time: Date = .now) {
         guard !paused, let mood = row.mood else { return }
         var part: Double?
         if case .skip(let s) = h.kind { part = s }
@@ -88,7 +88,7 @@ import SwiftUI
         objectWillChange.send()
     }
     /// What ETA learns from after a restart.
-    var learnt: [Heard] { choices.suffix(100).map { Heard(path: $0.path, kind: $0.choice == .heard ? .listen : .skip(played: $0.seconds ?? 0)) } }
+    var learnt: [Outcome] { choices.suffix(100).map { Outcome(path: $0.path, kind: $0.choice == .heard ? .listen : .skip(played: $0.seconds ?? 0)) } }
 
     /// The songs played most since the log began, each with the title and artist of its latest play. Of two with as many plays the one heard longer comes first, then it goes by title and artist. None while the log is paused.
     func top(_ most: Int) -> [Top] {
