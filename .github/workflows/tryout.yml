@@ -1,0 +1,39 @@
+name: Try-out on Windows
+on: { push: { branches: [claude/windows-mix-tryout] } }
+permissions: { contents: read }
+concurrency: { group: windows-mix-tryout, cancel-in-progress: true }
+jobs:
+  windows:
+    name: Windows, tests and pictures
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: 'msys2 {0}' } }
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - uses: msys2/setup-msys2@v2
+        with: { msystem: UCRT64, install: mingw-w64-ucrt-x86_64-gcc make openssl }
+      - run: make -C windows eta-player.exe
+      - run: CC=gcc sh tests/eta_filter.sh && CC=gcc sh tests/suggest_windows.sh
+      - if: ${{ !cancelled() }}
+        run: gcc -std=gnu11 -Wall -Wextra -Werror tests/player_test.c -o player_test.exe -lws2_32 -lole32 -loleaut32 -luuid -loleacc -static && ./player_test.exe windows/eta-player.exe
+        timeout-minutes: 5
+      - if: ${{ !cancelled() }}
+        run: gcc -std=gnu11 -Wall -Wextra -Werror tests/tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static && ./tidy_windows_test.exe windows/eta-player.exe
+        timeout-minutes: 3
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Expand-Archive tryout/demo.zip C:\demo; Move-Item "C:\demo\Demo Music" "C:\Demo Music"; New-Item -ItemType Directory C:\shots | Out-Null; Move-Item C:\demo\ETA C:\shots\eta0
+          New-Item -ItemType Directory C:\shots\data | Out-Null; Move-Item C:\shots\eta0 C:\shots\data\ETA
+          [IO.File]::WriteAllText("C:\shots\data\ETA\library.txt", "ETA library 1`nF`tC:\Demo Music`nend`n")
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: ${{ !cancelled() }}
+        run: gcc -std=gnu11 -O1 tryout/shots.c -o /c/shots/shots.exe -lws2_32 -lgdi32 -static && cp windows/eta-player.exe /c/shots/ && cd /c/shots && ./shots.exe eta-player.exe
+        timeout-minutes: 4
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: Add-Type -AssemblyName System.Drawing; Get-ChildItem C:\shots\*.bmp | % { $b = [Drawing.Bitmap]::new($_.FullName); $b.Save([IO.Path]::ChangeExtension($_.FullName, "png"), [Drawing.Imaging.ImageFormat]::Png); $b.Dispose() }
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: pictures, path: 'C:\shots\*.png', retention-days: 3 }
