@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_EDITIONS,
-       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME, C_BESIDE, C_PICTURES };
+       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME, C_BESIDE, C_PICTURES, C_ODD, C_ODD_CLOSE };
 
 news *lib;
 const wchar_t *lib_doing;
@@ -20,6 +20,7 @@ static double where, from, since = -9, target;   /* 2.5: between the third and t
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
 static char middle_id[2300], open_id[2300], ask_id[2300], clicked[2300];   /* clicked: the cover of the last click, for a second one */
 static int song_pick = -1;
+static struct { const album *of; wchar_t says[120], closed[30]; char folder[1100]; } odd;   /* the open album's track numbers look wrong: worked out once, and again after news. says L"": nothing */
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
 static char *plays_path, *plays_title;
@@ -148,6 +149,7 @@ void covers_news(news *n)   /* every few seconds while music is read or listened
     row = NULL;
     if (some) shown = NULL;
     lib = n;
+    odd.of = NULL;
     free(plays_path); plays_path = NULL;
     if (!old) {   /* the player opens: at the album of the last song */
         int k;
@@ -599,6 +601,20 @@ static void reach(const album *a, int i, float see)   /* scrolls to song i, only
     if (y < page_at) page_at = i ? y : 0; else if (y + 42 > page_at + see) page_at = y + 42 - see;
 }
 static box cover_shown;   /* on the album's page */
+static bool odd_shows(const album *a)
+{
+    if (!tidy_rest()) return false;
+    if (odd.of != a) {
+        uint64_t mark = 0;
+        eta_odd o = album_odd(a, odd.folder, sizeof odd.folder, &mark);
+        odd.of = a; odd.says[0] = 0;
+        swprintf(odd.closed, N(odd.closed), L"odd %016llx", (unsigned long long)mark);
+        if (o.kind == ETA_ODD_NOT || setting(odd.closed, 0)) return false;
+        if (o.kind == ETA_ODD_HIGH) swprintf(odd.says, N(odd.says), L"The track numbers look wrong: they go up to %d.", o.number);
+        else swprintf(odd.says, N(odd.says), L"The track numbers look wrong: %d songs have number %d.", o.songs, o.number);
+    }
+    return odd.says[0];
+}
 static void page(view *v, const album *a, box b, float below)
 {
     search s = search_parse(query);
@@ -629,6 +645,15 @@ static void page(view *v, const album *a, box b, float below)
         round_box(v, p, 18, fg(is_hot(v, C_PLAY, 0) ? 0.85f : 1));
         icon(v, p.x + 38, p.y + 18, 0xF5B0, 15, dark ? grey(0, 1) : grey(1, 1));
         text(v, at(p.x + 56, p.y, 60, 36), L"Play", 16, SEMIBOLD, LEFT, dark ? grey(0, 1) : grey(1, 1));
+        if (odd_shows(a) && w > 130 + 12 + 126 + 30) {   /* beside Play */
+            box o = at(x + 142, q + 3, 126, 30), z = at(x + 274, q + 6, 24, 24);
+            spot_add(v, o, C_ODD, 0, ROLE_BUTTON, F(L"To Be Sorted. %ls", odd.says));
+            round_box(v, o, 15, fg(is_hot(v, C_ODD, 0) ? 0.2f : 0.12f));
+            text(v, o, L"To Be Sorted\u2026", 13, SEMIBOLD, CENTRE, fg(1));
+            click_button(v, z, C_ODD_CLOSE, 0, L"Don't show this again for this album");
+            icon(v, z.x + 12, z.y + 12, 0xE711, 9, fg(0.7f));
+            if (w > 460) para(v, x + 306, q + 1, w - 306, odd.says, 12, REGULAR, LEFT, 2, fg(0.7f));
+        }
         box c = at(b.w - 52, y + 12, 32, 32);
         round_box(v, c, 16, fg(0.1f));
         click_button(v, c, C_BACK, 1, L"Back to the covers (Esc)");
@@ -1251,6 +1276,8 @@ void covers_click(view *v, int id, int arg, bool twice)
     }
     break;
     case C_BACK: if (!twice) covers_open(NULL); break;
+    case C_ODD: if (!twice && odd.says[0]) tidy_show_rest(odd.folder); break;
+    case C_ODD_CLOSE: if (odd.says[0]) { set_setting(odd.closed, 1); odd.says[0] = 0; } break;
     case C_ADD: { char **p = NULL; int n = pick_paths(true, &p); for (int i = 0; i < n; i++) { library_add(p[i]); free(p[i]); } free(p); break; }
     case C_QUERY: set_query(""); break;
     case C_FLOW: case C_BESIDE: if (!twice && query[0]) set_query(""); break;

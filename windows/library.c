@@ -377,6 +377,40 @@ int disc_of(const song *s)
     return eta_disc((const uint8_t *)name, strlen(name)) == 1 ? disc_number(name) : 0;
 }
 
+/* ponytail: of a song that is in two of its folders only the copy that shows counts; ask shelf_parts if that ever hides a folder */
+eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
+{
+    size_t most = (size_t)a->n + 1;
+    int *track = malloc(most * sizeof *track), *title = malloc(most * sizeof *title);
+    char (*name)[1100] = malloc(most * sizeof *name), (*id)[2300] = malloc(most * sizeof *id);
+    eta_odd odd = { ETA_ODD_NOT, 0, 0 };
+    if (!track || !title || !name || !id) abort();
+    for (int i = 0; i < a->n; i++) album_id(a->songs[i], id[i], sizeof *id);
+    for (int i = 0, n, first; i < a->n && odd.kind == ETA_ODD_NOT && !album_singles(a); i++) {   /* Singles gathers loose songs of many folders */
+        for (first = 0; strcmp(id[first], id[i]); first++) {}
+        if (first < i || !a->songs[i]->album[0]) continue;   /* without an album's name they are loose ones, whose numbers say nothing */
+        *mark = sum_of(id[i], strlen(id[i]), 0);
+        n = 0;
+        for (int j = i; j < a->n; j++) if (!strcmp(id[j], id[i])) {
+            const song *s = a->songs[j];
+            char cut[1000];
+            snprintf(cut, sizeof cut, "%s", s->title[0] ? s->title : s->path + slash(s->path) + 1);
+            plain_text(cut, name[n], sizeof *name);
+            track[n] = s->track;
+            for (title[n] = 0; strcmp(name[title[n]], name[n]); title[n]++) {}
+            const char *all[] = { s->title, s->artist, s->album_artist, s->album };
+            uint64_t one = sum_of(&s->track, sizeof s->track, 0);
+            for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
+            *mark += one;   /* added, so that the same songs in another order have the same sum */
+            n++;
+        }
+        odd = eta_odd_tracks(track, title, (size_t)n);
+        snprintf(folder, cap, "%.*s", (int)strcspn(id[i], "\n"), id[i]);
+    }
+    free(track); free(title); free(name); free(id);
+    return odd;
+}
+
 typedef struct { char *id; song *s; char *dir; int disc; } filed;
 static int by_id(const void *a, const void *b)
 {

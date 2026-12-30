@@ -82,6 +82,8 @@ void album_version(const album *a, int song, int *from, int *to);   /* the songs
 const char *album_heading(const album *a, int song, char *out, size_t cap);   /* what stands above the version that begins with this song */
 void album_id(const song *s, char *out, size_t cap);
 int disc_of(const song *s);   /* 0: not known */
+/* Track numbers that look wrong (LibraryCore.h), of the first of its folders with such: that folder, and a sum of its tags, to know whether they are still the same. */
+eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark);
 
 typedef enum { BY_COLOUR = ETA_COLOUR, BY_TEMPO = ETA_TEMPO, BY_GENRE = ETA_GENRE, BY_FORMAT = ETA_FORMAT, BY_BOTH = ETA_BOTH, BY_KEY = ETA_KEY, BY_ARTIST = ETA_BY_ARTIST, BY_DATE = ETA_BY_DATE } order;   /* both: genre, each by format */
 const char *shelf_name(order o, const album *a, char *out, size_t cap);
