@@ -451,6 +451,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(cross.modes(away), "on at once")
         try await Task.sleep(for: .milliseconds(400))
         check(asks == ["play feed 6.000 700 280", "dither on", "dsd auto"], "on: crossfeed and dither: \(asks)")
+        try await Task.sleep(for: .milliseconds(2200))   // what On asked for counts for 2 s: only then DoP, chosen elsewhere
         away.status = ["crossfeed": "6 700 280", "dither": "on", "dsd": "dop"]; asks = []
         cross.setModes(away, false)
         try await Task.sleep(for: .milliseconds(400))
