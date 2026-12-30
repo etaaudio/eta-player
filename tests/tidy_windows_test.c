@@ -4,6 +4,7 @@
  *     tidy_windows_test.exe <eta-player.exe>, while no other ETA Player runs */
 #define COBJMACROS
 #include <windows.h>
+#include <winioctl.h>
 #include <oleacc.h>
 #include <fcntl.h>
 #include <io.h>
@@ -290,6 +291,37 @@ static void editions(void)   /* an album and its mono edition, by their folders'
     check(UNTIL(albums(L" of 11")), "the button beside the orders shows each by itself");
     press(MAIN, L"Editions as one album");
     check(UNTIL(albums(L" of 10")), "and as one again");
+
+    /* While everything is read again. An oplock stops the player at the last of these files. The first one, which it has read by then, changes, with the date it had: only a look that starts over sees that. */
+    WIN32_FILE_ATTRIBUTE_DATA was = { 0 };
+    OVERLAPPED o = { .hEvent = CreateEventW(NULL, TRUE, FALSE, NULL) };
+    HANDLE last = INVALID_HANDLE_VALUE;
+    bool waits = false;
+    DWORD got;
+    for (int i = 0; i < 10 && !waits; i++) {   /* the look before may still listen to it */
+        if (last != INVALID_HANDLE_VALUE) CloseHandle(last);
+        ResetEvent(o.hEvent);
+        last = CreateFileA("Music\\Nobody - Echo [Mono]\\Two.wav", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        waits = last != INVALID_HANDLE_VALUE && !DeviceIoControl(last, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &got, &o) && GetLastError() == ERROR_IO_PENDING && WaitForSingleObject(o.hEvent, 1000) == WAIT_TIMEOUT;
+        if (!waits) Sleep(500);
+    }
+    if (check(waits, "nobody else has the file")) {
+        press(MAIN, L"More"); press(MENU, L"Read Everything Again");
+        check(WaitForSingleObject(o.hEvent, 8000) == WAIT_OBJECT_0, "everything is read again");
+        const char *first = "Music\\Nobody - Echo\\One.wav";
+        GetFileAttributesExA(first, GetFileExInfoStandard, &was);
+        silence(first);
+        HANDLE f = CreateFileA(first, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        SetFilePointer(f, 24, NULL, FILE_BEGIN); WriteFile(f, "\x80\xBB\0\0", 4, &got, NULL);   /* 48 kHz */
+        SetFileTime(f, NULL, NULL, &was.ftLastWriteTime); CloseHandle(f);
+        press(MAIN, L"Editions as one album");
+    }
+    CloseHandle(last);
+    check(UNTIL(albums(L" of 11")), "the button works meanwhile");
+    Sleep(3000);
+    check(!library_has("\t48000\t"), "and what was read isn't read once more");
+    press(MAIN, L"Editions as one album"); UNTIL(albums(L" of 10"));
+    silence("Music\\Nobody - Echo\\One.wav");
 }
 static bool chosen(const wchar_t *name)
 {

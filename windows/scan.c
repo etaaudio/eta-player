@@ -31,12 +31,14 @@ static void put_file(files *o, const char *path, double changed)
 static void files_free(files *o) { for (int i = 0; i < o->n; i++) free(o->f[i].path); for (int i = 0; i < o->nunread; i++) free(o->unread[i]); free(o->f); free(o->unread); map_free(&o->beside); memset(o, 0, sizeof *o); }
 
 /* A folder's music, in Explorer's order. Hidden folders, @eaDir (a Synology's own copies) and links are left out: a link could lead round in a circle. */
+static void editions_asked(void);
 static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *stop)
 {
     wchar_t p[LONG_PATH];
     char u[3 * LONG_PATH];
     entry *e = NULL;
     int n = 0, cap = 0;
+    if (stop) editions_asked();   /* the library's look */
     if (deep > 40 || (stop && *stop) || swprintf(p, N(p), L"%ls\\*", dir) < 0) return;
     WIN32_FIND_DATAW d;
     uint64_t beside = NO_COVER_FILES;
@@ -147,11 +149,12 @@ void read_list(song *const *s, int n)
 
 /* ---- the library ---- */
 
-typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, 'u'ndone, 'e'ditions, or LOOK_... */
+typedef struct order_ { struct order_ *next; int what; char *folder; } job;   /* what: 'a'dd, 'r'emove, another 'c'over, 'u'ndone, or LOOK_... */
 static job *jobs;
 static CRITICAL_SECTION mu;
 static HANDLE wake;
 static volatile LONG as_one;   /* all editions of an album */
+static volatile LONG shelve;   /* that was changed: publish it soon. No file is different, so a look goes on */
 static volatile LONG stop;   /* something else is wanted: leave off, the next look goes on */
 static keep K;
 static int said_missing;   /* how many of `gone` the window knows of */
@@ -169,6 +172,7 @@ void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < 
 static bool is_gone(const song *s, void *arg) { (void)arg; for (int i = 0; i < ngone; i++) if (path_inside(s->path, gone[i])) return true; return false; }
 static void publish(void)
 {
+    InterlockedExchange(&shelve, 0);   /* before as_one is read: a change after that is told anew */
     news *n = calloc(1, sizeof *n);
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
@@ -178,6 +182,7 @@ static void publish(void)
     said_missing = ngone;
     if (!PostMessageW(win, WM_APP_SHELF, 0, (LPARAM)n)) news_free(n);
 }
+static void editions_asked(void) { if (shelve) publish(); }
 static void doing(const wchar_t *t) { wchar_t *w = _wcsdup(t); if (w && !PostMessageW(win, WM_APP_DOING, 0, (LPARAM)w)) free(w); }
 
 static void save(void)
@@ -233,7 +238,7 @@ static void hear_batch(const wchar_t *what, int of)   /* what `hear` was given *
     next_ear = 0;
     while (n < most && n < nears && (h[n] = CreateThread(NULL, 0, listener, NULL, 0, NULL))) n++;
     if (!n) listener(NULL);
-    do { LONG i = next_ear; swprintf(t, N(t), L"%ls, %d of %d", what, ear[i < 1 ? 0 : i > nears ? nears - 1 : i - 1].at, of); doing(t); } while (n && WaitForMultipleObjects((DWORD)n, h, TRUE, 500) == WAIT_TIMEOUT);
+    do { editions_asked(); LONG i = next_ear; swprintf(t, N(t), L"%ls, %d of %d", what, ear[i < 1 ? 0 : i > nears ? nears - 1 : i - 1].at, of); doing(t); } while (n && WaitForMultipleObjects((DWORD)n, h, TRUE, 500) == WAIT_TIMEOUT);
     for (int i = 0; i < n; i++) CloseHandle(h[i]);
     for (int i = 0; i < nears; i++) if (ear[i].done) { keep_put(&K, song_heard(ear[i].g, ear[i].bpm, ear[i].key)); unsaved = true; }
     ULONGLONG took = GetTickCount64() - from;
@@ -267,6 +272,7 @@ static void listen_for_keys(const shelf *s)
     if (!todo) return;
     for (int i = 0; i < s->n; i++) if (unheard(&s->a[i], 0) || unheard(&s->a[i], 1) || unheard(&s->a[i], 2)) todo[i] = 1, left++;
     for (many = left; left && !stop;) {
+        editions_asked();
         if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }   /* not in every turn: the disk may be full */
         int i = -1, which = quiet() ? ON_SCREEN : IN_QUEUE;
         EnterCriticalSection(&mu);
@@ -324,6 +330,7 @@ static void look_through(int what)
     gone = calloc((size_t)all.nunread + 1, sizeof *gone);
     for (ngone = 0; gone && ngone < all.nunread; ngone++) if (!(gone[ngone] = _strdup(all.unread[ngone]))) break;
     for (int i = 0; i < all.n && !stop; i++) {
+        editions_asked();
         void **v = map_at(&K.songs, all.f[i].path, false);
         const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
         void **once = map_at(&again, all.f[i].path, false);
@@ -366,6 +373,7 @@ static void look_through(int what)
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
         uint8_t px[24 * 24 * 4];
         eta_seen e;
+        editions_asked();
         const char *first = s->a[i].songs[0]->path;
         double date = s->a[i].songs[0]->changed;
         uint64_t by = beside(&all, first);
@@ -388,6 +396,7 @@ static void look_through(int what)
     for (int i = 0; i < row->n && !stop && failed < 3; i++) {   /* their samples */
         uint8_t px[24 * 24 * 4];
         const album *g = &row->a[i];
+        editions_asked();
         uint64_t by = beside(&all, g->face);
         if (g->dated < 0 || sample_there(g->face, g->dated, by) || GetFileAttributesW(wide(g->face, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
         cover_look(g->face, g->dated, by, px);
@@ -444,23 +453,20 @@ static DWORD WINAPI library(void *arg)
         jobs = NULL;
         InterlockedExchange(&stop, 0);
         LeaveCriticalSection(&mu);
-        if (told && !j) continue;
+        if (told && !j) { editions_asked(); continue; }
         told = j;   /* also when the order came just as the time was over */
-        bool look = due || !told;
         while (j) {
             job *n = j->next;
-            look |= j->what != 'e';
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
             else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
             else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
-            } else if (j->what != 'e' && j->what > what) what = j->what;
+            } else if (j->what > what) what = j->what;
             free(j->folder); free(j);
             j = n;
         }
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
-        if (!look) continue;   /* no file is different */
         anew |= what == LOOK_EVERYTHING;
         look_through(what);
         due = stop;
@@ -486,7 +492,7 @@ void library_remove(const char *folder) { post('r', folder); }
 void library_cover(const char *folder) { post('c', folder); }
 void library_undone(const char *folder) { post('u', folder); }
 void library_look(int what) { post(what, NULL); }
-void library_editions(bool one) { InterlockedExchange(&as_one, one); post('e', NULL); }
+void library_editions(bool one) { InterlockedExchange(&as_one, one); InterlockedExchange(&shelve, 1); SetEvent(wake); }
 
 void library_start(bool one)
 {
