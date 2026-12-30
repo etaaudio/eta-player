@@ -1,4 +1,4 @@
-/* The ETA Filter add-on, loaded by the players' own outputs: a library from ETA in the Add-ons folder, checked as the BAE add-on is (addon/addon_check.h).
+/* The ETA Filter add-on, loaded by the players' own outputs: a library from ETA that came with the player or is in the user's Add-ons folder, checked as the BAE add-on is (addon/addon_check.h).
  * Without it, or if it isn't from ETA, nothing of the filter runs and the sound is as without it: plain dither for lossy songs.
  * The processing itself is in the private add-on, not here. This header only calls it. Both players use it. SPDX-License-Identifier: MIT */
 #ifndef ETA_FILTER_LOAD_H
@@ -37,29 +37,13 @@ typedef struct {
 static eta_filter_lib FILTER_LIB;   /* lib NULL: not loaded */
 
 #if defined _WIN32 || defined __APPLE__
-/* The folder of the add-ons, which updates of the player leave alone: ~/Library/Application Support/ETA/Add-ons/eta-filter, %LOCALAPPDATA%\ETA\Add-ons\eta-filter. */
-static inline bool eta_filter_folder(char *out, size_t cap)
-{
-#ifdef _WIN32
-    char base[3 * LONG_PATH];
-    const wchar_t *w = _wgetenv(L"LOCALAPPDATA");
-    return w && snprintf(out, cap, "%s\\ETA\\Add-ons\\eta-filter", utf8(w, base, sizeof base)) < (int)cap;
-#else
-    const char *home = getenv("HOME");
-    return home && snprintf(out, cap, "%s/Library/Application Support/ETA/Add-ons/eta-filter", home) < (int)cap;
-#endif
-}
-
-/* Loads it once, if it is there and from ETA. by NULL: ETA. NULL, or why it isn't loaded; then nothing of the filter is there. */
-static inline const char *eta_filter_load(const char *folder, const addon_signer *by)
+static inline const char *eta_filter_load_from(const char *folder, const addon_signer *by)
 {
     static const char *const NAMES[] = { "eta_filter_api", "eta_filter_new", "eta_filter_free", "eta_filter_reset", "eta_filter_on", "eta_filter_frame", "eta_filter_active" };
     eta_filter_lib l = { 0 };
     void **const to[] = { (void **)&l.api, (void **)&l.make, (void **)&l.drop, (void **)&l.reset, (void **)&l.on, (void **)&l.frame, (void **)&l.active };
-    char dir[3 * 1024], p[PATH];
+    char p[PATH];
     FILE *f = NULL;
-    if (FILTER_LIB.lib) return NULL;
-    if (!folder) { if (!eta_filter_folder(dir, sizeof dir)) return MISSING; folder = dir; }
     const char *bad = addon_check(folder, ETA_FILTER_LIB, by, &f);
     if (!bad) {
         in_folder(folder, ETA_FILTER_LIB, p);
@@ -87,14 +71,29 @@ static inline const char *eta_filter_load(const char *folder, const addon_signer
     if (f) fclose(f);
     return bad;
 }
+/* Loads it once, if it is there and from ETA: from this folder, or NULL: the user's or the player's own (addon_own_first), and the other if that one can't be loaded.
+ * by NULL: ETA. NULL, or why it isn't loaded; then nothing of the filter is there. */
+static inline const char *eta_filter_load(const char *folder, const addon_signer *by)
+{
+    if (FILTER_LIB.lib) return NULL;
+    if (folder) return eta_filter_load_from(folder, by);
+    addon_folders w = addon_where("eta-filter");
+    bool own = addon_own_first(w.own, w.bundled, ETA_FILTER_LIB, by);
+    const char *bad = eta_filter_load_from(own ? w.own : w.bundled, by), *other = bad ? eta_filter_load_from(own ? w.bundled : w.own, by) : NULL;
+    return other && other != MISSING ? other : bad && other ? bad : NULL;
+}
 /* For the window, whose second process loads it: whether it is there and from ETA. said: that process's answer, which is remembered, or -1: none, as nothing plays. */
 static inline bool eta_filter_there(int said)
 {
     static int there = -1;
-    char dir[3 * 1024];
-    FILE *f = NULL;
     if (said >= 0) there = said;
-    else if (there < 0) { there = eta_filter_folder(dir, sizeof dir) && !addon_check(dir, ETA_FILTER_LIB, NULL, &f); if (f) fclose(f); }
+    else if (there < 0) {
+        addon_folders w = addon_where("eta-filter");
+        FILE *f = NULL, *g = NULL;
+        there = !addon_check(w.bundled, ETA_FILTER_LIB, NULL, &f) || !addon_check(w.own, ETA_FILTER_LIB, NULL, &g);
+        if (f) fclose(f);
+        if (g) fclose(g);
+    }
     return there;
 }
 #endif
