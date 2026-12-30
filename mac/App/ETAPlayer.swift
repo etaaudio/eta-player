@@ -227,11 +227,11 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     var quality: String? {
         guard let pl = player, let f = pl["format"] as? String, let r = pl["rate"] as? Int, r > 0 else { return nil }   // 0: it loads
         if let to = pl["to_rate"] as? Int, to > 0 {
-            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, dsd = pl["to_dsd"] as? Int ?? 0
-            let from = pl["format"] as? String == "24-bit" ? (playing?.format ?? "").split(separator: " ").first.map { $0 + " · " } ?? "" : ""   // a lossy song (windows/lossy.h)
-            let made = from + (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "")
+            let loud = pl["loud"] as? Int ?? 100, cross = pl["crossfeed"] as? Bool == true, filter = pl["filter"] as? Bool == true, lossy = pl["format"] as? String == "24-bit", dsd = pl["to_dsd"] as? Int ?? 0
+            let from = lossy ? (playing?.format ?? "").split(separator: " ").first.map { $0 + " · " } ?? "" : ""   // a lossy song (windows/lossy.h)
+            let made = from + (loud < 100 ? "Volume \(loud) % · " : "") + (cross ? "Crossfeed · " : "") + (filter ? "ETA Filter · " : "")
             if dsd > 0 { return made + "Converted to DSD\(dsd) · DoP" }
-            return made + "\(to == r && (loud < 100 || cross) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
+            return made + "\(to == r && (loud < 100 || cross || filter || lossy) && !(here == nil && status["dither"] as? String == "off") ? "Dithered" : "Converted") to \(pl["to_bits"] as? Int ?? 0)-bit / \(String(format: "%g", Double(to) / 1000)) kHz"
         }
         let plain = pl["plain"] as? Bool == true, bits = "\(f.prefix { $0.isNumber })-bit / \(String(format: "%g", Double(r) / 1000)) kHz"
         if plain { return playing?.format ?? bits }
