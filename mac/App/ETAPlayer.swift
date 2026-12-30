@@ -128,6 +128,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private var ticks = 0
     var watched = false   // by a phone (Remote.swift)
     var asked = 0   // songs asked for so far
+    var switches = 0   // switches to ODE that etad took: a status read before one has the older switch
     var radio: (stream: RadioStream, asked: Int, ready: Bool, dir: URL?)?   // the station that is on, by `asked`: only its news counts. ready: it has sound, and goes to the player. dir: where the pipe is that an output of this Mac opens
     @Published var waiting = false   // for a station that was lost
     @Published var starting: Track?   // the last one, on its way to etad
@@ -247,7 +248,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         // seconds), and not at all while nothing is loaded and no window of ours can be seen.
         guard watched || busy || NSApp.windows.contains(where: { $0.canBecomeKey && $0.isVisible && $0.occlusionState.contains(.visible) }) else { return nil }
         ticks += 1
-        let mine = asked, ask = ask, moving = moving, slow = ticks % 2 == 1   // pairing and network lists: every 2 s
+        let mine = asked, over = switches, ask = ask, moving = moving, slow = ticks % 2 == 1   // pairing and network lists: every 2 s
         return Task.detached {
             await moving?.value   // before a stop is done it would still say "playing"
             var s = ask("status")
@@ -255,7 +256,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
             if let h { s["player"] = h.player }   // nil takes away etad's own
             let p = slow ? ask("peers") : nil, i = slow ? ask("interfaces") : nil
             await MainActor.run { [s] in
-                guard self.here == out, self.asked == mine, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
+                guard self.here == out, self.asked == mine, self.switches == over, self.moving == moving else { return }   // another output or song was chosen meanwhile, or none, or handed over: its place is in another queue
                 if let h {
                     if h.volume != self.hereVolume { self.hereVolume = h.volume }
                     if h.at != self.troubleAt { self.troubleAt = h.at; if !h.trouble.isEmpty { self.message = h.trouble; if h.player == nil { self.remember() } } }
@@ -670,6 +671,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if p.here == nil {
                     EtaPanel(p: p, pairedRow: { AnyView(CheckUpdate(p: p, name: $0, caption: $1, toggle: $2)) }, sidebar: true).scrollContentBackground(.hidden).modifier(Bar(width: $scrollBar))
+                    SwitchToODE(p: p)
                 } else { HereCard(p: p).onAppear { scrollBar = 0 } }
                 PlayTo(p: p)
             }
