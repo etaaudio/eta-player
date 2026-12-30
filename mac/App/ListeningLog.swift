@@ -44,6 +44,7 @@ import SwiftUI
     // ponytail: all plays are read at the start and stay in memory, about 250 bytes each. Add up old years if that gets slow
     init(_ file: URL, settings: UserDefaults = .standard) {
         (self.file, self.settings, paused, plays) = (file, settings, settings.bool(forKey: "listeningLogPaused"), Self.read(file))
+        now = plays.last.map { Now(play: $0, at: .infinity, counts: true, saved: $0.seconds) }   // the player goes on with its last song after a restart, and that is no new play
     }
 
     /// Nil: show no stats, as the log is paused or empty. A song has 0 plays until it counts as one.
@@ -77,12 +78,13 @@ import SwiftUI
         return true
     }
 
-    /// Each new status of the player. Radio isn't recorded: a station isn't a song.
+    /// Each new status of the player. Radio isn't recorded: a station isn't a song. At 0 nothing was heard yet: a song that goes on where it was is there until it has been wound.
     func follow(_ p: Player) {
         follow = p.$status.receive(on: DispatchQueue.main).sink { [weak self, weak p] _ in   // the queue, not the run loop: also while a menu is open
             MainActor.assumeIsolated {
-                guard let p, let pl = p.player, pl["state"] as? String == "playing", let t = p.playing, t.station == nil else { self?.hear(nil); return }
-                self?.hear(t, at: pl["position_s"] as? Double ?? 0, of: pl["duration_s"] as? Double ?? 0)
+                guard let p, let pl = p.player, pl["state"] as? String == "playing", let t = p.playing, t.station == nil,
+                      let at = pl["position_s"] as? Double, at > 0 else { self?.hear(nil); return }
+                self?.hear(t, at: at, of: pl["duration_s"] as? Double ?? 0)
             }
         }
     }

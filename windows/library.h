@@ -76,6 +76,7 @@ bool album_singles(const album *a);
 void shelf_free(shelf *s);
 void shelf_shared(const shelf *parts, map *out);   /* the folders with songs of several albums */
 int shelf_find(const shelf *s, const char *id);   /* the album with this ID, or the one it is part of now; -1: none */
+int shelf_song(const shelf *s, const song *t, int *at);   /* the album that shows this file, and which of its songs that is: itself, or the one that stands for it, where the same song is there from another folder. -1: none */
 void album_version(const album *a, int song, int *from, int *to);   /* the songs of the same version: an album in DSD and in FLAC plays one of them */
 const char *album_heading(const album *a, int song, char *out, size_t cap);   /* what stands above the version that begins with this song */
 void album_id(const song *s, char *out, size_t cap);
