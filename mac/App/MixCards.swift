@@ -48,7 +48,7 @@ struct MixCards: View {
             GaugeCard(i: i).frame(minWidth: 184)
             GenresCard(shares: i.genres).frame(minWidth: 206)
             ArtistsCard(artists: i.artists, art: art).frame(minWidth: 206)
-        }.frame(height: 240)
+        }.frame(height: 262)
     }
     /// "3 today, 12 more than the 30 days before".
     private static func compared(_ today: String, _ more: Double?, _ say: (Double) -> String) -> String {
@@ -78,15 +78,16 @@ private struct Card<Content: View>: View {
 
 private struct Big: View {
     let text: String
-    var body: some View { Text(text).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.5) }
+    var size: CGFloat = 34
+    var body: some View { Text(text).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.5) }
 }
 
 private struct NumberCard: View {
     let title: String, number: String, below: String
     var body: some View {
         Card(title: title) {
+            Big(text: number, size: 30).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Big(text: number)
             Text(below).font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -177,9 +178,10 @@ private struct ArtistsCard: View {
                     if n < artists.count {
                         HStack(spacing: 10) {
                             picture(artists[n]).frame(width: 30, height: 30).clipShape(Circle())
-                            Text(artists[n].name).foregroundStyle(.primary).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(MenuBarPanel.time(artists[n].seconds)).font(.caption).monospacedDigit().lineLimit(1).fixedSize()
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(artists[n].name).foregroundStyle(.primary)
+                                Text(MenuBarPanel.time(artists[n].seconds)).font(.caption).monospacedDigit()
+                            }.lineLimit(1)
                         }.accessibilityElement(children: .ignore).accessibilityLabel("\(n + 1), \(artists[n].name), \(MenuBarPanel.time(artists[n].seconds))")
                     } else {
                         HStack(spacing: 10) {
