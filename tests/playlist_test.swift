@@ -50,20 +50,20 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         nonisolated(unsafe) var sent: [String] = []
         r.ask = { _ in ["ok": true] }   // never the service that runs here
         r.send = { files, start in sent.append(files[start].name); files.forEach { close($0.fd) }; return nil }
-        r.list = MusicList(two)
+        r.list = ETAList(two)
         r.play(row: 0); r.playPause(); r.play(row: 1)
         await Task.detached { release(late); release(late) }.value; try await Task.sleep(nanoseconds: 500_000_000)
         check(sent == ["a.wav"], "only the song asked for last starts: \(sent)")
 
         // The song that plays is known by what was sent, not by its place or its file's name.
         func plays(_ i: Int, _ track: String) { r.status = ["player": ["state": "playing", "index": i, "track": track]] }
-        r.list = MusicList(["x/01.wav", "y/01.wav", "y/02.wav"].map { n in try? FileManager.default.createDirectory(at: dir.appendingPathComponent(n).deletingLastPathComponent(), withIntermediateDirectories: true); var t = Track(URL(fileURLWithPath: file(n))); t.playable = true; return t })
+        r.list = ETAList(["x/01.wav", "y/01.wav", "y/02.wav"].map { n in try? FileManager.default.createDirectory(at: dir.appendingPathComponent(n).deletingLastPathComponent(), withIntermediateDirectories: true); var t = Track(URL(fileURLWithPath: file(n))); t.playable = true; return t })
         let (x1, y1, y2) = (r.tracks[0], r.tracks[1], r.tracks[2])
         plays(1, "01.wav"); r.play(row: 1)
         check(r.playing?.id != y1.id, "a song that was asked for doesn't play yet")
         try await wait("it is sent") { sent.count == 2 }; try await Task.sleep(nanoseconds: 200_000_000)
         plays(2, "01.wav"); check(r.playing?.id == y1.id && r.list.at == 1, "the song that plays")
-        let fresh = Player(); fresh.list = MusicList([x1, y1, y2])
+        let fresh = Player(); fresh.list = ETAList([x1, y1, y2])
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "01.wav"]]; check(fresh.playing == nil, "two files of that name: no guess")
         fresh.status = ["player": ["state": "playing", "index": 1, "track": "02.wav"]]; check(fresh.playing?.id == y2.id, "one of that name is it")
 
@@ -72,7 +72,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         nonisolated(unsafe) var began: [Int] = [], commands: [String] = []
         z.send = { files, start in began.append(start); files.forEach { close($0.fd) }; return nil }
         z.ask = { if $0.hasPrefix("play") { usleep(200_000); commands.append($0) }; return ["ok": true] }
-        z.list = MusicList((0..<4).map { _ in var t = Track(URL(fileURLWithPath: a)); t.playable = true; return t })
+        z.list = ETAList((0..<4).map { _ in var t = Track(URL(fileURLWithPath: a)); t.playable = true; return t })
         func now(_ i: Int) { z.status = ["player": ["state": "playing", "index": i + 1, "position_s": 8.0, "duration_s": 9.0]] }
         func sends(_ n: Int, _ what: String) async throws { try await wait(what) { began.count == n && !z.busy } }
         check(!z.busy && z.list.following == 0, "nothing was played: the first one is next")
@@ -95,7 +95,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             let one = try sound("last one.wav"), two = try sound("last two.wav"), wav = try Data(contentsOf: one)
             nonisolated(unsafe) var sent: [[String]] = [], slow = 0.0, said: [String] = []
             func fresh(_ songs: [URL]? = nil) -> Player {   // none: as after a restart
-                if let songs { UserDefaults.standard.set(try? JSONEncoder().encode(MusicList(songs.map(Track.init))), forKey: "etaList") }
+                if let songs { UserDefaults.standard.set(try? JSONEncoder().encode(ETAList(songs.map(Track.init))), forKey: "etaList") }
                 let p = Player(); sent = []; said = []
                 p.send = { files, start in sent.append([files[start].name]); files.forEach { if $0.fd >= 0 { close($0.fd) } }; return nil }
                 p.ask = { if $0.hasPrefix("play") { usleep(UInt32(slow * 1e6)); said.append($0) }; return ["ok": true] }
@@ -158,7 +158,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         }
         func clicked() async throws -> (Player, Slow) {
             for k in ["etaList", "lastPlace"] { UserDefaults.standard.removeObject(forKey: k) }; let p = Player(), s = Slow(); p.watched = true; p.send = { s.send($0, $1) }; p.ask = { s.ask($0) }
-            try await Task.sleep(nanoseconds: 100_000_000); p.list = MusicList((0..<4).map { var t = Track(URL(fileURLWithPath: file("row \($0).wav"))); t.playable = true; return t }); return (p, s)
+            try await Task.sleep(nanoseconds: 100_000_000); p.list = ETAList((0..<4).map { var t = Track(URL(fileURLWithPath: file("row \($0).wav"))); t.playable = true; return t }); return (p, s)
         }
         func pause(_ s: Double) async throws { try await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
         func hears(_ p: Player, _ s: Slow, _ at: Double, _ state: String = "playing") async { s.l.withLock { (s.pos, s.state) = (at, state) }; await p.poll()?.value }
@@ -204,7 +204,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             await hears(p, s, 45, "paused"); s.log = []; p.play(row: 2); try await pause(0.3); check(s.log == ["resume"], "paused, it needs no new start for that: \(s.log)") }
         do { let (p, s) = try await clicked()
             var dsd = Track(url: URL(fileURLWithPath: file("row 4.dsf")), title: "Row 4", artist: "", format: "DSD64")
-            dsd.seconds = 90; dsd.playable = true; p.list = MusicList(p.tracks + [dsd])
+            dsd.seconds = 90; dsd.playable = true; p.list = ETAList(p.tracks + [dsd])
             p.play(row: 4); try await pause(0.3); await hears(p, s, 12); p.stop()
             check(p.startsAt(p.tracks[4]) == 12, "a DSD song keeps its place")
             p.playPause(); try await pause(0.3)
@@ -331,7 +331,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         let kind = pro.range(of: Data([0x61, 1, 2, 0, 0x44, 0xAC]))!.lowerBound, pro_ = dir.appendingPathComponent("pro.wma")
         pro[kind] = 0x62; try pro.write(to: pro_)
         check(!Track(pro_).playable && Track(pro_).format == "WMA Pro", "WMA Pro doesn't, and says so: \(Track(pro_).format)")
-        r.list = MusicList([try made(kinds[0].0, "y.m4a")])
+        r.list = ETAList([try made(kinds[0].0, "y.m4a")])
         r.status = ["player": ["format": "24-bit packed", "rate": 44_100, "track": "y.m4a", "bit_perfect": false]]
         check(r.quality == "Not bit-perfect · AAC 44.1", "never called bit-perfect: \(r.quality ?? "-")")
         r.status = ["player": ["format": "16-bit", "rate": 44_100, "track": "y.m4a", "bit_perfect": false, "to_rate": 44_100, "to_bits": 24, "loud": 40]]

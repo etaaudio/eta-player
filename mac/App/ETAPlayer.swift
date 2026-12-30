@@ -114,7 +114,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
 @MainActor final class Player: ObservableObject {
     static let shared = Player()   // not the window's: that can be closed and opened again, while the music goes on. (The tests make their own)
-    @Published var list = MusicList() { didSet { if list.rows != oldValue.rows || list.now != oldValue.now { save() } } }
+    @Published var list = ETAList() { didSet { if list.rows != oldValue.rows || list.now != oldValue.now { save() } } }
     let chooser = Chooser()   // of the songs that ETA adds to it
     var tracks: [Track] { list.tracks }
     @Published var status: [String: Any] = [:] { didSet { if let t = playing { if t != last { last = t }; if starting == nil, t.station == nil, t.id != list.now { list.plays(t.id) }; mark(t) }; keepPlace() } }
@@ -146,7 +146,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
 
     init() {
         chooser.p = self
-        list = UserDefaults.standard.data(forKey: "etaList").flatMap { try? JSONDecoder().decode(MusicList.self, from: $0) } ?? MusicList()   // no didSet in here. The playlist of 2.8 and before stays saved, unread, for whoever goes back to it
+        list = UserDefaults.standard.data(forKey: "etaList").flatMap { try? JSONDecoder().decode(ETAList.self, from: $0) } ?? ETAList()   // no didSet in here. The playlist of 2.8 and before stays saved, unread, for whoever goes back to it
         last = Self.kept()
         if let i = list.at, list.rows[i].track.url == last?.url { last = list.rows[i].track }
         place = UserDefaults.standard.data(forKey: "lastPlace").flatMap { try? JSONDecoder().decode(Place.self, from: $0) }; saved = place
@@ -267,7 +267,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         }
     }
 
-    /// The player has only songs that can't change any more (`MusicList.batch`). When they are over, the list's next one starts.
+    /// The player has only songs that can't change any more (`ETAList.batch`). When they are over, the list's next one starts.
     private func goOn(after was: [String: Any]?, _ song: Track?) {
         guard player == nil, stopped == nil, let was else { return }
         let at = was["position_s"] as? Double ?? 0, long = was["duration_s"] as? Double ?? 0, ended = was["state"] as? String == "playing" && long > 0 && at > long - 3   // else it was stopped
@@ -287,7 +287,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let row = list.at.map { list.rows[$0] }, at = starting == nil ? player?["position_s"] as? Double ?? 0 : 0, long = player?["duration_s"] as? Double ?? 0
         if let r = list.following { go(r, passes: true) } else { asked += 1; due = asked; starting = nil }   // what plays goes on until there is one
         guard let row, row.mood != nil, let ended else { return chooser.more() }
-        chooser.left(row, ended ? Heard(path: row.track.url.path, kind: .listen) : Heard(path: row.track.url.path, left: at, of: long))
+        chooser.left(row, ended ? Outcome(path: row.track.url.path, kind: .listen) : Outcome(path: row.track.url.path, left: at, of: long))
     }
     /// ETA has chosen songs, or found none.
     func came() {
@@ -356,7 +356,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "etaList") }
 
     /// Play this row, the last song from its place.
-    func play(row: Int, or before: MusicList? = nil) {
+    func play(row: Int, or before: ETAList? = nil) {
         guard tracks.indices.contains(row) else { return }
         let t = tracks[row]
         if starting?.id == t.id { return }   // a third click: it is on its way
@@ -369,8 +369,8 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         go(row, at: startsAt(t), or: before)
         chooser.more()
     }
-    /// Gives the player this row, with what `MusicList.batch` says. passes: if its file is gone, the next one plays. before: the list as it was, for when it doesn't start and the old song plays on.
-    private func go(_ row: Int, at: Double = 0, passes: Bool = false, or before: MusicList? = nil) {
+    /// Gives the player this row, with what `ETAList.batch` says. passes: if its file is gone, the next one plays. before: the list as it was, for when it doesn't start and the old song plays on.
+    private func go(_ row: Int, at: Double = 0, passes: Bool = false, or before: ETAList? = nil) {
         let (songs, start) = list.batch(row), urls = songs.map(\.url), song = songs[start]   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
         func started() {   // until then the old song plays, from the old queue
             list.gave(songs)
@@ -404,7 +404,7 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         return t
     }
     /// `starting` ends when the status shows the song, so that Stop doesn't flicker.
-    func done(_ mine: Int, _ e: String?, or before: MusicList? = nil, _ started: @MainActor () -> Void) async {
+    func done(_ mine: Int, _ e: String?, or before: ETAList? = nil, _ started: @MainActor () -> Void) async {
         if let e {
             message = e
             if asked == mine { if player == nil { stopped = starting } else if let before { list.back(to: before) } }

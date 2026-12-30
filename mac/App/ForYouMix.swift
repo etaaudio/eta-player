@@ -9,7 +9,7 @@ enum Mood: String, CaseIterable, Codable, Sendable {
 }
 
 /// What became of one of ETA's choices.
-struct Heard: Equatable, Sendable {
+struct Outcome: Equatable, Sendable {
     enum Kind: Equatable, Sendable { case skip(played: Double), listen }   // played: seconds
     let path: String, kind: Kind
 
@@ -32,7 +32,7 @@ struct MixSong: Equatable, Sendable {
 struct Taste: Sendable {
     private var genres: [String: Double] = [:], bands: [Int: Double] = [:]   // penalties, 0 to 0.6
 
-    init(_ events: [Heard], in songs: [String: MixSong]) {
+    init(_ events: [Outcome], in songs: [String: MixSong]) {
         var row = 0.0
         for e in events {
             let genre = songs[e.path].flatMap(Self.genre), band = songs[e.path].flatMap(Self.band)

@@ -4,12 +4,12 @@ import Foundation
 @MainActor final class Chooser: ObservableObject {
     @Published private(set) var mood = UserDefaults.standard.string(forKey: "etaMood").flatMap(Mood.init) ?? .balanced
     @Published private(set) var note: String?   // why the songs aren't by the mood, or why there are none
-    var heard: [Heard] = []   // the last ones, the oldest first: what it learns from. The listening log has those of before a restart
+    var heard: [Outcome] = []   // the last ones, the oldest first: what it learns from. The listening log has those of before a restart
     weak var p: Player?
     // The window sets these, and the test has its own.
     var library: @MainActor () -> @Sendable () -> [MixSong] = { { [] } }   // called here, and what it gives back elsewhere: that may take a while
     var addOn: @Sendable () throws -> URL = { try SuggestAddon.find(trusted: { MetaEngine.signed($0) }) }
-    var log: (Heard, ETAList.Row) -> Void = { _, _ in }
+    var log: (Outcome, ETAList.Row) -> Void = { _, _ in }
 
     private var jobs: [Bool: Task<Void, Never>] = [:]   // true: the library's shuffle, which doesn't wait for a slow add-on
     nonisolated private static let many = 25, limit = 10.0   // seconds, for reading the files
@@ -22,7 +22,7 @@ import Foundation
     }
 
     /// One of its own songs was left, or is over. After a skip it chooses anew.
-    func left(_ row: ETAList.Row, _ h: Heard) {
+    func left(_ row: ETAList.Row, _ h: Outcome) {
         heard = heard.suffix(99) + [h]
         log(h, row)
         if case .skip = h.kind { ask(fresh: true) } else { more() }
@@ -58,14 +58,14 @@ import Foundation
 
     // MARK: looking for them. Slow
 
-    private nonisolated static func suggested(_ q: ETAList.Question, _ seed: Track?, _ heard: [Heard], _ exe: URL) throws -> [ETAList.Row] {
+    private nonisolated static func suggested(_ q: ETAList.Question, _ seed: Track?, _ heard: [Outcome], _ exe: URL) throws -> [ETAList.Row] {
         let songs = try SuggestAddon.ask(exe, .init(seed: seed?.url.path ?? "", mood: q.mood.engine ?? "", count: many, played: q.played, feedback: heard))
         let found = playable(songs.map(\.path), by: .now + limit), rows = songs.compactMap { s in found[s.path].map { ETAList.Row(track: $0, mood: q.mood, why: s.why) } }
         if rows.isEmpty { throw SuggestAddon.Failure.nothing }
         return rows
     }
 
-    private nonisolated static func shuffled(_ q: ETAList.Question, _ last: Track?, _ heard: [Heard], _ library: [MixSong]) throws -> [ETAList.Row] {
+    private nonisolated static func shuffled(_ q: ETAList.Question, _ last: Track?, _ heard: [Outcome], _ library: [MixSong]) throws -> [ETAList.Row] {
         let told = Set(heard.map(\.path) + [last?.url.path].compactMap { $0 }), some = Dictionary(library.lazy.filter { told.contains($0.path) }.map { ($0.path, $0) }) { a, _ in a }
         var after = last.map { t in some[t.url.path] ?? MixSong(path: t.url.path, title: t.title, artist: t.artist, album: t.album, genre: "", bpm: nil) }
         var chance = SystemRandomNumberGenerator()

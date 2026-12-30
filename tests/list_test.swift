@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The list that ETA makes (mac/App/MusicList.swift, Chooser.swift) and how the player gets it. Part of playlist_test.swift, which calls `lists`.
+// The list that ETA makes (mac/App/ETAList.swift, Chooser.swift) and how the player gets it. Part of playlist_test.swift, which calls `lists`.
 import Foundation
 import SwiftUI
 
@@ -103,8 +103,8 @@ extension PlaylistTest {
         func forget() { for k in keys { UserDefaults.standard.removeObject(forKey: k) } }
 
         // The list by itself: one question at a time, and each answer once.
-        do { var l = MusicList(); let t = album.map(Track.init)
-            func eta(_ i: ClosedRange<Int>) -> [MusicList.Row] { i.map { MusicList.Row(track: Track(URL(fileURLWithPath: library[$0].path)), mood: .shuffle) } }
+        do { var l = ETAList(); let t = album.map(Track.init)
+            func eta(_ i: ClosedRange<Int>) -> [ETAList.Row] { i.map { ETAList.Row(track: Track(URL(fileURLWithPath: library[$0].path)), mood: .shuffle) } }
             func names() -> [String] { l.rows.map(\.track.url.lastPathComponent) }
             let q = l.ask(.shuffle, fresh: false)!
             check(l.ask(.shuffle, fresh: false) == nil, "asking for more twice is one question")
@@ -120,7 +120,7 @@ extension PlaylistTest {
             let q2 = l.ask(.shuffle, fresh: true)!; check(l.take(eta(7...8), for: q2) && Array(names()[3...]) == ["album0.wav", "album1.wav", "album2.wav", "album3.wav", "s7.wav", "s8.wav"], "other choices never touch an album that plays")
             check(l.stands(t.map(\.url.path)) == 3 && l.stands([library[7].path]) == nil, "the album is known to be there")
             _ = l.choose([Track(album[0])], from: 0); check(names()[5...] == ["album0.wav", "s7.wav", "s8.wav"], "another choice takes the place of the rest of it: \(names())")
-            let data = try JSONEncoder().encode(l), back = try JSONDecoder().decode(MusicList.self, from: data)
+            let data = try JSONEncoder().encode(l), back = try JSONDecoder().decode(ETAList.self, from: data)
             check(back.rows.map(\.track.url) == l.rows.map(\.track.url) && back.rows.map(\.mood) == l.rows.map(\.mood) && back.at == l.at && back.question == nil && back.rows.allSatisfy { $0.track.playable }, "it is the same after a restart")
         }
 
@@ -175,7 +175,7 @@ extension PlaylistTest {
         // Next is a skip, after which ETA chooses anew.
         do { let (p, d) = try await on(), n = names(p); d.goes(to: 7); await p.poll()?.value
             p.run("play next"); try await quiet(p)
-            check(d.said == ["start " + n[0], "start " + n[1]] && log == ["skipped \(p.tracks[0].title)"] && p.chooser.heard == [Heard(path: p.tracks[0].url.path, kind: .skip(played: 7))], "Next starts the next song, and is one skip: \(d.said) \(log)")
+            check(d.said == ["start " + n[0], "start " + n[1]] && log == ["skipped \(p.tracks[0].title)"] && p.chooser.heard == [Outcome(path: p.tracks[0].url.path, kind: .skip(played: 7))], "Next starts the next song, and is one skip: \(d.said) \(log)")
             check(Array(names(p)[..<2]) == Array(n[..<2]) && names(p) != n && names(p).count == 27 && Set(names(p)).count == 27, "the songs after it are other ones, and none comes twice")
             p.run("play next"); p.run("play next"); try await quiet(p)
             check(log.count == 3 && p.list.at == 3 && p.playing?.id == p.tracks[3].id, "two quick clicks are two skips: \(log)")

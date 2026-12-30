@@ -85,7 +85,7 @@
         clock = noon - 86400; play(l, "Paper Harbor", 0, 40); clock = noon; play(l, "Paper Harbor", 0, 50); play(l, "Stairs at Nine", 0, 40)
         check(l.played(song("Paper Harbor"))?.plays == 2 && l.played(song("Paper Harbor"))?.last == noon && l.played(song("Tin Orchard")) == nil, "how often a song was played, and when last")
         check(l.today(noon) == .init(time: 90, songs: 2, heard: 0, skipped: 0), "today's time and songs")
-        func chose(_ title: String, _ k: Heard.Kind, _ mood: Mood? = .calm) { l.chose(Heard(path: "/Demo Music/\(title).flac", kind: k), .init(track: song(title), mood: mood), time: clock) }
+        func chose(_ title: String, _ k: Outcome.Kind, _ mood: Mood? = .calm) { l.chose(Outcome(path: "/Demo Music/\(title).flac", kind: k), .init(track: song(title), mood: mood), time: clock) }
         chose("Paper Harbor", .listen); chose("Stairs at Nine", .skip(played: 3.5)); chose("Tin Orchard", .skip(played: 40)); chose("Moth Parade", .listen, nil)
         check(l.today(noon) == .init(time: 90, songs: 2, heard: 1, skipped: 2), "ETA's choices heard to the end and skipped, without the listener's own")
         l.hear(nil); let again = opened()

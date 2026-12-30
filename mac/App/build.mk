@@ -13,7 +13,7 @@ LIBRARY := $(addprefix ../eta-library/,Library.swift Albums.swift SameCover.swif
 RADIO := $(addprefix ../eta-radio/,Stations.swift RadioStream.swift) App/RadioPlay.swift
 RADIOVIEW := ../eta-radio/RadioView.swift
 # The list that ETA makes, without its page (ForYou.swift).
-LIST := App/MusicList.swift App/ForYouMix.swift App/SuggestAddon.swift App/Chooser.swift
+LIST := App/ETAList.swift App/ForYouMix.swift App/SuggestAddon.swift App/Chooser.swift
 # What it shares with ETA Player for Windows, in C.
 LIBCORE := ../eta-library/LibraryCore
 # META=<whole path to eta-meta> puts ETA Meta beside the player, once packaging/meta-check.sh finds nothing wrong; its license is beside it, as eta-meta-LICENSE.txt. An installer has it if META is set for ETA's packaging/mac-pkg.sh. Without it, "Tidy Up Library" and "Album Art" aren't in the menu.

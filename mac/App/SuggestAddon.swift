@@ -25,7 +25,7 @@ enum SuggestAddon {
     }
 
     struct Request: Sendable {
-        var seed: String, mood: String, count: Int, played: [String], feedback: [Heard]
+        var seed: String, mood: String, count: Int, played: [String], feedback: [Outcome]
 
         var json: Data {
             struct Event: Encodable { let path, event: String, played_s: Double? }
