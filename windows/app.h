@@ -34,7 +34,6 @@ extern order half;                                   /* tempo or key: what Tempo
 extern bool browsing;      /* the library in place of the playlist */
 extern bool twice;         /* the mouse button that is down, or just was: the second click of a double-click */
 
-double now_s(void);
 ink fg(float a);           /* the text's colour: 1, 0.6 for what is less important */
 ink calm(float turn);      /* the playing cover's colour, for what is set or shown in it; turn: that many degrees further round the colour wheel */
 ink wash(void);            /* the colour behind everything, on its way to the playing cover's */

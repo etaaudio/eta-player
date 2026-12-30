@@ -338,7 +338,11 @@ uint64_t sum_of(const void *p, size_t n, uint64_t s)
     for (const uint8_t *b = p; n--; b++) s = (s ^ *b) * 1099511628211u;
     return s;
 }
-void sample_name(const char *song, double changed, char out[SAMPLE_NAME]) { snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0))); }
+void sample_name(const char *song, double changed, bool large, char out[SAMPLE_NAME])
+{
+    uint64_t sum = sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0));
+    snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)(large ? sum_of("large", 5, sum) : sum));
+}
 bool sample_ours(const char *n, bool *unfinished)   /* 0123456789abcdef.cover, or 0123456789abcdef-01234567.new */
 {
     static const char HEX[] = "0123456789abcdef";

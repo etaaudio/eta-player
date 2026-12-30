@@ -10,6 +10,7 @@
 - **Mac:** a playlist you made with an earlier version isn't shown any more. It isn't deleted: if you go back to 2.8, it is there as you left it.
 - **Mac:** Pause works while a song loads, from the window, the menu bar, the media keys and the iPhone remote. The song then waits at its start, or where it was, until you press Play. If another song still plays, that one pauses at once. Before, the press did nothing or paused the old song, and the new one started anyway.
 - **Mac:** a music folder no longer comes back or goes missing after you close the window and open it again while the library is still being read. The window now always shows the same library.
+- **Windows:** large covers are kept on this PC too, the 1000 you saw last, about 150 MB. So the covers in the middle are sharp at once, also while your NAS is off. While you scroll the covers are soft, and the five in the middle become sharp once the row stands still. A cover you have scrolled past is no longer read. As on the Mac.
 - **Windows:** the library lists its folders and reads its songs many at once, and the covers four at a time, as on the Mac. That is faster from a NAS, and one file that hangs no longer keeps the others from showing. A hard disk still reads one file at a time.
 - **Windows:** ETA Player opens with the covers, and the album of the last song in the middle, as on the Mac.
 - **Windows:** a double-click on a cover plays the album, as on the Mac.

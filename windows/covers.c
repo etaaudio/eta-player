@@ -336,7 +336,7 @@ static lean leaning(float x, float y, float size, float tilt, float half)
     return (lean){ x - half * cs * size * far_, x + half * cs * size * near_, y, 2 * half * size * far_, 2 * half * size * near_ };
 }
 
-/* While the row moves fast, faster than its pictures come: no sharp covers, which would be past before they are there, and the small ones of the next picture are asked for in time. */
+/* While the row moves fast, faster than its pictures come: the small ones of the next picture are asked for in time. */
 static bool rushing;
 static double ahead;   /* how many covers the row moves from one picture to the next */
 static void watch_pace(void)
@@ -350,19 +350,32 @@ static void watch_pace(void)
 static void ask_ahead(void)
 {
     int m = (int)floor(where + ahead + 0.5);
-    bool none;
-    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover(row[shown[i]]->face, row[shown[i]]->dated, false, &none);
-    go_on();   /* the sharp ones once it rests */
+    for (int d = 10; d >= 0; d--) for (int i = m - d; i <= m + d; i += d ? 2 * d : 1) if (i >= 0 && i < nshown) cover_in_row(row[shown[i]]->face, row[shown[i]]->dated, false, NULL);
+    go_on();
+}
+
+/* The five in the middle are sharp once the row stands still for a moment; the others stay small pictures, which are softer as they are stretched, as on the Mac. */
+static double sharp_since(void)   /* 0: they aren't */
+{
+    static double was = -1, rested;
+    double t = now_s();
+    bool on = fabs(where - floor(where + 0.5)) < 0.01;
+    if (where != was || !on) rested = t;
+    was = where;
+    if (on && t - rested < 0.1) go_on();
+    return on && t - rested >= 0.1 ? rested + 0.1 : 0;
 }
 
 /* One cover, `d` places from the middle, leaning away, and its reflection. */
-static void cover_at(view *v, const album *a, int k, double d, float side, float mx, float my, ink floor_)
+static void cover_at(view *v, const album *a, int k, double d, float side, float mx, float my, ink floor_, double sharp)
 {
     float c = (float)fmin(fmax(d, -1), 1), size = side * (1 - 0.16f * fabsf(c)), x = mx + side * (c * 0.68f + ((float)d - c) * 0.24f);
     float tilt = still ? 0 : c * 62 * 3.14159265f / 180, refl = size * 0.22f;
-    bool none;
-    picture *p = cover(a->face, a->dated, fabs(d) < 2.5 && !rushing, &none);
-    if (!p && fabs(d) < 2.5 && !rushing) p = cover(a->face, a->dated, false, &none);
+    double came = 0;
+    picture *p = cover_in_row(a->face, a->dated, false, NULL), *big = sharp > 0 && fabs(d) < 2.5 ? cover_in_row(a->face, a->dated, true, &came) : NULL;
+    float clear = !big ? 0 : still || !p ? 1 : (float)fmin((now_s() - fmax(sharp, came)) / 0.15, 1);
+    if (big && clear < 1) go_on();
+    if (!p) p = big;
     bool plays = a == playing_album();
     lean l = leaning(x, my, size, tilt, 0.5f);
     float left = l.left, right = l.right;
@@ -373,7 +386,7 @@ static void cover_at(view *v, const album *a, int k, double d, float side, float
     if (p) draw_lean(v, p, l, 2, refl, 0.28f);
     lean_floor(v, l, 2, refl, fade(floor_, 0.2f), floor_);
     if (plays) lean_glow(v, leaning(x, my, size, tilt, 0.5f + GLOW_ROOM), turned, shine(a));
-    if (p) draw_lean(v, p, l, 0, 0, 1);
+    if (p) { if (clear < 1) draw_lean(v, p, l, 0, 0, 1); if (big) draw_lean(v, big, l, 0, 0, clear); }
     else if (fabsf(tilt) < 0.01f) plain_cover(v, a, at(left, my - size / 2, right - left, size), 1);
     else lean_fill(v, l, grey(0.24f, 1));
     if (!plays && fabsf(c) > 0.01f) lean_fill(v, l, grey(0, 0.35f * fabsf(c)));   /* the light is on the middle one, and on the one that plays */
@@ -689,10 +702,11 @@ void covers_draw(view *v, box b, float below)
     float my = b.y + top + flow / 2 - side_now * 0.1f;
     int z = (int)where + 11 < nshown ? (int)where + 11 : nshown, f = (int)where - 9 > 0 ? (int)where - 9 : 0, m = middle();
     watch_pace();
+    double sharp = sharp_since();
     for (int d = 12; d >= 0; d--)   /* the far ones first */
         for (int sgn = -1; sgn <= 1; sgn += 2) {
             int i = m + sgn * d;
-            if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl);
+            if ((d || sgn > 0) && i >= f && i < z) cover_at(v, row[shown[i]], i, i - where, side_now, b.w / 2, my, fl, sharp);
         }
     if (rushing) ask_ahead();
     clip_pop(v);

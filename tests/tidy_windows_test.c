@@ -490,6 +490,58 @@ static int total(void)   /* how many albums the slab says there are */
     const wchar_t *at = wcsstr(t.name, L" of ");
     return at ? _wtoi(at + 4) : -1;
 }
+static unsigned crc(const unsigned char *p, size_t n) { unsigned c = ~0u; while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0); } return ~c; }
+static unsigned char *big(unsigned char *p, unsigned v) { for (int i = 0; i < 4; i++) p[i] = (unsigned char)(v >> (24 - 8 * i)); return p + 4; }
+static void stripes(const char *name)   /* a PNG of 700 x 700, black and white lines of 2: small, it is all grey */
+{
+    enum { SIDE = 700, RAW = SIDE * (SIDE + 1), BLOCK = 65535 };
+    static unsigned char f[RAW + 1000], raw[RAW];
+    static const unsigned char head[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, SIDE >> 8, SIDE & 255, 0, 0, SIDE >> 8, SIDE & 255, 8, 0, 0, 0, 0 };
+    unsigned a = 1, b = 0;
+    for (int i = 0; i < RAW; i++) { int x = i % (SIDE + 1); raw[i] = x && (x - 1) / 2 % 2 ? 255 : 0; a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    memcpy(f, head, sizeof head);
+    unsigned char *p = big(f + sizeof head, crc(f + 12, 17)), *len = p, *data = p + 4;
+    memcpy(data, "IDAT\x78\x01", 6); p = data + 6;
+    for (int at = 0; at < RAW; at += BLOCK) {   /* not compressed */
+        int n = RAW - at < BLOCK ? RAW - at : BLOCK;
+        *p++ = at + n == RAW; *p++ = (unsigned char)n; *p++ = (unsigned char)(n >> 8); *p++ = (unsigned char)~n; *p++ = (unsigned char)(~n >> 8);
+        memcpy(p, raw + at, (size_t)n); p += n;
+    }
+    p = big(p, b << 16 | a);
+    big(len, (unsigned)(p - data - 4));
+    p = big(p, crc(data, (size_t)(p - data)));
+    memcpy(p, "\0\0\0\0IEND\xAE\x42\x60\x82", 12);
+    put(name, f, (size_t)(p + 12 - f));
+}
+static bool sharp(void)   /* the lines on the cover in the middle can be seen: the small one is grey, and in Wine, which only leaves lines out as it shrinks, has wider ones */
+{
+    HWND h = FindWindowW(MAIN, NULL);
+    RECT r;
+    int was = 0, changes = 0;
+    LONG y = above(200);
+    GetClientRect(h, &r);
+    HDC c = GetDC(h);
+    for (int x = r.right / 2 - 30; x < r.right / 2 + 30; x++) { int g = GetGValue(GetPixel(c, x, y)); changes += abs(g - was) > 100; was = g; }
+    ReleaseDC(h, c);
+    return changes > 25;
+}
+static void large_covers(void)
+{
+    char at[MAX_PATH + 60], list[MAX_PATH + 60];
+    PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(TIDY, NULL));   /* it lies over the covers */
+    CreateDirectoryA("Music\\Zebra", NULL); silence("Music\\Zebra\\Zebra.wav"); stripes("Music\\Zebra\\cover.png");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    look_for(L"Zebra"); check(UNTIL(albums(L" of 1")), "an album with fine lines on its cover");
+    KEY(VK_ESCAPE);
+    check(UNTIL(sharp()), "its cover is sharp once the row stands still");
+    Sleep(500);
+    PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);
+    snprintf(list, sizeof list, "%s\\Music\\Zebra\\Zebra.wav\r\n", dir); put("ETA\\playlist.txt", list, strlen(list));
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Zebra\\Zebra.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    check(MoveFileA("Music", "Away"), "the disk with the music goes away");
+    check(begins() && OPEN && UNTIL(there(MAIN, L"Zebra, ")) && UNTIL(sharp()), "and after a start the cover is still sharp");
+    MoveFileA("Away", "Music");
+}
 static void many_files(void)   /* one that hangs holds up only itself: whoever opens it waits for as long as the test has this lock on it. Wine doesn't know such locks */
 {
     static OVERLAPPED o;
@@ -528,7 +580,7 @@ int main(int argc, char **argv)
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!begins()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); many_files(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); last_song(); moves(); release_dates(); key(); album_art(); folder_covers(); large_covers(); many_files(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

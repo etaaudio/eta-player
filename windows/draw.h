@@ -96,7 +96,10 @@ void icon(view *v, float x, float y, wchar_t code, float size, ink c);   /* its 
 
 /* Pictures: read on threads of their own, wanted by the song's path. NULL: not there yet, or none (*none tells). WM_APP_COVER is posted when one arrives. */
 typedef struct picture picture;
+double now_s(void);
 picture *cover(const char *song, double changed, bool large, bool *none);
+picture *cover_in_row(const char *song, double changed, bool large, double *came);   /* for the row of covers: only of this size, and when it came. One that left the row before its turn isn't read */
+void row_drawn(void);                                            /* what the row didn't ask for since the last time has left it */
 bool cover_hue(const char *song, double changed, double *hue);   /* false: not read yet; below 0: no colour; 2: no cover */
 bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it is: the sum of its file, or 0 for none; false: not read yet */
 bool cover_second(const char *song, double changed, double *main, float c[3], bool *two);   /* its other colour (eta_glow_second), if there is one, from the small picture. Looks at every pixel of it: once will do. main: its hue, or 2; false: not read yet */
@@ -106,7 +109,7 @@ bool cover_alone(const char *song);                              /* its folder i
 extern const wchar_t *const COVER_FILES[5];                      /* cover.jpg and so on, beside the songs */
 #define NO_COVER_FILES 125911584000000000u                       /* `beside`: this and the dates of the COVER_FILES in the song's folder, all added up; 0: not known */
 bool cover_look(const char *song, double changed, uint64_t beside, uint8_t px[24 * 24 * 4]);   /* shrunk, for look_of, and its sample is kept; for a thread */
-/* Samples: the small covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off. */
+/* Samples: the covers of the library's albums, kept in %LOCALAPPDATA%\ETA\Covers, so that they show at once and while a NAS is off: all of them small, and large those seen last. */
 bool sample_there(const char *song, double changed, uint64_t beside);   /* made with these files beside it; or none are kept here: nothing to make */
 void samples_tidy(const shelf *s);                               /* removes those of songs that aren't in it */
 void cover_changed(const char *folder, const shelf *s);          /* the album in it has another cover now: read anew when it is wanted, and the samples of its songs in s go. NULL: any may have */

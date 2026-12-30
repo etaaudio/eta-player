@@ -670,10 +670,11 @@ static void test_samples(void)
     char a[SAMPLE_NAME], b[SAMPLE_NAME];
     bool half;
     assert(sum_of("a", 1, 0) == 0xaf63dc4c8601ec8cu && sum_of("foobar", 6, 0) == 0x85944171f73967e8u && sum_of("bar", 3, sum_of("foo", 3, 0)) == sum_of("foobar", 6, 0));   /* FNV-1a's own examples */
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, a);
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, false, a);
     assert(strlen(a) == SAMPLE_NAME - 1 && sample_ours(a, &half) && !half);
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.635, b); assert(strcmp(a, b));   /* changed */
-    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\2.flac", 13442868188.634, b); assert(strcmp(a, b));
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.635, false, b); assert(strcmp(a, b));   /* changed */
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\2.flac", 13442868188.634, false, b); assert(strcmp(a, b));
+    sample_name("D:\\Music\\\xe9\x9f\xb3\xe6\xa5\xbd\\1.flac", 13442868188.634, true, b); assert(strcmp(a, b) && sample_ours(b, &half) && !half);   /* the large one */
     assert(sample_ours("0123456789abcdef-89abcdef.new", &half) && half);
     static const char *const NOT[] = { "", "cover", "0123456789abcdef", "0123456789ABCDEF.cover", "0123456789abcde.cover", "0123456789abcdef0.cover", "0123456789abcdef.cover.bak", "0123456789abcdef.jpg",
                                        "x0123456789abcdef.cover", "0123456789abcdef-89abcde.new", "0123456789abcdef-89abcdef.cover", "0123456789abcdef.new", "0123456789abcdef-89abcdef0.new", "folder.jpg" };

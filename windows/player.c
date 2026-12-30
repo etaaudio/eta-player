@@ -787,6 +787,7 @@ static void paint(void)
     if (panel_open || panel_room() > 0) panel_draw(v, at(v->w - 362, 8, 350, v->h_ - 8 - BELOW));
     results_draw(v, search_right, BAR);
     view_end(v);
+    row_drawn();
     access_focus(v);
 }
 

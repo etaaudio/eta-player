@@ -117,7 +117,7 @@ double strip_place(const strip *s, double x);   /* 2.5: between the third and th
 int strip_album(const strip *s, double x);
 /* A small cover kept on this computer: its file's name, from the song's path and date, so a changed song has another. */
 enum { SAMPLE_NAME = 23 };
-void sample_name(const char *song, double changed, char out[SAMPLE_NAME]);
+void sample_name(const char *song, double changed, bool large, char out[SAMPLE_NAME]);
 bool sample_ours(const char *name, bool *unfinished);   /* made by us; unfinished: under the name it had while it was written */
 uint64_t sum_of(const void *p, size_t n, uint64_t before);   /* FNV-1a; before: 0, or the sum of what comes before */
 /* Beats a minute from mono sound at 22050 Hz, 0: no clear beat. Half or double what a listener would tap can happen. */
