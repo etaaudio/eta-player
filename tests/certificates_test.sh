@@ -13,6 +13,7 @@ search() {   # search [keychain]: codesign finds an identity only in a keychain 
     security list-keychains -d user -s "$@" ${more:+"$more"}
 }
 trap 'search; for k in old new other; do security delete-keychain "$d/$k.keychain-db" 2>/dev/null || true; done; rm -rf "$d"' EXIT
+trap 'exit 1' HUP INT TERM   # a job that is cancelled puts the list back, too
 for k in old new other; do   # all of them are called "ETA Audio"
     /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ETA Audio" \
         -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=codeSigning -keyout "$d/key" -out "$d/$k.pem" 2>/dev/null

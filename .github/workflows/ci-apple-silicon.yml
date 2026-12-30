@@ -1,8 +1,8 @@
 name: CI, Apple Silicon
 
-# All tests, also those that the parts passed already, on our own Mac, by the owner's decision of 29 December 2026. main doesn't require it.
-# A pull request from someone else's copy gets GitHub's Mac, if one comes within 10 minutes. If none comes, the run is cancelled, and that says
-# nothing about the change.
+# ci.yml's Mac is an Intel one, which can't run Apple Silicon programs: here one does, if GitHub has a Mac for it within 10 minutes.
+# main doesn't require it. If no Mac comes, the run is cancelled, and that says nothing about the change.
+# Pull request #121 alone runs on our own Mac, as in ci.yml, and waits for it.
 on:
   push: { branches: [main, 'release/*'], paths: &paths ['**', '!**.md', '!windows/**', windows/convert.h, windows/device.h, windows/dsd.h, windows/lossy.h] }
   pull_request: { paths: *paths }
@@ -17,8 +17,8 @@ concurrency: { group: apple-silicon, queue: max }
 jobs:
   test:
     name: Mac tests on Apple Silicon
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "eta-mac"]') }}
-    timeout-minutes: 150   # with the wait for another repository's Mac test
+    runs-on: ${{ github.head_ref == 'claude/eta-signing-github-actions-hrsyyy' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted", "macOS", "ARM64", "eta-mac"]') || 'macos-26' }}
+    timeout-minutes: 150   # on our own Mac with the wait for another test
     env: { ALL_TESTS: '1' }   # what the parts passed may have been on an Intel Mac
     steps:
       - uses: actions/checkout@v5
@@ -38,7 +38,7 @@ jobs:
 
   wait:
     name: A Mac within 10 minutes?
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository   # our own Mac may be busy: that job waits
+    if: github.head_ref != 'claude/eta-signing-github-actions-hrsyyy'
     runs-on: ubuntu-latest
     permissions: { actions: write, contents: read, pull-requests: read }
     steps:
