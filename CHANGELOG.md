@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Windows:** ETA Player always warns before music plays at full volume on this PC's own outputs. If you turn Convert When Needed off while the volume is below 100 %, a message says so, also when nothing plays, and nothing starts until you press Play after it. Before, the warning came only while a song was playing or paused, and the next song could start much louder.
+- **Windows:** Pause works while a song loads. The song then waits, paused, until you press Play. Before, only the song before it paused, and the new one started.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.
 - **Mac and Windows:** Play Mode icons stay sharp. The ones that are not chosen are white in the dark look. The chosen icon keeps its colour and the pill.
 - **Mac:** ETA Player can live in the menu bar, and does by default. A click on its icon minimizes the window to the Dock, and the music plays on. A click while the window is minimized, hidden, covered or closed shows it again. A right-click (or Control-click) opens a panel with the song and its cover, Play/Pause and Stop, the next three songs (Up Next), and, from the listening log, how often this song was played and today's listening time. View and More have "Show in Menu Bar" to turn it off.

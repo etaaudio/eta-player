@@ -99,6 +99,8 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void hold_song(bool on);                             /* the song on its way waits, paused, or plays after all: the last press counts */
+bool on_hold(bool otherwise);                        /* which of them was pressed; otherwise: neither */
 void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
 bool run_now(char *cmd);                             /* on this thread; cmd is freed. False: it failed */
 void poll_start(void);
@@ -113,6 +115,8 @@ int out_rate(void);                                  /* the user's sample rate f
 void out_set_rate(int r);
 bool out_dop(void);                                 /* DSD songs go to it as DoP, because the user says that it knows DoP; else as PCM. Not for ASIO */
 void out_set_dop(bool on);
+void out_set_convert(bool on);                       /* Convert When Needed */
+bool out_may_start(void);                            /* false: the user was warned of full volume instead, and the next Play plays */
 int out_feed(void);                                  /* its crossfeed, as in BAE: 1 low, 2 medium, 3 strong, 5 custom, 6 resistor; below 0: off, and which it was */
 void out_set_feed(int f);
 int out_feed_value(int i);                           /* 0: tenths of a dB below the direct sound, 1: Hz, 2: microseconds; 3, 4: the resistor and the source, powers of ten in ohms */

@@ -638,6 +638,27 @@ void out_set_filter(int f) { set_setting(filter_key(), f); }
 bool out_filter_there(int said) { return eta_filter_there(said); }
 static const wchar_t *dop_key(void) { static wchar_t k[210]; swprintf(k, N(k), L"dop %ls", out_id); return k; }
 bool out_dop(void) { return setting(dop_key(), 0); }
+/* With Convert When Needed off nothing turns the volume down. "full volume" says that the user was told since: without it, whatever ran or crashed meanwhile, they are told before anything starts. */
+static bool untold(void) { return out_here && !setting(L"convert", 1) && setting(L"volume", 100) < 100 && !setting(L"full volume", 0); }
+bool out_may_start(void)
+{
+    static bool tells;   /* a song that would come next while the box is open */
+    if (!untold()) return true;
+    if (tells) return false;
+    tells = true;
+    message(L"With Convert When Needed off, music plays at full volume. Turn your amplifier down, then press play.");
+    set_setting(L"full volume", 1);
+    tells = false;
+    return false;
+}
+void out_set_convert(bool on)
+{
+    if (!on && setting(L"volume", 100) < 100) { turn_done(turn_take()); set_setting(L"full volume", 0); }   /* both before it is off: a song on its way doesn't start, and a crash in between loses no warning */
+    set_setting(L"convert", on);
+    run("play convert %s", on ? "on" : "off");
+    redraw();   /* the switch is off behind the box */
+    if (!on) out_may_start();
+}
 void out_set_dop(bool on) { set_setting(dop_key(), on); }
 static const wchar_t *feed_key(void) { static wchar_t k[215]; swprintf(k, N(k), L"crossfeed %ls", out_here ? out_id : L"receiver"); return k; }
 int out_feed(void) { int f = setting(feed_key(), -2); return abs(f) == 4 ? f / 2 : f >= -6 && f <= 6 && f ? f : -2; }   /* 4 was Mono, which is gone: medium */
@@ -779,7 +800,7 @@ int out_ask(int ms, const char *cmd, char *out, size_t cap)
     if (child && !had && out_filter() != FILTER_AUTO) { snprintf(turn_to, sizeof turn_to, "play filter %s", FILTER_WORDS[out_filter()]); talk(10000, turn_to, all, sizeof all); }
     if (child && !had && setting(L"precise", 0)) talk(10000, "play modulator 7", all, sizeof all);
     if (child && !had && !setting(L"album queue", 1)) talk(10000, "play album-queue off", all, sizeof all);
-    if (child && !had && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started */
+    if (child && (!had || !strncmp(cmd, "play files ", 11)) && outdated()) snprintf(all, sizeof all, "{\"ok\":true}");   /* stopped, or another song chosen, while it started or while this waited */
     else if (child && !talk(had ? ms : 10000, cmd, all, sizeof all)) lose("the device's driver stopped working. Press play to try again.");
     else if (child && status && jbool(all, "stuck")) lose("the device isn't responding. Unplug it and plug it in again. Then press play.");
     if (child && status && jnum_or(all, "rates", 0) > 0) asio_has = (uint32_t)jnum_or(all, "rates", 0);
