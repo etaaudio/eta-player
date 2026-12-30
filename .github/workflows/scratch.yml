@@ -1,0 +1,16 @@
+name: Scratch, For You on a hosted Mac (not for merging)
+on: { push: { branches: [claude/for-you-list-shots] } }
+permissions: { contents: read }
+concurrency: { group: shots, cancel-in-progress: true }
+jobs:
+  shots:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }
+    steps:
+      - uses: actions/checkout@v5
+        with: { submodules: recursive }
+      - run: bash scratch/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: scratch/results }
