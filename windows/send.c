@@ -35,31 +35,6 @@ int ask_within(int ms, const char *cmd, char *out, size_t cap)
 /* ponytail: a strstr JSON reader, enough for eta-send's replies, whose top-level keys come before the
  * nested ones: the first `"key":` wins, so nested objects (player, rx) are copied out with jsub and read
  * on their own. A real parser if a key ever collides. */
-const char *jfind(const char *j, const char *key)
-{
-    char k[64];
-    snprintf(k, sizeof k, "\"%s\":", key);
-    const char *p = j ? strstr(j, k) : NULL;
-    return p ? p + strlen(k) : NULL;
-}
-
-/* One past the end of the JSON value at p. */
-static const char *jend(const char *p)
-{
-    int depth = 0;
-    bool str = false;
-    for (; *p; p++) {
-        if (str) {
-            if (*p == '\\' && p[1]) p++;
-            else if (*p == '"') { str = false; if (!depth) return p + 1; }
-        } else if (*p == '"') str = true;
-        else if (*p == '{' || *p == '[') depth++;
-        else if (*p == '}' || *p == ']') { if (!depth) return p; if (!--depth) return p + 1; }
-        else if (*p == ',' && !depth) return p;
-    }
-    return p;
-}
-
 void jsub(const char *j, const char *key, char *out, size_t cap)
 {
     const char *p = jfind(j, key), *e = p ? jend(p) : p;
@@ -67,18 +42,6 @@ void jsub(const char *j, const char *key, char *out, size_t cap)
     if (n >= cap) n = 0;
     memcpy(out, p ? p : "", n);
     out[n] = 0;
-}
-
-double jnum(const char *j, const char *key)
-{
-    const char *p = jfind(j, key);
-    return p && (*p == '-' || (*p >= '0' && *p <= '9')) ? strtod(p, NULL) : NAN;
-}
-
-bool jbool(const char *j, const char *key)
-{
-    const char *p = jfind(j, key);
-    return p && !strncmp(p, "true", 4);
 }
 
 /* A string value as UTF-16; "" if absent or not a string. */
@@ -105,24 +68,11 @@ const wchar_t *jstr(const char *j, const char *key, wchar_t *out, int cap)
     return out;
 }
 
-/* The next object of the array text at *p (ending at end), copied to out; false at the end. */
-bool jnext(const char **p, const char *end, char *out, size_t cap)
-{
-    const char *b = strchr(*p, '{');
-    if (!b || b >= end) return false;
-    const char *e = jend(b);
-    size_t n = (size_t)(e - b) < cap ? (size_t)(e - b) : cap - 1;
-    memcpy(out, b, n);
-    out[n] = 0;
-    *p = e;
-    return true;
-}
-
 /* ---- commands, on their own thread so a busy eta-send never stalls the window ---- */
 
 /* Each play and each stop gets a number on the window's thread, for its own thread may be late: a song is decoded first, and a disk or a driver may be slow. They are carried out one at a
  * time. A play that isn't the newest any more does nothing, and neither does a stop when something newer was carried out. */
-static volatile LONG asked, done;
+static volatile LONG asked, done, went_well;
 static _Thread_local LONG mine;   /* 0: a command without a number */
 static SRWLOCK one_by_one = SRWLOCK_INIT;
 
@@ -131,6 +81,7 @@ void turn_done(LONG n) { for (LONG was; (was = done) < n && InterlockedCompareEx
 bool on_its_way(void) { return done != asked; }
 bool outdated(void) { return mine && mine != asked; }
 bool still_so(LONG n) { return n == asked; }
+bool turn_ok(LONG n) { return n == went_well; }
 
 bool run_now(char *cmd)
 {
@@ -180,10 +131,31 @@ void run_turn(char *cmd, LONG n, double from)
     if (n > done && (n == asked || !strcmp(cmd, "play stop"))) {
         bool song = strcmp(cmd, "play stop"), ok = run_now(cmd);
         if (ok && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+        if (ok) went_well = n;
         if (ok && song) hold_tell(n, true);
     } else free(cmd);
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
+}
+/* Next and Previous are for the queue that was there when they were pressed: after a play that came since, one that is late would pass over a song of the new queue. */
+typedef struct { LONG n; char cmd[20]; } move;
+static DWORD WINAPI move_thread(void *arg)
+{
+    move *m = arg;
+    AcquireSRWLockExclusive(&one_by_one);
+    char *c = m->n == asked ? _strdup(m->cmd) : NULL;
+    if (c) run_now(c);
+    ReleaseSRWLockExclusive(&one_by_one);
+    free(m);
+    return 0;
+}
+void run_move(const char *cmd)
+{
+    move *m = malloc(sizeof *m);
+    if (!m) return;
+    m->n = asked; snprintf(m->cmd, sizeof m->cmd, "%s", cmd);
+    HANDLE t = CreateThread(NULL, 0, move_thread, m, 0, NULL);
+    if (t) CloseHandle(t); else free(m);
 }
 static DWORD WINAPI run_thread(void *arg) { run_now(arg); return 0; }
 static DWORD WINAPI stop_thread(void *n) { char *c = _strdup("play stop"); if (c) run_turn(c, (LONG)(LONG_PTR)n, 0); return 0; }
@@ -233,6 +205,8 @@ void run_next(const char *fmt, ...)
     if (t) before = t; else free(a);   /* `before` stays, for the next one */
 }
 
+static volatile LONG poll_ms = 1000;
+void poll_often(bool on) { poll_ms = on ? 200 : 1000; }
 static DWORD WINAPI poller(void *arg)
 {
     (void)arg;
@@ -246,7 +220,7 @@ static DWORD WINAPI poller(void *arg)
         else {
             at = now;
             snprintf(last, sizeof last, "%s", s ? s : "");
-            if (!PostMessageW(win, WM_APP_STATUS, 0, (LPARAM)s)) free(s);
+            if (!PostMessageW(win, WM_APP_STATUS, (WPARAM)now, (LPARAM)s)) free(s);   /* now: what was carried out before it was asked for */
         }
         if (tick % 2 == 0) {   /* the receivers heard: every 2 s, as on the Mac */
             char *p = malloc(8192);
@@ -255,17 +229,15 @@ static DWORD WINAPI poller(void *arg)
         }
         if (out_here) {
             char *h = malloc(8192);
-            LONG n = asked;
-            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, (WPARAM)n, (LPARAM)h)) free(h); }
+            LONG seen = done, n = asked;
+            if (h) { out_ask(2000, "status", h, 8192); if (!PostMessageW(win, WM_APP_HERE, (WPARAM)(DWORD)seen << 32 | (DWORD)n, (LPARAM)h)) free(h); }
         }
-        Sleep(1000);   /* each status redraws the window: once a second is enough */
+        for (LONG ms = 0; ms < poll_ms; ms += 50) Sleep(50);   /* each status redraws the window: once a second is enough, but at the end of a song */
     }
     return 0;
 }
 
 void poll_start(void) { HANDLE t = CreateThread(NULL, 0, poller, NULL, 0, NULL); if (t) CloseHandle(t); }
-
-double jnum_or(const char *j, const char *key, double otherwise) { double v = jnum(j, key); return isfinite(v) ? v : otherwise; }
 
 /* A string value as it is in the JSON (ids: hex, MACs, udp:[fe80::...]); "" if absent or null. */
 char *jraw(const char *j, const char *key, char *out, size_t cap)

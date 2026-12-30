@@ -50,6 +50,7 @@ void keep_remove(keep *k, const char *folder);
 void keep_filter(keep *k, bool (*stays)(const song *, void *), void *arg);   /* also forgets the looks of albums that are gone */
 bool keep_load(keep *k, FILE *f);
 bool keep_save(const keep *k, FILE *f);
+bool keep_json(const keep *k, FILE *f);   /* what the suggestions add-on reads: those lists of the Mac's library.json (eta-library's Library.swift) that it looks at */
 bool path_inside(const char *path, const char *folder);
 
 typedef struct {

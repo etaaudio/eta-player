@@ -8,7 +8,6 @@
 #include <stddef.h>
 #ifdef __APPLE__
 #include <dlfcn.h>
-#include <mach-o/dyld.h>
 #endif
 
 #define ETA_FILTER_API 1
@@ -38,36 +37,6 @@ typedef struct {
 static eta_filter_lib FILTER_LIB;   /* lib NULL: not loaded */
 
 #if defined _WIN32 || defined __APPLE__
-/* Where it can be: in the user's folder for add-ons, which updates of the player leave alone, and with the player, whose updates replace it.
- * Mac: ~/Library/Application Support/ETA/Add-ons/eta-filter, and Contents/Resources/Add-ons/eta-filter in the app.
- * Windows: %LOCALAPPDATA%\ETA\Add-ons\eta-filter, and Add-ons\eta-filter beside the program. "": not known. */
-typedef struct { char own[3 * 1024], bundled[3 * 1024]; } eta_filter_folders;
-static inline eta_filter_folders eta_filter_where(void)
-{
-    eta_filter_folders w = { "", "" };
-#ifdef _WIN32
-    char base[3 * LONG_PATH];
-    wchar_t exe[LONG_PATH], *cut;
-    const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
-    DWORD n = GetModuleFileNameW(NULL, exe, LONG_PATH);
-    if (local && snprintf(w.own, sizeof w.own, "%s\\ETA\\Add-ons\\eta-filter", utf8(local, base, sizeof base)) >= (int)sizeof w.own) w.own[0] = 0;
-    if (n && n < LONG_PATH && (cut = wcsrchr(exe, L'\\'))) {
-        *cut = 0;
-        if (snprintf(w.bundled, sizeof w.bundled, "%s\\Add-ons\\eta-filter", utf8(exe, base, sizeof base)) >= (int)sizeof w.bundled) w.bundled[0] = 0;
-    }
-#else
-    const char *home = getenv("HOME");
-    char exe[3 * 1024], *cut;
-    uint32_t n = sizeof exe;
-    if (home && snprintf(w.own, sizeof w.own, "%s/Library/Application Support/ETA/Add-ons/eta-filter", home) >= (int)sizeof w.own) w.own[0] = 0;
-    if (!_NSGetExecutablePath(exe, &n) && (cut = strrchr(exe, '/'))) {
-        *cut = 0;
-        if (snprintf(w.bundled, sizeof w.bundled, "%s/../Resources/Add-ons/eta-filter", exe) >= (int)sizeof w.bundled) w.bundled[0] = 0;
-    }
-#endif
-    return w;
-}
-
 static inline const char *eta_filter_load_from(const char *folder, const addon_signer *by)
 {
     static const char *const NAMES[] = { "eta_filter_api", "eta_filter_new", "eta_filter_free", "eta_filter_reset", "eta_filter_on", "eta_filter_frame", "eta_filter_active" };
@@ -108,7 +77,7 @@ static inline const char *eta_filter_load(const char *folder, const addon_signer
 {
     if (FILTER_LIB.lib) return NULL;
     if (folder) return eta_filter_load_from(folder, by);
-    eta_filter_folders w = eta_filter_where();
+    addon_folders w = addon_where("eta-filter");
     bool own = addon_own_first(w.own, w.bundled, ETA_FILTER_LIB, by);
     const char *bad = eta_filter_load_from(own ? w.own : w.bundled, by), *other = bad ? eta_filter_load_from(own ? w.bundled : w.own, by) : NULL;
     return other && other != MISSING ? other : bad && other ? bad : NULL;
@@ -119,7 +88,7 @@ static inline bool eta_filter_there(int said)
     static int there = -1;
     if (said >= 0) there = said;
     else if (there < 0) {
-        eta_filter_folders w = eta_filter_where();
+        addon_folders w = addon_where("eta-filter");
         FILE *f = NULL, *g = NULL;
         there = !addon_check(w.bundled, ETA_FILTER_LIB, NULL, &f) || !addon_check(w.own, ETA_FILTER_LIB, NULL, &g);
         if (f) fclose(f);

@@ -5,16 +5,19 @@
 #ifndef APP_H
 #define APP_H
 #include "draw.h"
+#include "json.h"
 #include "library.h"
+#include "listening.h"
+#include "mix.h"
 #include "util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <wchar.h>
 
-enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE, WM_APP_RATES };
+enum { WM_APP_STATUS = WM_APP + 1, WM_APP_ERROR, WM_APP_TRAY, WM_APP_PEERS, WM_APP_COVER, WM_APP_READ, WM_APP_ADDED, WM_APP_SHELF, WM_APP_DOING, WM_APP_KEY, WM_APP_RELEASE, WM_APP_PRESS, WM_APP_NETS, WM_APP_OUTS, WM_APP_HERE, WM_APP_RATES, WM_APP_MIX, WM_APP_NUMBERS, WM_APP_GONE };
 /* What can be clicked: each part has its own hundred. */
-enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300, ID_TIDY = 400 };
+enum { ID_PLAYER = 1, ID_COVERS = 100, ID_PANEL = 200, ID_SMALL = 300, ID_TIDY = 400, ID_MIX = 500 };
 enum { PRESS, MOVE, RELEASE };
 
 extern HWND win;
@@ -22,16 +25,17 @@ extern bool dark, still;   /* Windows' settings: dark mode, and no animations */
 extern bool art;           /* show covers */
 
 /* ---- player.c ---- */
-extern song **tracks;      /* the playlist */
-extern bool *picked;       /* its selected rows */
-extern int ntracks, now_row;   /* the row that plays; -1: none */
+extern mixlist mix_list;   /* Mix's songs, and what the listener chose */
+extern const song *now_song;   /* the one that plays; NULL: none, or one that isn't known */
+extern song *last_song;    /* the same, and the last one while none plays */
+extern listening heard_log;    /* the listening log */
 extern bool playing, paused;   /* a song is loaded; and it waits */
 extern double position, duration;
 extern wchar_t now_title[300], now_more[600], now_quality[300];
 extern HICON app_icon;
 extern order sort_by;
 extern order half;                                   /* tempo or key: what Tempo stands for; another click on it changes it */
-extern bool browsing;      /* the library in place of the playlist */
+extern bool browsing;      /* the library in place of Mix */
 extern bool twice;         /* the mouse button that is down, or just was: the second click of a double-click */
 
 double now_s(void);
@@ -57,11 +61,20 @@ void play_pause(void);
 void stop_music(void);
 bool can_stop(void);
 const wchar_t *stop_name(void);
-void play_row(int row);
+void play_row(int row);                              /* of mix_list */
+void play_songs(song *const *s, int n, int from, source kind);   /* what the listener chose: it plays whole and in order, then Mix goes on */
 void play_album(const album *a, int from);
-void add_songs(song *const *s, int n);
-bool on_playlist(const song *s);
-void to_covers(void);                                /* from the playlist or an open album */
+void play_next(void);
+void play_prev(void);
+void songs_came(void);                               /* Mix has chosen songs, or found none */
+void list_changed(void);                             /* it is saved, and what plays is looked for in it */
+int  playing_id(void);                               /* the row's id; 0: none */
+const song *shown_song(void);                        /* what the player shows: the song that plays, or played last; NULL: none, or one that isn't known */
+void to_covers(void);                                /* from Mix or an open album */
+void add_menu(void);
+void log_pause(bool on);
+double unix_s(void);
+view *main_view(void);
 void show_artist(const char *name);
 enum { PICK_MUSIC, PICK_FOLDERS, PICK_PICTURE, PICK_TIDY };   /* the last two are for the Tidy Up window */
 int  pick_paths(int what, char ***out);              /* asks the user */
@@ -83,14 +96,9 @@ enum { HEADING = 9999 };
 /* ---- send.c: eta-send's status socket ---- */
 int ask(const char *cmd, char *out, size_t cap);
 int ask_within(int ms, const char *cmd, char *out, size_t cap);
-const char *jfind(const char *j, const char *key);
 void jsub(const char *j, const char *key, char *out, size_t cap);
-double jnum(const char *j, const char *key);         /* NAN: not there */
-double jnum_or(const char *j, const char *key, double otherwise);
-bool jbool(const char *j, const char *key);
 const wchar_t *jstr(const char *j, const char *key, wchar_t *out, int cap);
 char *jraw(const char *j, const char *key, char *out, size_t cap);
-bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
 void run_next(const char *fmt, ...);                 /* the same, after the one before it: for DSP, where the last click counts */
@@ -100,6 +108,9 @@ void turn_done(LONG n);
 bool on_its_way(void);                              /* the newest play or stop isn't carried out yet */
 bool outdated(void);                                /* the one that this thread carries out isn't the newest */
 bool still_so(LONG n);                              /* no play, stop or other output was asked for since n */
+void run_move(const char *cmd);                      /* Next and Previous */
+bool turn_ok(LONG n);                               /* it was carried out, and nothing went wrong */
+void poll_often(bool on);                           /* a song is about to end: the next one is to follow at once */
 void hold_song(bool on);                             /* the song on its way waits, paused, or plays after all: the last press counts */
 bool on_hold(bool otherwise);                        /* which of them was pressed; otherwise: neither */
 void stop_now(void);                                /* `play stop` on this thread, after what is being carried out: for when ETA Player exits */
@@ -146,7 +157,8 @@ bool playable(const song *s);
 void decode_start(void);
 bool plays_as(const char *path, const char *name);   /* name: the "track" of eta-send's status */
 void decode_want(const char *const *paths, int n);   /* keep these decoded and nothing else */
-void play_files(const char *const *paths, int n, int start, double from);   /* from: so many seconds into that one */
+LONG play_files(const char *const *paths, int n, int start, double from);
+enum { FILE_GONE = 1, DRIVE_AWAY };   /* from: so many seconds into that one. if its file is gone, WM_APP_GONE says so, with the turn and a FILE_..., and nothing starts. Returns its turn */
 int  decode_check(const wchar_t *from, const wchar_t *to);
 bool ask_windows(const char *path, tags *t);         /* format, length and missing tags of a file only Windows can read; on any thread but the window's */
 void listen_to(const char *path, double seconds, double *bpm, int *key);   /* 0 and NO_KEY: none found, or Windows can't read it */
@@ -156,11 +168,10 @@ song *read_song(const char *path, double changed);
 double changed_at(const char *path);
 typedef struct { shelf *s; char **folders, **missing; int nfolders, nmissing; } news;   /* missing: what can't be read now */   /* WM_APP_SHELF: from the library's thread to the window */
 void news_free(news *n);
-typedef struct { song **s; int n; bool folders, files; int dropped, from; char **dirs; int ndirs; } added;   /* WM_APP_ADDED */
+typedef struct { song **s; int n; bool folders; char **dirs; int ndirs; } added;   /* WM_APP_ADDED: the songs, whether there were folders, and those that have music */
 void added_free(added *a);
-enum { ON_PLAYLIST = 1, ON_LIBRARY };
-void add_paths(char **paths, int n, int dropped);    /* files and folders, on a thread; takes them over. dropped: on what; a chosen folder counts as dropped on the playlist, chosen files are 0 */
-void read_list(song *const *s, int n);               /* the saved playlist's tags, on a thread: WM_APP_READ, added with .from the first row */
+void add_paths(char **paths, int n);                 /* files and folders, on a thread; takes them over */
+void read_later(const char *path);                   /* a song's tags, on a thread: WM_APP_READ, a song */
 void library_start(bool editions);
 void library_editions(bool one);   /* all editions of an album as one, or each by itself */
 void library_end(void);
@@ -234,6 +245,33 @@ void panel_nets(char *j);                            /* the network menu; j: eta
 bool panel_switching(void);                          /* the receiver switches to ODE, or was just asked to */
 bool panel_updating(void);                           /* the receiver gets an update, or is about to, or it switches to ODE */
 extern char status_j[16384];
+
+/* ---- suggest.c ---- */
+extern mood mix_mood;
+extern wchar_t mix_note[200];
+void mix_start(void);
+void mix_choose(mood m);
+void mix_refresh(void);
+void mix_more(void);
+void mix_left(const song *s, mood by, bool skipped, double played);
+void mix_library_came(void);                         /* another shelf: songs of a folder that was removed go, and more may come */
+void mix_came(void *job);                            /* WM_APP_MIX */
+extern bool mix_counted;                             /* mix_numbers (insights.h) are there */
+void mix_count(void);
+void mix_numbers_came(void *job);                    /* WM_APP_NUMBERS */
+
+/* ---- mixpage.c ---- */
+void mix_page(view *v, box b, float below);
+void mix_bar_rings(view *v, box b);
+bool mix_picked(void);                               /* Mix picked the song that plays */
+void mix_told(const wchar_t *what);
+void mix_to_playing(void);
+void mix_press(int id, int arg, bool again);
+bool mix_twice(int id);
+bool mix_slides(int id);
+void mix_drag(int id, box b, float y);
+void mix_wheel(float notches);
+bool mix_key(WPARAM k, float see);
 
 /* ---- small.c ---- */
 extern HWND small_win;

@@ -76,7 +76,7 @@ static void remember(void) { const album *a = here(); if (a) snprintf(middle_id,
 /* The album of the song that plays, found by its file, so that albums made of several folders work too. Looked up again only for another song or library. */
 static const album *playing_album(void)
 {
-    const song *t = now_row >= 0 && now_row < ntracks ? tracks[now_row] : NULL;
+    const song *t = shown_song();
     if (!lib || !t) return NULL;
     const char *p = t->path;
     if (!plays_path || strcmp(plays_path, p) || strcmp(plays_title, t->title) || plays_long != t->seconds) {   /* the title and the length: its tags may be read later */
@@ -564,7 +564,7 @@ static void song_row(view *v, const album *a, int i, box b, const search *s, boo
     float f = fits ? 1 : 0.4f, r = b.x + b.w;
     wchar_t len[16] = L"";
     if (g->seconds > 0) mmss(g->seconds, len);
-    spot *q = spot_add(v, b, C_SONG, i, ROLE_ROW, F(L"%ls, %ls", W(g->title), W(g->artist)));
+    spot *q = spot_add(v, b, C_SONG, i, ROLE_ROW, F(L"%ls%ls%ls", W(g->title), g->artist[0] ? L", " : L"", W(g->artist)));
     q->on = song_pick == i;
     if (now) { size_t n = wcslen(q->name), most = N(q->name) - N(L", playing"); wcscpy(q->name + (n < most ? n : most), paused ? L", paused" : L", playing"); }   /* a long name makes room for it */
     bool hot = is_hot(v, C_SONG, i);
@@ -749,7 +749,6 @@ static char hue[16];
 static int hue_at = -1;       /* in hints */
 static float spin, far_out;   /* where the drop is: degrees, and 0 in the middle to 1 at the edge */
 static box wheel_box;
-static bool all_added;
 static const char *asked(void) { return hue_at >= 0 ? hints[hue_at].query : query; }
 static int off;                /* how many letters were wrong in what was found: its songs fit only with as many */
 static search search_asked(void) { search s = search_parse(asked()); s.typos = off; return s; }
@@ -764,7 +763,6 @@ static void hints_make(void)
     wheeled = nhints && !query[boxed] && ((boxed >= 6 && !_strnicmp(query + boxed - 6, "color:", 6)) || (boxed >= 7 && !_strnicmp(query + boxed - 7, "colour:", 7)));
     if (!wheeled || !was) { hue[0] = 0; far_out = 0; }
     hue_at = hue[0] ? hint_of(hue) : -1;
-    all_added = false;
     search s = search_parse(asked());
     npicks = 0;
     for (int i = 0; i < nhints; i++) npicks += !hints[i].note[0];
@@ -909,8 +907,7 @@ static void find_row(view *v, int i, box b)
 {
     const hit *h = &hits[i];
     const album *a = h->a;
-    bool one = h->n == 1 && a->n > 1, there = true;
-    for (int j = 0; there && j < a->n; j++) { search s = search_asked(); if (search_fits(&s, a, j)) there = on_playlist(a->songs[j]); }
+    bool one = h->n == 1 && a->n > 1;
     const wchar_t *name = W(one ? a->songs[h->one]->title : a->title);
     const wchar_t *more = one ? F(L"%ls \u00b7 %ls", W(a->songs[h->one]->artist), W(a->title)) : h->n < a->n ? F(L"%ls \u00b7 %d of %d songs", W(a->artist), h->n, a->n) : F(L"%ls \u00b7 %d song%ls", W(a->artist), a->n, a->n == 1 ? L"" : L"s");
     wcscpy(spot_add(v, at(b.x, b.y, b.w - 44, b.h), B_HIT, i, ROLE_BUTTON, F(L"%ls, %ls", name, more))->tip, L"Show in the Library");
@@ -919,10 +916,9 @@ static void find_row(view *v, int i, box b)
     text(v, at(b.x + 56, b.y + 5, b.w - 104, 20), name, 14, REGULAR, LEFT, fg(1));
     text(v, at(b.x + 56, b.y + 25, b.w - 104, 18), more, 13, REGULAR, LEFT, fg(0.6f));
     box p = at(b.x + b.w - 38, b.y + 10, 30, 30);
-    if (there) { icon(v, p.x + 15, p.y + 15, 0xE73E, 13, fg(0.6f)); return; }
     round_box(v, p, 15, fg(0.1f));
-    click_button(v, p, B_PLUS, i, L"Add to the playlist");
-    icon(v, p.x + 15, p.y + 15, 0xE710, 13, fg(1));
+    click_button(v, p, B_PLUS, i, L"Play");
+    icon(v, p.x + 16, p.y + 15, 0xF5B0, 13, fg(1));
 }
 
 static float bubble_rows(view *v, float x, float y, float w, bool draw)
@@ -1009,18 +1005,18 @@ static const hint *box_hue(const char *b)   /* "color:blue": its name and colour
     for (size_t i = 0; i < N(PLAIN); i++) if (!_stricmp(c + 1, PLAIN[i].name)) { h.l = (look){ .known = true, .hue = -1, .light = PLAIN[i].light }; strcpy(h.label, PLAIN[i].name); return &h; }
     return NULL;
 }
-static void foot_draw(view *v, float x, float y, float w)   /* how much was found, and all of it for the playlist */
+static void foot_draw(view *v, float x, float y, float w)   /* how much was found, and all of it to play */
 {
     int n = 0, m = 0;
     for (int i = 0; i < nhits; i++) if (hits[i].kind == 2) m++; else n++;
     const wchar_t *a = n ? F(n == 1 ? L"1 album" : L"%d albums", n) : L"", *s = m ? F(m == 1 ? L"1 song" : L"%d songs", m) : L"";
     fill(v, at(x, y, w, 1), fg(0.12f));
     text(v, at(x + 10, y + 6, w - 120, 36), F(L"%ls%ls%ls", a, n && m ? L", " : L"", s), 13, REGULAR, LEFT, fg(0.6f));
-    const wchar_t *say = all_added ? L"All Added" : L"Add All";
+    const wchar_t *say = L"Play All";
     box b = at(x + w - 96, y + 8, 96, 32);
-    spot_add(v, b, B_ALL, 0, ROLE_BUTTON, say)->off = all_added;
-    if (!all_added && is_hot(v, B_ALL, 0)) round_box(v, b, 8, fg(0.08f));
-    text(v, at(b.x, b.y, b.w - 10, b.h), say, 14, SEMIBOLD, RIGHT, fg(all_added ? 0.5f : 1));
+    spot_add(v, b, B_ALL, 0, ROLE_BUTTON, say);
+    if (is_hot(v, B_ALL, 0)) round_box(v, b, 8, fg(0.08f));
+    text(v, at(b.x, b.y, b.w - 10, b.h), say, 14, SEMIBOLD, RIGHT, fg(1));
 }
 
 /* The search is one piece of glass in the bar. Without a search it is only the icon; else it grows out of it to the left, as wide as what is searched for, or into the whole field
@@ -1061,7 +1057,7 @@ float search_place(float right, float edge)   /* edge: what stands to the left o
     bool there = finding || (browsing && query[0]);
     if (!finding) place_edit();
     float to = GLASS;
-    if (finding) to = fmaxf(fminf(FIELD, right - 198), GLASS);   /* 198: the switch between playlist and library stays */
+    if (finding) to = fmaxf(fminf(FIELD, right - 198), GLASS);   /* 198: the switch between Mix and library stays */
     else if (there) {
         char bx[8][120];
         int n = boxes_of(bx);
@@ -1190,6 +1186,22 @@ void covers_show_playing(void)
     bring = true;
 }
 static void to_library(const char *id_) { char id[2300]; snprintf(id, sizeof id, "%s", id_); search_open(false); if (!browsing) press_id(NULL, ID_PLAYER + 1, 0, false); covers_open(id); }
+static void play_hits(int from, int to)   /* the songs that fit, of these albums: nothing can be added to Mix */
+{
+    search s = search_asked();
+    int n = 0, most = 0;
+    for (int i = from; i < to; i++) most += hits[i].a->n;
+    song **all = malloc(((size_t)most + 1) * sizeof *all);
+    map seen = { 0 };   /* an album and one of its songs may both be found */
+    if (!all) return;
+    for (int i = from; i < to; i++) for (int j = 0; j < hits[i].a->n; j++) {
+        song *g = hits[i].a->songs[j];
+        if (search_fits(&s, hits[i].a, j) && !map_at(&seen, g->path, false)) { map_at(&seen, g->path, true); all[n++] = g; }
+    }
+    search_open(false);
+    play_songs(all, n, 0, PICKED);
+    free(all); map_free(&seen);
+}
 void covers_click(view *v, int id, int arg, bool twice)
 {
     (void)v;
@@ -1221,25 +1233,9 @@ void covers_click(view *v, int id, int arg, bool twice)
     case B_HINT: if (arg < nhints) { char q[420]; strcpy(q, hints[arg].query); set_query(q); } break;
     case B_PLAIN: if (arg < nhints) { char q[16]; snprintf(q, sizeof q, "%.15s", hints[arg].label); hue_set(q, true); } break;
     case B_KEEP: if (hue_at >= 0) set_query(hints[hue_at].query); break;
-    case B_ALL: {
-        search s = search_asked();
-        int n = 0, most = 0;
-        for (int i = 0; i < nhits; i++) most += hits[i].a->n;
-        song **all = malloc(((size_t)most + 1) * sizeof *all);
-        if (!all) break;
-        for (int i = 0; i < nhits; i++) for (int j = 0; j < hits[i].a->n; j++) if (search_fits(&s, hits[i].a, j) && !on_playlist(hits[i].a->songs[j])) all[n++] = hits[i].a->songs[j];
-        if (n) add_songs(all, n);
-        free(all);
-        all_added = true;
-        break;
-    }
+    case B_ALL: play_hits(0, nhits); break;
     case B_HIT: if (arg < nhits) to_library(hits[arg].a->id); break;
-    case B_PLUS: if (arg < nhits) {
-        search s = search_asked();
-        const album *h = hits[arg].a;
-        for (int i = 0; i < h->n; i++) if (search_fits(&s, h, i) && !on_playlist(h->songs[i])) add_songs(&h->songs[i], 1);
-        break;
-    }
+    case B_PLUS: if (arg < nhits) play_hits(arg, arg + 1); break;
     }
     redraw();
 }

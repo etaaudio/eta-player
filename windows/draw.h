@@ -115,6 +115,7 @@ bool cover_is(const char *song, double changed, uint64_t *of);   /* which one it
 picture *picture_read(const uint8_t *file, size_t n, int side, int *w, int *h);   /* one that is no song's: for a thread. w, h: the file's own size; NULL: it can't be opened, or is too large */
 void picture_free(picture *p);
 void draw_picture(view *v, picture *p, box to, float alpha);     /* cut to a square */
+void draw_round(view *v, picture *p, float x, float y, float r);   /* cut to a circle */
 /* A square that leans back: its left and right edge, the middle of its height, and how high each edge is. */
 typedef struct { float left, right, y, hl, hr; } lean;
 void lean_fill(view *v, lean l, ink c);
