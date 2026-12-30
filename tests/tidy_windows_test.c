@@ -25,7 +25,7 @@ static int bad;
 
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 
-/* A move, and the look for covers on this computer, go on until they are stopped. If it is told to end in the middle of a move, it puts a song back first, which takes until the test says so. */
+/* A move, and the look for the first album's covers on this computer, go on until they are stopped. If it is told to end in the middle of a move, it puts a song back first, which takes until the test says so. */
 static int eta_meta(void)
 {
     char l[4000], was[20] = "";
@@ -36,8 +36,9 @@ static int eta_meta(void)
     _setmode(_fileno(stdout), _O_BINARY);
     for (printf("eta-meta\t1\n"); fflush(stdout), fgets(l, sizeof l, stdin); snprintf(was, sizeof was, "%.19s", l)) {
         int n = strchr(l, '\t') ? atoi(strchr(l, '\t') + 1) : 0;
+        if (!strncmp(l, "options-online", 14)) put("asked", l, strlen(l));
         l[strcspn(l, "\t\r\n")] = 0;
-        if (!strcmp(l, "move") || !strcmp(l, "options")) continue;
+        if (!strcmp(l, "move") || (!strcmp(l, "options") && n == 1)) continue;
         if (!strcmp(l, "stop")) { printf("failed\t%s\tstopped\n", was); continue; }
         if (!strcmp(l, "undo")) { cut = true; printf("failed\tundo\tnot-moved\n"); continue; }
         if (!strcmp(l, "open") && cut) { printf("failed\topen\tunfinished\n"); continue; }
@@ -52,6 +53,11 @@ static int eta_meta(void)
         if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tOdalys\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
+        bool busy = !access("busy", 0);   /* MusicBrainz; and no song has lost its album */
+        if (busy && !strcmp(l, "renumber")) { printf("failed\trenumber\tbusy\n"); continue; }
+        if (!strcmp(l, "renumber")) printf("fix\t1\t2\t2\trenumbered\tOdalys\tBlue\t/B\nfix\t2\t5\t9\trenumbered look\tOdalys\tRed\t/R\ntag\t1\t/B/a.wav\t\t\t\t3\t0\t1405\n");
+        if (!busy && !strcmp(l, "strays")) printf("place\t0\tstray\t1\t/U/F01/X.mp3\t/Odalys/Blue/03 So.mp3\tjoins\tOdalys\tBlue\nplace\t1\tstray-mix\t1\t/U/Mix/Y.mp3\t/Odalys/Red/04 No.mp3\tnew\tOdalys\tRed\n");
+        if (!strcmp(l, "write")) printf("wrote\t2\n");
         printf("done\t%s\n", strcmp(l, "options-online") ? l : "options-online");   /* the player looks for this word in the file */
     }
     if (!strcmp(was, "move")) { for (int i = 0; access("go", 0) && i < 400; i++) Sleep(50); rename("Music\\away.txt", "Music\\back.wav"); }
@@ -424,6 +430,26 @@ static void moves(void)
     check(UNTIL(there(TIDY, L"Move")), "and then it does");
     press(TIDY, L"Stop"); UNTIL(there(TIDY, L"Start"));
 }
+static void rest(void)   /* To Be Sorted alone: only what is sure is ticked, and Skip goes on to its second list */
+{
+    static const wchar_t *const OTHERS[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort", L"Covers" };
+    check(UNTIL(there(TIDY, L"To Be Sorted")), "an ETA Meta that knows it has To Be Sorted");
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Write 2 Songs")) && there(TIDY, L"Red, Odalys"), "of the wrong track numbers only the sure ones are ticked");
+    press(TIDY, L"Write 2 Songs");
+    check(UNTIL(there(TIDY, L"Move 1")) && there(TIDY, L"03 So, to Blue, Odalys") && there(TIDY, L"04 No, to Red, Odalys"), "then the songs that lost their album, and one of a mix isn't ticked");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    press(TIDY, L"Start"); UNTIL(there(TIDY, L"Write 2 Songs")); press(TIDY, L"Skip");
+    check(UNTIL(there(TIDY, L"Move 1")), "Skip goes on to the second list");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    check(there(TIDY, L"To Be Sorted, Skipped"), "both skipped");
+    put("busy", "", 0);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"To Be Sorted, Not everything was checked")), "a list that couldn't be checked stays said, though the next has nothing to do");
+    remove("busy"); UNTIL(can(L"Start"));
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
+}
 static void release_dates(void)
 {
     press(TIDY, L"Open Release Dates"); press(TIDY, L"Search Online"); press(TIDY, L"Save 2 Dates");
@@ -463,12 +489,29 @@ static void names(void)   /* an album without tags: its songs, and an artist and
     check(UNTIL(field_has(L"Tide Tables")), "and so is another album by the same artist");
     press(TIDY, L"Back");
 }
+static bool has_asked(const char *what)
+{
+    char l[400] = "";
+    FILE *f = fopen("asked", "rb");
+    if (f) { l[fread(l, 1, sizeof l - 1, f)] = 0; fclose(f); }
+    return strstr(l, what);
+}
+static void at_once(void)   /* the search icon on an album */
+{
+    remove("asked");
+    press(TIDY, L"Search MusicBrainz for the cover of Tide Tables");
+    check(UNTIL(has_asked("\tGlass Harbor\tTide Tables")), "the search icon opens an album and asks MusicBrainz at once");
+    press(TIDY, L"Back"); UNTIL(there(TIDY, L"Search MusicBrainz")); remove("asked");
+    press(TIDY, L"Search MusicBrainz for the cover of " UNTAGGED);
+    check(UNTIL(has_asked("\tGlass Harbor\tNorthern Lines")), "for one without tags with the names from its files");
+    press(TIDY, L"Back"); UNTIL(there(TIDY, L"Search MusicBrainz"));
+}
 static void album_art(void)
 {
     char p[MAX_PATH + 20];
     CreateDirectoryA("Music\\" UNTAGGED, NULL);
     silence("Music\\" UNTAGGED "\\01 Quiet Room.wav"); silence("Music\\" UNTAGGED "\\02 Paper Moons.wav");
-    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Odalys"); press(TIDY, L"Choose File");
+    press(TIDY, L"Open Album Art"); at_once(); names(); press(TIDY, L"Blue, Odalys"); press(TIDY, L"Choose File");
     snprintf(p, sizeof p, "%s\\cover.png", dir);
     UNTIL(box()); Sleep(500);
     bool is = UNTIL(typed(p));
@@ -537,18 +580,18 @@ static bool is_red(const char *name)   /* the very bytes that song_in puts insid
 }
 static void covers_step(void)
 {
-    static const wchar_t *const OFF[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort" };
+    static const wchar_t *const OFF[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort", L"To Be Sorted" };
     song_in("Inside", "one"); song_in("Several", "one"); song_in("Several", "two");
     press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
     UNTIL(shows("Inside", "one", false) && shows("Several", "two", false)); Sleep(1500);
     if (!there(TIDY, L"Start")) { press(MAIN, L"More"); press(MENU, L"Tidy Up Library"); }
-    for (int i = 0; i < 5; i++) press(TIDY, OFF[i]);
+    for (int i = 0; i < 6; i++) press(TIDY, OFF[i]);
     press(TIDY, L"Start");
     check(UNTIL(there(TIDY, L"Save 1 Cover")) && there(TIDY, L"one"), "the Covers step finds a cover that is only inside the songs, where the folder has one album");
     check(access("Music\\Inside\\cover.png", 0), "it isn't beside them before the user says so");
     press(TIDY, L"Save 1 Cover"); UNTIL(there(TIDY, L"Start"));
     check(is_red("Music\\Inside\\cover.png") && access("Music\\Inside\\cover.new", 0) && access("Music\\Several\\cover.png", 0), "and saves it there, as it is, and no other");
-    for (int i = 0; i < 5; i++) press(TIDY, OFF[i]);
+    for (int i = 0; i < 6; i++) press(TIDY, OFF[i]);
 }
 static void large_covers(void)
 {
@@ -582,6 +625,23 @@ static void all_pictures(void)   /* of an open album: its cover, one in a folder
     PANE_KEY(VK_RIGHT); check(UNTIL(there(MENU, L"In \u201cPages.wav\u201d, 3 of 3")), "and the one inside the song");
     PANE_KEY(VK_ESCAPE); check(UNTIL(!FindWindowW(MENU, NULL)) && !there(MAIN, SLAB), "Escape closes them, and the album stays open");
     KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_ESCAPE);
+}
+static void singles(void)   /* loose songs, the album at the end */
+{
+    CreateDirectoryA("Music\\Unsorted", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes\\F01", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes\\F02", NULL);
+    silence("Music\\Unsorted\\Mixes\\F01\\Loose one.wav"); silence("Music\\Unsorted\\Mixes\\F02\\Loose two.wav");   /* where ETA Meta puts what it can't sort */
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files"); UNTIL(library_has("Loose two.wav")); Sleep(1500);
+    KEY(VK_END); still(); KEY(VK_RETURN);
+    check(UNTIL(there(MAIN, L"To Be Sorted. Some of these songs may belong to an album.")), "Singles offers To Be Sorted");
+    press(MAIN, L"To Be Sorted. Some of these");
+    check(UNTIL(can(L"Start")), "which opens Tidy Up, and starts nothing");
+    press(TIDY, L"Start"); check(UNTIL(there(TIDY, L"Write 2 Songs")), "Start then goes to To Be Sorted alone");
+    press(TIDY, L"Stop"); UNTIL(can(L"Start"));
+    PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(TIDY, NULL));
+    press(MAIN, L"Don't show this again"); check(UNTIL(!there(MAIN, L"To Be Sorted.")), "it can be closed for good");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_RETURN); Sleep(500);
+    check(there(MAIN, L"Cover: show") && !there(MAIN, L"To Be Sorted."), "and stays closed");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB));
 }
 static void notification_area(void)   /* what a click and a right-click on the icon tell the window */
 {
@@ -628,7 +688,7 @@ static void many_files(void)   /* one that hangs holds up only itself: whoever o
     check(UNTIL(total() == was + 2), "and that one once it can be read");
 }
 
-static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "notification_area", notification_area }, { "many_files", many_files } };   /* each goes on from what the ones before left */
+static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "rest", rest }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "singles", singles }, { "notification_area", notification_area }, { "many_files", many_files } };   /* each goes on from what the ones before left */
 
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)
