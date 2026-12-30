@@ -81,10 +81,10 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
 | Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | yes |
 | Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | yes |
-| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
+| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | yes |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
-| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
+| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | yes |
 | Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
 | Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
 | Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |

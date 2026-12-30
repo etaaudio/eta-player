@@ -606,8 +606,14 @@ static bool odd_shows(const album *a)
     if (!tidy_rest()) return false;
     if (odd.of != a) {
         uint64_t mark = 0;
-        eta_odd o = album_odd(a, odd.folder, sizeof odd.folder, &mark);
         odd.of = a; odd.says[0] = 0;
+        if (album_singles(a)) {   /* some of its songs may have an album. For the whole music folder, as that is where the albums are */
+            for (int i = 0; i < lib->nfolders; i++) if (path_inside(a->songs[0]->path, lib->folders[i])) { snprintf(odd.folder, sizeof odd.folder, "%s", lib->folders[i]); wcscpy(odd.says, L"Some of these songs may belong to an album."); break; }
+            swprintf(odd.closed, N(odd.closed), L"odd %016llx", (unsigned long long)album_mark(a));
+            if (setting(odd.closed, 0)) odd.says[0] = 0;
+            return odd.says[0];
+        }
+        eta_odd o = album_odd(a, odd.folder, sizeof odd.folder, &mark);
         swprintf(odd.closed, N(odd.closed), L"odd %016llx", (unsigned long long)mark);
         if (o.kind == ETA_ODD_NOT || setting(odd.closed, 0)) return false;
         if (o.kind == ETA_ODD_HIGH) swprintf(odd.says, N(odd.says), L"The track numbers look wrong: they go up to %d.", o.number);
@@ -652,7 +658,7 @@ static void page(view *v, const album *a, box b, float below)
             text(v, o, L"To Be Sorted\u2026", 13, SEMIBOLD, CENTRE, fg(1));
             click_button(v, z, C_ODD_CLOSE, 0, L"Don't show this again for this album");
             icon(v, z.x + 12, z.y + 12, 0xE711, 9, fg(0.7f));
-            if (w > 460) para(v, x + 306, q + 1, w - 306, odd.says, 12, REGULAR, LEFT, 2, fg(0.7f));
+            if (w > 460) para(v, x + 306, q + 18 - para(NULL, 0, 0, w - 306, odd.says, 12, REGULAR, LEFT, 2, fg(1)) / 2, w - 306, odd.says, 12, REGULAR, LEFT, 2, fg(0.7f));
         }
         box c = at(b.w - 52, y + 12, 32, 32);
         round_box(v, c, 16, fg(0.1f));

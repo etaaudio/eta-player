@@ -15,7 +15,7 @@
 enum { WM_ANSWER = WM_APP + 100 };
 enum { T_START = ID_TIDY, T_SWITCH, T_TICK, T_ALL, T_DO, T_SKIP, T_UNDO, T_FOLDER, T_SCROLL, T_KEY, T_KEY_WEB, T_KEY_FIELD, T_KEY_SAVE, T_KEY_REMOVE, T_KEY_BACK,
        T_ART, T_BACK, T_SHOW, T_ALBUM, T_CHOICE, T_USE, T_FILE, T_SEARCH, T_FIND, T_ARTIST, T_TITLE, T_PICK, T_NEXT, T_PREV, T_END, T_PATH,
-       T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK, T_QUICK, T_SONG, T_OTHER };
+       T_DATES, T_DSHOW, T_DROW, T_DTICK, T_DASK, T_DSEARCH, T_DSAVE, T_DLINK, T_QUICK, T_SONG, T_OTHER, T_GLASS };
 enum { UNPACK, DOUBLES, MERGE, FIX, SORT, COVERS, REST, STEPS };
 static const struct { const wchar_t *name, *about, *key; } STEP[STEPS] = {
     { L"Unpack", L"Takes music out of .zip files", L"tidyUnpack" }, { L"Duplicates", L"Moves extra copies to another folder", L"tidyDoubles" },
@@ -450,6 +450,7 @@ static float grid_at;
 static struct { int *ids, *pictures, n, at, none; bool on; } tour;   /* Pick Covers: the albums' numbers; at == n: it is done */
 static int counting, count_next;   /* pictures are counted for so many albums now; those before count_next are asked */
 static album_inside *inside;         /* of the open album; NULL: not read yet */
+static bool at_once;                 /* the open album was opened by its search icon: MusicBrainz is asked as soon as it can be */
 static volatile LONG inside_turn;
 static HWND edits[EDITS];
 static WNDPROC edit_was;
@@ -464,7 +465,7 @@ static void choices_free(void)
 {
     for (int i = 0; i < nchoices; i++) { picture_free(choices[i].big); picture_free(choices[i].tiny); free(choices[i].file); }
     nchoices = came = 0; chosen = used = saving = -1;
-    local_there = online = false;
+    local_there = online = at_once = false;
     album_turn++;
     free(inside);
     inside = NULL;
@@ -695,6 +696,12 @@ static void search_online(void)
     ORDER("options-online", n, a, t);
     wcscpy(count, L"Searching online");
     enter(LOOKING);
+}
+static void search_at_once(void)   /* with its artist and title, which come from its names where the tags don't have them */
+{
+    if (!at_once || page != ALBUM || !can_search() || (!inside && (!arts[cur].artist[0] || arts[cur].untitled))) return;
+    at_once = false;
+    search_online();
 }
 static void use_cover(void)
 {
@@ -1758,7 +1765,7 @@ static void hear(answer *a)
     }
     if (!n) { finish(L"ETA Meta stopped", L"There was a problem. Press Start to try again"); return; }
     if (page == DATES) dates_hear(a);
-    else if (page) art_hear(a);
+    else if (page) { art_hear(a); search_at_once(); }
     else if (a->own) copies_hear(a);
     else if (!strcmp(f[0], "unfinished")) { finish(L"First, press Undo", L""); lstrcpynW(note, UNFINISHED, N(note)); return; }
     else if (!strcmp(f[0], "at") && n > 3) swprintf(count, N(count), L"%ls%ls of %ls %ls", archive_at, W(f[2]), W(f[3]), !strcmp(f[1], "archives") ? L"archives" : !strcmp(f[1], "files") ? L"files" : !strcmp(f[1], "folders") ? L"folders checked" : !strcmp(f[1], "written") ? L"songs written" : !strcmp(f[1], "songs") ? L"songs read" : !strcmp(f[1], "moved") ? L"files moved" : !strcmp(f[1], "albums") ? L"albums checked" : L"songs compared");
@@ -2162,6 +2169,13 @@ static void grid_draw(view *v, box b)
             float kw = fminf(text_width(k, 11, SEMIBOLD) + 18, side - 12);
             round_box(v, at(p.x + 6, p.y + 6, kw, 20), 10, grey(0, 0.65f)); text(v, at(p.x + 6, p.y + 6, kw, 20), k, 11, SEMIBOLD, CENTRE, grey(1, 1));
         }
+        if (tidy_online()) {
+            box g = at(p.x + p.w - 32, p.y + 6, 26, 26);
+            wcscpy(spot_add(v, g, T_GLASS, row[i], ROLE_BUTTON, F(L"Search MusicBrainz for the cover of %.90ls", a->title))->tip, L"Search MusicBrainz for this cover. Sends the artist and album title, never a file.");
+            shadow(v, g, 13, 5, 1, 0.3f);
+            round_box(v, g, 13, mix(rgba(0.2f, 0.48f, 0.95f, 1), grey(0, 1), is_hot(v, T_GLASS, row[i]) ? 0.15f : 0));
+            icon(v, g.x + 13, g.y + 13, 0xE721, 12, grey(1, 1));
+        }
         text(v, at(p.x, p.y + side + 4, side, 18), a->title, 12, MEDIUM, LEFT, fg(1));
         text(v, at(p.x, p.y + side + 21, side, 18), a->artist, 11, REGULAR, LEFT, fg(0.65f));
     }
@@ -2314,6 +2328,7 @@ static void art_press(int id, int arg)
         else if (id == T_END) tour_end();
         else if (id == T_PREV && tour.on && !busy && tour.n) { tour.at = tour.n - 1; tour_go(); }
         else if (id == T_ALBUM && !busy) { note[0] = 0; to_album(arg); }
+        else if (id == T_GLASS && !busy) { note[0] = 0; to_album(arg); at_once = page == ALBUM; }
     } else if (busy) return;
     else if (id == T_BACK) { if (tour.on) tour_end(); else { note[0] = 0; to_grid(); } }
     else if (id == T_NEXT && tour.on) { tour.at = min(tour.at + 1, tour.n); tour_go(); }

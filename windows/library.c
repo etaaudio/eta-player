@@ -378,6 +378,14 @@ int disc_of(const song *s)
 }
 
 /* ponytail: of a song that is in two of its folders only the copy that shows counts; ask shelf_parts if that ever hides a folder */
+static uint64_t tags_sum(const song *s)
+{
+    const char *all[] = { s->title, s->artist, s->album_artist, s->album };
+    uint64_t one = sum_of(&s->track, sizeof s->track, 0);
+    for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
+    return one;
+}
+uint64_t album_mark(const album *a) { uint64_t m = sum_of(a->id, strlen(a->id), 0); for (int i = 0; i < a->n; i++) m += tags_sum(a->songs[i]); return m; }
 eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
 {
     size_t most = (size_t)a->n + 1;
@@ -398,10 +406,7 @@ eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
             plain_text(cut, name[n], sizeof *name);
             track[n] = s->track;
             for (title[n] = 0; strcmp(name[title[n]], name[n]); title[n]++) {}
-            const char *all[] = { s->title, s->artist, s->album_artist, s->album };
-            uint64_t one = sum_of(&s->track, sizeof s->track, 0);
-            for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
-            *mark += one;   /* added, so that the same songs in another order have the same sum */
+            *mark += tags_sum(s);   /* added, so that the same songs in another order have the same sum */
             n++;
         }
         odd = eta_odd_tracks(track, title, (size_t)n);
