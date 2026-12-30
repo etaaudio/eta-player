@@ -2,6 +2,7 @@ name: CI, Apple Silicon
 
 # ci.yml's Mac is an Intel one, which can't run Apple Silicon programs: here one does, if GitHub has a Mac for it within 10 minutes.
 # main doesn't require it. If no Mac comes, the run is cancelled, and that says nothing about the change.
+# Pull request #121 alone runs on our own Mac, as in ci.yml, and waits for it.
 on:
   push: { branches: [main, 'release/*'], paths: &paths ['**', '!**.md', '!windows/**', windows/convert.h, windows/device.h, windows/dsd.h, windows/lossy.h] }
   pull_request: { paths: *paths }
@@ -16,26 +17,28 @@ concurrency: { group: apple-silicon, queue: max }
 jobs:
   test:
     name: Mac tests on Apple Silicon
-    # The ETA Filter's own pull request runs on our Mac (#90), and nothing else does: this repository is public.
-    runs-on: ${{ github.head_ref == 'eta-filter-auto' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted","macOS","ARM64","eta-mac"]') || 'macos-26' }}
-    timeout-minutes: 90
+    runs-on: ${{ github.head_ref == 'claude/eta-signing-github-actions-hrsyyy' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted", "macOS", "ARM64", "eta-mac"]') || 'macos-26' }}
+    timeout-minutes: 150   # on our own Mac with the wait for another test
     env: { ALL_TESTS: '1' }   # what the parts passed may have been on an Intel Mac
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: tests/mac.sh
-        run: |
-          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then   # our own Mac's settings stay as they are, and nothing is installed there
-            sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-            command -v flac >/dev/null || brew install flac
+        run: |   # as in ci.yml
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+              sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off
+              command -v flac >/dev/null || brew install flac
+              exec sh tests/mac.sh
           fi
           PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
-          command -v flac >/dev/null || { echo "::error::no flac on this Mac"; exit 1; }
-          sh tests/mac.sh
+          command -v flac >/dev/null || { echo "::error::no flac on this Mac: brew install flac"; exit 1; }
+          git submodule foreach --quiet --recursive 'git clean -qffdx'
+          mkdir -p "$HOME/Library/Caches/eta-mac-updates"
+          lockf -k "$HOME/Library/Caches/eta-mac-updates/lock" nice -n 15 sh tests/mac.sh
 
   wait:
     name: A Mac within 10 minutes?
-    if: ${{ !(github.head_ref == 'eta-filter-auto' && github.event.pull_request.head.repo.full_name == github.repository) }}   # our own Mac takes up none of GitHub's
+    if: github.head_ref != 'claude/eta-signing-github-actions-hrsyyy'
     runs-on: ubuntu-latest
     permissions: { actions: write, contents: read, pull-requests: read }
     steps:

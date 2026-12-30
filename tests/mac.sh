@@ -8,4 +8,5 @@ sh tests/install_parts_test.sh
 sh tests/wma.sh
 make -C mac test-app
 sh tests/eta_filter.sh
+sh tests/certificates_test.sh
 make -C mac check
