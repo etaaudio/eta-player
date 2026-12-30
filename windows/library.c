@@ -1,5 +1,6 @@
 /* Songs, albums, search and order: see library.h. SPDX-License-Identifier: MIT */
 #include "library.h"
+#include "json.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -285,6 +286,55 @@ bool keep_save(const keep *k, FILE *f)
         fprintf(f, "L\t%.*s\t%s\t%g\t%g\t%d\t%s\n", (int)(nl - k->looks.k[i]), k->looks.k[i], nl + 1, l->l.hue, l->l.light, l->l.known, hex);
     }
     fprintf(f, "end\n");
+    return !ferror(f);
+}
+
+/* A list for each field: one value for each song, or for each cover. */
+static void list_open(FILE *f, const char *name) { fprintf(f, "%s\"%s\":[", strcmp(name, "folders") ? "," : "{", name); }
+static void base64(FILE *f, const uint8_t *b, int n)   /* n: a multiple of 3 */
+{
+    static const char C64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (; n > 0; n -= 3, b += 3) { putc(C64[b[0] >> 2], f); putc(C64[(b[0] & 3) << 4 | b[1] >> 4], f); putc(C64[(b[1] & 15) << 2 | b[2] >> 6], f); putc(C64[b[2] & 63], f); }
+}
+_Static_assert(THUMB % 3 == 0, "base64 without padding");
+bool keep_json(const keep *k, FILE *f)
+{
+    enum { TEXTS = 6 };
+    static const char *const NAMES[TEXTS] = { "path", "title", "artist", "album", "albumArtist", "genre" };
+    map named = { 0 };   /* the albums' names as the tags have them: a cover's key has them without accents */
+    char id[2300];
+    const char *comma = "";
+    #define EACH_SONG for (size_t i = (comma = "", 0); i < k->songs.cap; i++) if (k->songs.k[i] && (s = k->songs.v[i]))
+    #define EACH_LOOK for (size_t i = (comma = "", 0); i < k->looks.cap; i++) if (k->looks.k[i] && (l = k->looks.v[i]))
+    const song *s;
+    const sight *l;
+    list_open(f, "folders");
+    for (int i = 0; i < k->nfolders; i++) { if (i) putc(',', f); jput(f, k->folders[i]); }
+    for (int t = 0; t < TEXTS; t++) {
+        putc(']', f); list_open(f, NAMES[t]);
+        EACH_SONG { fputs(comma, f); comma = ","; jput(f, (const char *const[TEXTS]){ s->path, s->title, s->artist, s->album, s->album_artist, s->genre }[t]); }
+    }
+    putc(']', f); list_open(f, "seconds");
+    EACH_SONG { fprintf(f, "%s%.3f", comma, isfinite(s->seconds) ? s->seconds : 0); comma = ","; }
+    putc(']', f); list_open(f, "bpm");
+    EACH_SONG { if (isfinite(s->bpm) && s->bpm > 0) fprintf(f, "%s%g", comma, s->bpm); else fprintf(f, "%snull", comma); comma = ","; album_id(s, id, sizeof id); *map_at(&named, id, true) = s->album; }
+    putc(']', f); list_open(f, "lookID");
+    EACH_LOOK {
+        void **name = map_at(&named, k->looks.k[i], false);
+        const char *nl = strchr(k->looks.k[i], '\n');
+        if (name) snprintf(id, sizeof id, "%.*s%s", (int)(nl + 1 - k->looks.k[i]), k->looks.k[i], (const char *)*name);
+        fputs(comma, f); comma = ","; jput(f, name ? id : k->looks.k[i]);
+    }
+    putc(']', f); list_open(f, "hue");
+    EACH_LOOK { if (l->l.known && l->l.hue >= 0) fprintf(f, "%s%g", comma, l->l.hue); else fprintf(f, "%snull", comma); comma = ","; }
+    putc(']', f); list_open(f, "light");
+    EACH_LOOK { fprintf(f, "%s%g", comma, l->l.known ? l->l.light : -1); comma = ","; }   /* -1: no cover */
+    putc(']', f); list_open(f, "small");
+    EACH_LOOK { fputs(comma, f); comma = ","; if (!l->has) { fputs("null", f); continue; } putc('"', f); base64(f, l->small, THUMB); putc('"', f); }
+    fputs("]}\n", f);
+    #undef EACH_SONG
+    #undef EACH_LOOK
+    map_free(&named);
     return !ferror(f);
 }
 static int cut_line(char *l, char **v, int most)

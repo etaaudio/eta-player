@@ -5,6 +5,7 @@
 #ifndef APP_H
 #define APP_H
 #include "draw.h"
+#include "json.h"
 #include "library.h"
 #include "util.h"
 #include <stdio.h>
@@ -86,14 +87,10 @@ void pictures_show(const album *a, POINT beside);    /* all of the album's, unti
 /* ---- send.c: eta-send's status socket ---- */
 int ask(const char *cmd, char *out, size_t cap);
 int ask_within(int ms, const char *cmd, char *out, size_t cap);
-const char *jfind(const char *j, const char *key);
 void jsub(const char *j, const char *key, char *out, size_t cap);
-double jnum(const char *j, const char *key);         /* NAN: not there */
 double jnum_or(const char *j, const char *key, double otherwise);
-bool jbool(const char *j, const char *key);
 const wchar_t *jstr(const char *j, const char *key, wchar_t *out, int cap);
 char *jraw(const char *j, const char *key, char *out, size_t cap);
-bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
 void run_next(const char *fmt, ...);                 /* the same, after the one before it: for DSP, where the last click counts */

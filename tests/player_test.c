@@ -19,7 +19,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[200][8000], player[500] = "null", asks[100] = "", ode[400] = "", state[20] = "STREAMING";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
+static char dir[MAX_PATH], heard[300][8000], player[500] = "null", asks[100] = "", ode[400] = "", state[20] = "STREAMING";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -42,7 +42,7 @@ static DWORD WINAPI eta_send(void *l)
         if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"%s\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
             "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],%s\"player\":%s}\n", state, dither, feed ? "6.0 700 280" : "off", asks, ode, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
-        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 200) { strcpy(heard[nheard], q); nheard++; }
+        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 300) { strcpy(heard[nheard], q); nheard++; }
             if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
         ReleaseSRWLockExclusive(&lock);
         send(s, a, (int)strlen(a), 0);
@@ -375,6 +375,41 @@ static void last_song(void)
     Sleep(300);
     check(asked(from, "play next") && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
 }
+/* The listening log, and the library for the suggestions add-on. The songs are 2 s long, so one counts after a second. */
+static bool file_says(const char *name, const char *what)
+{
+    static char b[1 << 16];
+    FILE *f = fopen(name, "rb");
+    b[f ? fread(b, 1, sizeof b - 1, f) : 0] = 0;
+    if (f) fclose(f);
+    return strstr(b, what) != NULL;
+}
+static void hears(int n)
+{
+    char t[300];
+    int from = nheard;
+    wchar_t w[40];
+    swprintf(w, 40, L"Song %d", n); twice_on(w); UNTIL(asked(from, "play files"));
+    for (int i = 1; i < 4; i++) {
+        snprintf(t, sizeof t, "{\"state\":\"playing\",\"track\":\"Song %d.wav\",\"index\":%d,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":%.1f,\"duration_s\":2}", n, n - 1, 0.6 * i);
+        plays(t); swprintf(w, 40, L"Song %d, playing", n); UNTIL(there(MAIN, w)); Sleep(1200);
+    }
+    plays("null"); UNTIL(!there(MAIN, w));
+}
+static void listening_log(void)
+{
+    static const char LOG[] = "ETA\\listening.jsonl";
+    remove(LOG);
+    hears(7);
+    check(UNTIL(file_says(LOG, "\"title\":\"Song 7\"")), "a song that was heard is in the listening log");
+    press(MAIN, L"More"); press(MENU, L"Pause"); UNTIL(!there(MENU, L"Pause"));
+    hears(6);
+    check(!file_says(LOG, "\"title\":\"Song 6\"") && file_says(LOG, "\"title\":\"Song 7\""), "paused, it records nothing and keeps what it has");
+    press(MAIN, L"More"); press(MENU, L"Pause"); UNTIL(!there(MENU, L"Pause"));
+    press(MAIN, L"More"); press(MENU, L"Clear"); if (UNTIL(box())) answer(IDOK);
+    check(UNTIL(GetFileAttributesA(LOG) == INVALID_FILE_ATTRIBUTES), "Clear deletes it");
+    check(UNTIL(file_says("ETA\\library.json", "Song 7.wav\"")), "the library is there for the suggestions add-on");
+}
 static void small_player(void)
 {
     PROCESS_INFORMATION again;
@@ -629,7 +664,7 @@ static void off_stays(void)
     twice_on(L"DSP"); check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && UNTIL(GetPrivateProfileIntA("player", "rate none", 0, ini) == 96000), "and on brings it back every time");
 }
 
-static DWORD WINAPI limit(void *a) { (void)a; Sleep(90000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(110000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
 {
@@ -672,7 +707,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); pause_while_it_loads(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); off_stays(); full_volume(); }
+    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); listening_log(); pause_while_it_loads(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); off_stays(); full_volume(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

@@ -17,6 +17,7 @@
 - **Windows:** ETA Player opens with the covers, and the album of the last song in the middle, as on the Mac.
 - **Windows:** a double-click on a cover plays the album, as on the Mac.
 - **Windows:** a click beside the covers leaves the search, as on the Mac. The album in the middle stays there. While the results are open, the first click only closes them.
+- **Windows:** a listening log of the songs you play, as on the Mac: title, artist, album, when, and for how long. It stays on this PC, in `%LOCALAPPDATA%\ETA\listening.jsonl`, and is on by default. A song counts as played after 30 seconds, or after half of a shorter one. More has Listening Log, with Pause, which stops recording and keeps what is there, and Clear…, which deletes it.
 - **Windows:** ETA Player always warns before music plays at full volume on this PC's own outputs. If you turn Convert When Needed off while the volume is below 100 %, a message says so, also when nothing plays, and nothing starts until you press Play after it. Before, the warning came only while a song was playing or paused, and the next song could start much louder.
 - **Windows:** Pause works while a song loads. The song then waits, paused, until you press Play. Before, only the song before it paused, and the new one started.
 - **Mac and Windows:** "Check for Updates…" and "Check for Update" beside the receiver pass over a version that isn't published yet, and offer the newest one that is. Before, someone with a test version could be told of one that has no installer.

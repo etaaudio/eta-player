@@ -4,6 +4,7 @@
  * the receiver at the right. It drives eta-send's own file player over the local status socket (eta-protocol/docs/status-socket.md): every track plays from
  * eta-send's memory straight to the network, so Windows' mixer and volume are never in the way. This file has the window, the playlist and the player. */
 #include "app.h"
+#include "listening.h"
 #include "modes.h"
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -35,6 +36,7 @@ static bool awaited;   /* a song was asked for, and no status since says what be
 static bool ours, heard;   /* what plays is from `queue`; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
 static struct { char *path; double at, saved; } place;   /* the last song that played, how far it was, and how far on the disk: Play goes on there */
 static int loading;
+static listening heard_log;   /* the listening log */
 static float scroll, tall;   /* the playlist's place and height */
 static double held = -1, held_until;   /* where the line is dragged to */
 static bool holding, ticking, over_pill, tag_on;
@@ -52,6 +54,7 @@ double now_s(void)
     QueryPerformanceCounter(&t);
     return (double)t.QuadPart / (double)f.QuadPart;
 }
+static double unix_s(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (double)((ULONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7 - 11644473600.0; }
 void redraw(void) { InvalidateRect(win, NULL, FALSE); small_redraw(); }
 void go_on(void) { if (!ticking) { ticking = true; SetTimer(win, 1, 15, NULL); } }
 
@@ -520,6 +523,7 @@ static void on_player(const char *j)
     int last = nqueue ? queue[nqueue - 1] : -1;
     if (j && !playing && last >= 0 && queue_over(was_playing, was_index, was_at, was_long))
         for (int i = last + 1; i < ntracks; i++) if (playable(tracks[i])) { play_row(i); stop_stays(3); break; }
+    if (runs && heard && s && position > 0) listening_hear(&heard_log, s, position, duration, unix_s()); else listening_rest(&heard_log);   /* at 0 nothing was heard yet: a song that goes on where it was is there until it has been wound */
     was_at = position; was_long = duration; was_index = ours ? idx : -1; was_playing = runs;
     keys_tell();
 }
@@ -849,10 +853,21 @@ static void uninstall(void)
 /* ---- what clicks do ---- */
 
 static void crossfeed(void) { sound_show(V.w - 12 - PILL - 12, BAR, V.h_ - BAR - BELOW); }   /* below the buttons, where they are once the receiver is closed */
+static void log_open(void)   /* %LOCALAPPDATA%\ETA\listening.jsonl */
+{
+    wchar_t w[LONG_PATH];
+    char p[3 * LONG_PATH];
+    listening_open(&heard_log, utf8(app_file(L"listening.jsonl", w), p, sizeof p), setting(L"listeningLogPaused", 0));
+}
+static void log_clear(void)
+{
+    if (MessageBoxW(win, L"This deletes the list of songs you played, which is only on this PC. Your music stays as it is.\n\nClear the listening log?", L"Listening Log", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK) return;
+    if (!listening_clear(&heard_log)) message(L"The listening log couldn't be deleted.");
+}
 /* The three dots, as on the Mac: over the library they start with its folders. What the Mac has in its menu bar comes last. */
 static void more(void)
 {
-    enum { ADD = 1, CHANGED, AGAIN, ART, SMALL, FEED, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 20, MOST = 30, AWAY = 10 };
+    enum { ADD = 1, CHANGED, AGAIN, ART, SMALL, FEED, LOG_PAUSE, LOG_CLEAR, KEEP, UPDATES, UNINSTALL, EXIT, FOLDER = 20, MOST = 30, AWAY = 10 };
     static wchar_t doing[200], away[AWAY][300], names[MOST][300];   /* copies: the library goes on while the menu is open */
     const wchar_t *t[80];
     int ids[80], k = 0, n = lib ? lib->nfolders : 0, gone = lib ? lib->nmissing : 0;
@@ -877,6 +892,7 @@ static void more(void)
         if (tidy_there()) { PUT(L"Tidy Up Library (Beta)\u2026", ID_TIDY); PUT(NULL, 0); }
     }
     PUT(L"Show Album Art", art ? -ART : ART); PUT(L"Small Player\tCtrl+Shift+M", SMALL); PUT(L"DSP\u2026", FEED); PUT(NULL, 0);
+    PUT(L"Listening Log", HEADING); PUT(L"Pause", heard_log.paused ? -LOG_PAUSE : LOG_PAUSE); PUT(L"Clear\u2026", LOG_CLEAR); PUT(NULL, 0);
     PUT(L"Keep in Notification Area (Start with Windows)", kept ? -KEEP : KEEP); PUT(L"Check for Updates\u2026", UPDATES); PUT(L"Uninstall ETA\u2026", UNINSTALL); PUT(NULL, 0); PUT(L"Exit", EXIT);
     #undef PUT
     POINT to = { (LONG)((pill_right() - PILL - 12 - 38) * V.dpi / 96), (LONG)(BAR * V.dpi / 96) };   /* below its button */
@@ -896,6 +912,8 @@ static void more(void)
     case ART: art = !art; set_setting(L"art", art); redraw(); break;
     case SMALL: small_show(true); break;
     case FEED: crossfeed(); break;
+    case LOG_PAUSE: listening_pause(&heard_log, !heard_log.paused); set_setting(L"listeningLogPaused", heard_log.paused); break;
+    case LOG_CLEAR: log_clear(); break;
     case KEEP: set_tray(!kept); break;
     case UPDATES: update_check(); break;
     case UNINSTALL: uninstall(); break;
@@ -1269,6 +1287,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DESTROY:
         save_place();
+        listening_rest(&heard_log);
         if (!out_here) stop_now();   /* eta-send would play on; out_close ends this PC's own sound */
         tidy_end();
         out_close();
@@ -1315,6 +1334,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int shown)
     load();
     load_place();
     if (last_song() && library_kept()) browsing = true;   /* as on the Mac: it opens with the covers, at the last song's album */
+    log_open();
     out_start();
     int d = (int)GetDpiForSystem();
     HWND h = CreateWindowExW(0, CLASS, L"ETA Player", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1240, d, 96), MulDiv(800, d, 96), NULL, NULL, inst, NULL);

@@ -35,31 +35,6 @@ int ask_within(int ms, const char *cmd, char *out, size_t cap)
 /* ponytail: a strstr JSON reader, enough for eta-send's replies, whose top-level keys come before the
  * nested ones: the first `"key":` wins, so nested objects (player, rx) are copied out with jsub and read
  * on their own. A real parser if a key ever collides. */
-const char *jfind(const char *j, const char *key)
-{
-    char k[64];
-    snprintf(k, sizeof k, "\"%s\":", key);
-    const char *p = j ? strstr(j, k) : NULL;
-    return p ? p + strlen(k) : NULL;
-}
-
-/* One past the end of the JSON value at p. */
-static const char *jend(const char *p)
-{
-    int depth = 0;
-    bool str = false;
-    for (; *p; p++) {
-        if (str) {
-            if (*p == '\\' && p[1]) p++;
-            else if (*p == '"') { str = false; if (!depth) return p + 1; }
-        } else if (*p == '"') str = true;
-        else if (*p == '{' || *p == '[') depth++;
-        else if (*p == '}' || *p == ']') { if (!depth) return p; if (!--depth) return p + 1; }
-        else if (*p == ',' && !depth) return p;
-    }
-    return p;
-}
-
 void jsub(const char *j, const char *key, char *out, size_t cap)
 {
     const char *p = jfind(j, key), *e = p ? jend(p) : p;
@@ -67,18 +42,6 @@ void jsub(const char *j, const char *key, char *out, size_t cap)
     if (n >= cap) n = 0;
     memcpy(out, p ? p : "", n);
     out[n] = 0;
-}
-
-double jnum(const char *j, const char *key)
-{
-    const char *p = jfind(j, key);
-    return p && (*p == '-' || (*p >= '0' && *p <= '9')) ? strtod(p, NULL) : NAN;
-}
-
-bool jbool(const char *j, const char *key)
-{
-    const char *p = jfind(j, key);
-    return p && !strncmp(p, "true", 4);
 }
 
 /* A string value as UTF-16; "" if absent or not a string. */
@@ -103,19 +66,6 @@ const wchar_t *jstr(const char *j, const char *key, wchar_t *out, int cap)
     u[n] = 0;
     if (!MultiByteToWideChar(CP_UTF8, 0, u, -1, out, cap)) out[0] = 0;
     return out;
-}
-
-/* The next object of the array text at *p (ending at end), copied to out; false at the end. */
-bool jnext(const char **p, const char *end, char *out, size_t cap)
-{
-    const char *b = strchr(*p, '{');
-    if (!b || b >= end) return false;
-    const char *e = jend(b);
-    size_t n = (size_t)(e - b) < cap ? (size_t)(e - b) : cap - 1;
-    memcpy(out, b, n);
-    out[n] = 0;
-    *p = e;
-    return true;
 }
 
 /* ---- commands, on their own thread so a busy eta-send never stalls the window ---- */

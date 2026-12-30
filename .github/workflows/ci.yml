@@ -87,8 +87,8 @@ jobs:
       ignore: >-
         *.md .github/workflows/[!c]*
         windows/*.c windows/Makefile windows/eta-player.*
-        windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/library.h windows/modes.h windows/release.h windows/util.h
-        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_device.c tests/test_library.c tests/test_modes.c
+        windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/json.h windows/library.h windows/listening.h windows/modes.h windows/release.h windows/util.h
+        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_device.c tests/test_library.c tests/test_listening.c tests/test_modes.c
 
   no-mac:   # main requires the status "Mac", which the job macOS, skipped here, would post
     needs: scope
