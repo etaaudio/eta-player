@@ -4,7 +4,7 @@
 #include <commctrl.h>
 
 enum { C_ORDER = ID_COVERS, C_COVER, C_FLOW, C_ARTIST, C_STRIP, C_CLEAR, C_SONG, C_PLAY, C_BACK, C_KEEP, C_SCROLL, C_ADD, C_QUERY, C_EDITIONS,
-       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME };
+       B_NOTHING, B_BOX, B_CLEAR, B_HINT, B_HIT, B_PLUS, B_SCROLL, B_WHEEL, B_PLAIN, B_KEEP, B_ALL, C_NAME, C_BESIDE };
 
 news *lib;
 const wchar_t *lib_doing;
@@ -18,7 +18,7 @@ static int lo = -1, hi;            /* the stretch: its first and its last; -1: n
 static strip slab;
 static double where, from, since = -9, target;   /* 2.5: between the third and the fourth cover */
 static double drag_from, roll = -1;              /* roll: where the bubble is held on the slab */
-static char middle_id[2300], open_id[2300], ask_id[2300];
+static char middle_id[2300], open_id[2300], ask_id[2300], clicked[2300];   /* clicked: the cover of the last click, for a second one */
 static int song_pick = -1;
 static bool bring;       /* once the album is drawn: scroll to the song that plays */
 static int plays_a = -1, plays_s;         /* the album and song that play, for plays_path */
@@ -646,6 +646,7 @@ static void empty(view *v, box b, float below)
     icon(v, b.w / 2, y + 20, 0xE93C, 42, fg(0.5f));
     text(v, at(0, y + 56, b.w, 34), none ? L"No music yet" : query[0] ? F(L"No results for \u201c%ls\u201d", plain_query()) : L"No music found", 22, BOLD, CENTRE, fg(1));
     text(v, at(0, y + 92, b.w, 22), none ? L"Add the folder your music is in, on this PC or on a NAS." : query[0] ? L"Check the spelling or try something else." : L"The library can show FLAC, Apple Lossless, WAV, AIFF, DSF, DFF, MP3, AAC and WMA files.", 14, REGULAR, CENTRE, fg(0.6f));
+    if (query[0] && !none) spot_add(v, at(0, b.y, b.w, b.h - below), C_BESIDE, 0, ROLE_AREA, L"");
     if (none || query[0]) {
         box a = at(b.w / 2 - 75, y + 130, 150, 34);
         spot_add(v, a, none ? C_ADD : C_QUERY, 0, ROLE_BUTTON, none ? L"Add Folder\u2026" : L"Clear Search");
@@ -691,6 +692,7 @@ void covers_draw(view *v, box b, float below)
     clip_pop(v);
     if (top > 0) title_draw(v, at(28, b.y, b.w - 56, top), shows);
     float y = b.y + top + flow;
+    spot_add(v, at(0, y, b.w, 56), C_BESIDE, 0, ROLE_AREA, L"");
     if (a == playing_album()) {   /* the icon stands before the title, which stays in the middle as long as there is room for both */
         const wchar_t *t = W(a->title);
         float x = fmaxf((b.w - text_width(t, 21, BOLD)) / 2, 56);
@@ -889,6 +891,8 @@ LRESULT CALLBACK search_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_CHAR && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB)) return 0;   /* no beep */
     return CallWindowProcW(edit_was, h, msg, wp, lp);
 }
+bool covers_beside(int id) { return id == C_FLOW || id == C_BESIDE; }
+static bool leaving(const view *v) { return !finding && query[0] && covers_beside(v->hot_id); }   /* the mouse is where a click leaves the search: its cross lights up */
 bool search_holds(int id) { return id >= B_NOTHING && id <= B_ALL; }
 void search_open(bool on)
 {
@@ -1100,7 +1104,7 @@ void search_draw(view *v, float right, float top, int id)
     if (any && glass_w > 100) {
         fr -= 24;
         click_button(v, at(fr, f.y + 6, 24, 24), B_CLEAR, 0, L"Clear Search");
-        icon(v, fr + 12, f.y + 18, 0xE711, 11, fg(0.7f * out));
+        icon(v, fr + 12, f.y + 18, 0xE711, 11, fg((leaving(v) ? 1 : 0.7f) * out));
         fr -= 4;
     }
     if (fr <= fx) { if (finding) edit_place(v, at(-3000, f.y, FIELD, 23)); return; }
@@ -1190,6 +1194,13 @@ void covers_show_playing(void)
     bring = true;
 }
 static void to_library(const char *id_) { char id[2300]; snprintf(id, sizeof id, "%s", id_); search_open(false); if (!browsing) press_id(NULL, ID_PLAYER + 1, 0, false); covers_open(id); }
+bool covers_twice(bool second)   /* by the second click the album is open, or its cover on the way to the middle */
+{
+    int i = second ? find(clicked) : -1;
+    clicked[0] = 0;
+    if (i >= 0) play_album(&lib->s->a[i], 0);
+    return i >= 0;
+}
 void covers_click(view *v, int id, int arg, bool twice)
 {
     (void)v;
@@ -1208,7 +1219,7 @@ void covers_click(view *v, int id, int arg, bool twice)
         go(row_near(shown, nshown, k), true);
         break;
     }
-    case C_COVER: if (twice) break; if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
+    case C_COVER: if (twice) break; snprintf(clicked, sizeof clicked, "%s", row[shown[arg]]->id); if (arg == middle()) covers_open(row[shown[arg]]->id); else go(arg, true); break;
     case C_ARTIST: if (a) { char n[400]; snprintf(n, sizeof n, "%s", a->artist); covers_artist(n); } break;
     case C_CLEAR: remember(); lo = -1; narrow(); break;
     case C_SONG: if (a && arg < a->n) { if (twice) play_album(a, arg); song_pick = arg; } break;
@@ -1216,6 +1227,7 @@ void covers_click(view *v, int id, int arg, bool twice)
     case C_BACK: if (!twice) covers_open(NULL); break;
     case C_ADD: { char **p = NULL; int n = pick_paths(true, &p); for (int i = 0; i < n; i++) { library_add(p[i]); free(p[i]); } free(p); break; }
     case C_QUERY: set_query(""); break;
+    case C_FLOW: case C_BESIDE: if (!twice && query[0]) set_query(""); break;
     case B_BOX: unbox(arg); break;
     case B_CLEAR: set_query(""); break;
     case B_HINT: if (arg < nhints) { char q[420]; strcpy(q, hints[arg].query); set_query(q); } break;

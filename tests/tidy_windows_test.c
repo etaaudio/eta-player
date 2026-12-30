@@ -321,6 +321,75 @@ static void orders(void)   /* in the bar over an open album and the playlist too
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Artist"), "so does the switch, drawn to another order with the mouse");
     press(MAIN, L"Sort by Color"); UNTIL(chosen(L"Sort by Color"));
 }
+static void click(LONG y)   /* at the left edge of the large window, where no cover is while few are found */
+{
+    HWND h = FindWindowW(MAIN, NULL);
+    PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(12, y)); PostMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(12, y));
+}
+static LONG above(LONG by)   /* the slab, in the large window */
+{
+    thing t;
+    LONG x = 0, y = 0, w = 0, h = 0;
+    if (!UNTIL(see(MAIN, SLAB, &t))) return 0;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x, y };
+    ScreenToClient(t.h, &p);
+    return p.y - by;
+}
+static BOOL CALLBACK search(HWND h, LPARAM text) { return !IsWindowVisible(h) || !SendMessageW(h, WM_SETTEXT, 0, text); }
+static void look_for(const wchar_t *text) { press(MAIN, L"Search"); UNTIL(!EnumChildWindows(FindWindowW(MAIN, NULL), search, (LPARAM)text)); }
+static void beside(void)   /* the covers, and below them beside the title */
+{
+    look_for(L"Album 5");
+    check(UNTIL(albums(L" of 1")), "a search leaves one album");
+    click(above(150)); Sleep(500);
+    check(albums(L" of 1"), "a click beside the covers only closes the results");
+    click(above(150));
+    check(UNTIL(albums(L" of 10")), "the next one leaves the search");
+    still();
+    check(labs(place(L"Album 5,", 0, 0.5) - place(SLAB, 0, 0.5)) < 5, "and the album stays in the middle");
+    look_for(L"Album 6"); UNTIL(albums(L" of 1")); KEY(VK_ESCAPE);
+    click(above(30));
+    check(UNTIL(albums(L" of 10")), "so does a click beside the title");
+    look_for(L"Nothing like it"); UNTIL(!there(MAIN, SLAB)); KEY(VK_ESCAPE);
+    click(300);
+    check(UNTIL(albums(L" of 10")), "and one where nothing was found");
+}
+static wchar_t in_middle(double along)   /* '3' for "Album 3", whose cover is in the middle; along: a double-click there, from the cover's left edge, sent at once, as the first click changes what is there */
+{
+    static const UINT ALL[] = { WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP };
+    wchar_t cover[] = L"Album 0, , ";   /* its song's name ends before the second comma */
+    thing t;
+    LONG x = 0, y = 0, w = 0, h = 0;
+    bool is = false;
+    for (int i = 0; !is && i < 400; i++) { cover[6] = (wchar_t)('0' + i % 10); is = see(MAIN, cover, &t); }
+    if (!is) return 0;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + (LONG)(w * along), y + h / 2 };
+    ScreenToClient(t.h, &p);
+    for (int i = 0; along > 0 && i < 4; i++) PostMessageW(t.h, ALL[i], 0, MAKELPARAM(p.x, p.y));
+    return cover[6];
+}
+static void no_eta(void) { if (UNTIL(box())) answer(IDOK); }   /* a song plays through ETA, which isn't here: the player says so */
+static void double_clicks(void)
+{
+    wchar_t beside[] = L"Album 0", middle[] = L"Album 0";
+    KEY(VK_HOME); KEY(VK_RIGHT); still();
+    middle[6] = in_middle(1.2); still();   /* on the next one */
+    beside[6] = in_middle(0);
+    no_eta();
+    check(beside[6] != middle[6] && there(MAIN, SLAB), "a double-click on a cover beside the middle brings it there");
+    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    check(UNTIL(there(MAIN, beside)) && !there(MAIN, middle), "and plays its album");
+    press(MAIN, L"Library"); UNTIL(there(MAIN, SLAB)); KEY(VK_HOME); KEY(VK_RIGHT); still();
+    in_middle(0.5); no_eta();
+    check(UNTIL(!there(MAIN, SLAB)), "a double-click on the cover in the middle opens its album");
+    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, L"Play Album"));
+    check(UNTIL(there(MAIN, middle)), "and plays it");
+    press(MAIN, L"Sort by Color"); UNTIL(there(MAIN, SLAB));
+}
 static void moves(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -418,7 +487,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); beside(); double_clicks(); moves(); release_dates(); key(); album_art(); folder_covers(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

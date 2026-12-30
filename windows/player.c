@@ -995,19 +995,22 @@ static void mouse(UINT msg, LPARAM lp)
     float x = (float)(short)LOWORD(lp) * 96 / v->dpi, y = (float)(short)HIWORD(lp) * 96 / v->dpi;
     spot *s = spot_at(v, x, y);
     int id = s && !s->off ? s->id : 0, arg = id ? s->arg : 0;
+    static bool shut;   /* this click closed the search's results: it doesn't leave the search as well */
     switch (msg) {
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: {
         static int first;
         twice = msg == WM_LBUTTONDBLCLK;
         if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
+        if (covers_twice(twice)) id = 0;
         if (twice && id == P_SOUND) KillTimer(win, 5);   /* also when the second click is held longer than the wait */
         v->ring = false;
         bool in_search = finding && s && search_holds(s->id);
         if (GetFocus() != win && !in_search) SetFocus(win);
         bool had = panel_open && !panel_holds(x, y) && id != P_PILL && id != P_SOUND;   /* a click elsewhere closes it, and still does what it is for. The headphones would move away from a double-click */
         if (had) panel_show(false);
-        if (finding && !in_search && id != P_SEARCH) search_open(false);   /* so does the search, also on the covers and beside them */
+        shut = finding && !in_search && id != P_SEARCH;
+        if (shut) search_open(false);   /* so does the search, also on the covers and beside them */
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
@@ -1046,7 +1049,7 @@ static void mouse(UINT msg, LPARAM lp)
         v->down_id = 0;
         ReleaseCapture();
         bool slides = was == P_SEEK || was == P_SCROLL;
-        if (click && id == was && arg == a && !slides) press_id(v, id, arg, twice);
+        if (click && id == was && arg == a && !slides && !(shut && covers_beside(id))) press_id(v, id, arg, twice);
         redraw();
         break;
     }
