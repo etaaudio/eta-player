@@ -5,7 +5,7 @@
 // It asks ETA one question at a time, and each has a number: an answer that is late, or comes twice, changes nothing (`take`).
 import Foundation
 
-struct MusicList {
+struct ETAList {
     struct Row: Identifiable, Equatable {
         var track: Track
         var mood: Mood?    // ETA's choice, and by which mood; nil: the listener's own
@@ -67,7 +67,7 @@ struct MusicList {
     }
 
     /// The last choice couldn't be played, and the song before it plays on.
-    mutating func back(to old: MusicList) { (rows, now, question) = (old.rows, old.now, nil) }
+    mutating func back(to old: ETAList) { (rows, now, question) = (old.rows, old.now, nil) }
 
     /// What the player gets to play this row: with the songs before it, for Previous, and none after it that may still change.
     func batch(_ row: Int) -> (songs: [Track], start: Int) {
@@ -123,7 +123,7 @@ struct MusicList {
 // MARK: - Kept for the next start
 
 /// As it is saved: with what a row shows, so that nothing has to be read from a NAS that is off. What was asked, and what the player had, is not in it: both are over then.
-extension MusicList: Codable {
+extension ETAList: Codable {
     private struct Kept: Codable { var path, title, artist, album, format: String, seconds: Double, mood: Mood?, why: String? }
     private enum Key: CodingKey { case rows, at }
 

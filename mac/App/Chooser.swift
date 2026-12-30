@@ -1,4 +1,4 @@
-// Chooses the songs of ETA's list (MusicList.swift): asks the suggestions add-on for the mood that is chosen, and shuffles the library without it. SPDX-License-Identifier: MIT
+// Chooses the songs of ETA's list (ETAList.swift): asks the suggestions add-on for the mood that is chosen, and shuffles the library without it. SPDX-License-Identifier: MIT
 import Foundation
 
 @MainActor final class Chooser: ObservableObject {
@@ -9,7 +9,7 @@ import Foundation
     // The window sets these, and the test has its own.
     var library: @MainActor () -> @Sendable () -> [MixSong] = { { [] } }   // called here, and what it gives back elsewhere: that may take a while
     var addOn: @Sendable () throws -> URL = { try SuggestAddon.find(trusted: { MetaEngine.signed($0) }) }
-    var log: (Heard, MusicList.Row) -> Void = { _, _ in }
+    var log: (Heard, ETAList.Row) -> Void = { _, _ in }
 
     private var jobs: [Bool: Task<Void, Never>] = [:]   // true: the library's shuffle, which doesn't wait for a slow add-on
     nonisolated private static let many = 25, limit = 10.0   // seconds, for reading the files
@@ -22,14 +22,14 @@ import Foundation
     }
 
     /// One of its own songs was left, or is over. After a skip it chooses anew.
-    func left(_ row: MusicList.Row, _ h: Heard) {
+    func left(_ row: ETAList.Row, _ h: Heard) {
         heard = heard.suffix(99) + [h]
         log(h, row)
         if case .skip = h.kind { ask(fresh: true) } else { more() }
     }
 
     /// Fills the list when few songs are left. Asked twice, it does so once.
-    func more() { if let p, p.list.ahead < MusicList.few { ask(fresh: false) } }
+    func more() { if let p, p.list.ahead < ETAList.few { ask(fresh: false) } }
 
     private func ask(fresh: Bool, instead: Bool = false) {
         guard let p else { return }
@@ -45,7 +45,7 @@ import Foundation
         }
     }
 
-    private func came(_ found: Result<[MusicList.Row], Error>, _ q: MusicList.Question) {
+    private func came(_ found: Result<[ETAList.Row], Error>, _ q: ETAList.Question) {
         guard let p, p.list.take((try? found.get()) ?? [], for: q) else { return }
         if case .failure(let e) = found {
             let said = (e as? SuggestAddon.Failure ?? .failed).said
@@ -58,14 +58,14 @@ import Foundation
 
     // MARK: looking for them. Slow
 
-    private nonisolated static func suggested(_ q: MusicList.Question, _ seed: Track?, _ heard: [Heard], _ exe: URL) throws -> [MusicList.Row] {
+    private nonisolated static func suggested(_ q: ETAList.Question, _ seed: Track?, _ heard: [Heard], _ exe: URL) throws -> [ETAList.Row] {
         let songs = try SuggestAddon.ask(exe, .init(seed: seed?.url.path ?? "", mood: q.mood.engine ?? "", count: many, played: q.played, feedback: heard))
-        let found = playable(songs.map(\.path), by: .now + limit), rows = songs.compactMap { s in found[s.path].map { MusicList.Row(track: $0, mood: q.mood, why: s.why) } }
+        let found = playable(songs.map(\.path), by: .now + limit), rows = songs.compactMap { s in found[s.path].map { ETAList.Row(track: $0, mood: q.mood, why: s.why) } }
         if rows.isEmpty { throw SuggestAddon.Failure.nothing }
         return rows
     }
 
-    private nonisolated static func shuffled(_ q: MusicList.Question, _ last: Track?, _ heard: [Heard], _ library: [MixSong]) throws -> [MusicList.Row] {
+    private nonisolated static func shuffled(_ q: ETAList.Question, _ last: Track?, _ heard: [Heard], _ library: [MixSong]) throws -> [ETAList.Row] {
         let told = Set(heard.map(\.path) + [last?.url.path].compactMap { $0 }), some = Dictionary(library.lazy.filter { told.contains($0.path) }.map { ($0.path, $0) }) { a, _ in a }
         var after = last.map { t in some[t.url.path] ?? MixSong(path: t.url.path, title: t.title, artist: t.artist, album: t.album, genre: "", bpm: nil) }
         var chance = SystemRandomNumberGenerator()
@@ -83,7 +83,7 @@ import Foundation
             from.removeAll { gone.contains($0.path) }
         } while !gone.isEmpty && all.count < many && end > .now
         if all.isEmpty { throw library.count == 1 ? SuggestAddon.Failure.nothing : .library }
-        return all.map { MusicList.Row(track: $0, mood: .shuffle) }
+        return all.map { ETAList.Row(track: $0, mood: .shuffle) }
     }
 
     /// Those of these files that can be played. One that doesn't answer in time, on a drive that has gone, can't: its thread is left to wait alone.
