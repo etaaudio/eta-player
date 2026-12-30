@@ -59,7 +59,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Dither for a receiver: automatic, on (also for other apps' sound) or off, in the DSP window and the receiver's settings | yes | yes |
 | Crossfeed for headphones on a receiver | yes | yes |
 | DSP at the top of the window, whatever plays the music: a sine wave in the bar, smooth and orange while anything is on, chosen or by itself, else stepped, opens one window with every effect, each with what it does and what it does now, and crossfeed's stage below them; a double-click turns all of it on or off | yes | yes |
-| One switch at the top for crossfeed, dither, the ETA Filter, a fixed sample rate and the DSD modes, as in Lyte: a double-click on DSP. Off is kept for each output, and songs it takes then reach it bit for bit at full volume | yes | yes |
+| One switch at the top for crossfeed, dither, the ETA Filter, a fixed sample rate and the DSD modes, as in Lyte: a double-click on DSP. Off turns every one of them off however often it is pressed, never turns one on, and is kept for each output, also after a restart; songs the output takes then reach it bit for bit at full volume. The volume stays as set. On turns crossfeed on and brings back what else was chosen | yes | yes |
 | The same switch as All in the DSP window | yes | yes |
 | ASIO drivers, with DSD as it is | no | yes |
 | A Stop button in the player, which releases the output | yes | yes |

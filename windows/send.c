@@ -185,6 +185,31 @@ void run(const char *fmt, ...)
     run_owned(c);
 }
 
+/* Each waits for the thread of the one before, else a slow On could arrive after Off. Only the window's thread starts them. */
+typedef struct { HANDLE before; char cmd[]; } next;
+static DWORD WINAPI next_thread(void *arg)
+{
+    next *a = arg;
+    if (a->before) { WaitForSingleObject(a->before, INFINITE); CloseHandle(a->before); }
+    char *c = _strdup(a->cmd);
+    free(a);
+    if (c) run_now(c);
+    return 0;
+}
+void run_next(const char *fmt, ...)
+{
+    static HANDLE before;
+    next *a = malloc(sizeof *a + 200);
+    if (!a) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(a->cmd, 200, fmt, ap);
+    va_end(ap);
+    a->before = before;
+    HANDLE t = CreateThread(NULL, 0, next_thread, a, 0, NULL);
+    if (t) before = t; else free(a);   /* `before` stays, for the next one */
+}
+
 static DWORD WINAPI poller(void *arg)
 {
     (void)arg;

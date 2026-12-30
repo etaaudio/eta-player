@@ -93,6 +93,7 @@ char *jraw(const char *j, const char *key, char *out, size_t cap);
 bool jnext(const char **p, const char *end, char *out, size_t cap);
 bool jfind_obj(const char *arr, const char *key, const char *val, char *out, size_t cap);
 void run(const char *fmt, ...);
+void run_next(const char *fmt, ...);                 /* the same, after the one before it: for DSP, where the last click counts */
 LONG turn_take(void);                               /* a number for a play or a stop, on the window's thread */
 void run_turn(char *cmd, LONG n, double from);      /* on this thread, when it is its turn, or not at all; cmd is freed. from: where the song starts, in seconds */
 void turn_done(LONG n);

@@ -17,6 +17,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     @Published var open = false
     private var id = ""
     private var last: Task<Void, Never>?
+    private var turn: Task<Void, Never>?   // each command to a receiver's service waits for the one before, else a slow On could arrive after Off
     private var words: [String: (is: String, until: Date)] = [:]   // dither and dsd as asked of a receiver's service: its status is up to a second old, and Off right after On would go by it
 
     /// ETA's service keeps whether a receiver's is on. An output's needs Convert When Needed: it is off without it, and turns it on.
@@ -40,7 +41,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
             self.asked = f.on
             self.last = Task {   // a slider moves often: one command after the other
                 try? await Task.sleep(for: .milliseconds(50)); if Task.isCancelled { return }
-                p.run(f.command)
+                self.turn = p.sent(f.command, after: self.turn)
                 try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { self.asked = nil }
             }
         })
@@ -53,7 +54,7 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
     }
     private func say(_ p: Player, _ what: String, _ to: String) {
         objectWillChange.send()
-        words[what] = (to, Date().addingTimeInterval(2)); p.run("\(what) \(to)")
+        words[what] = (to, Date().addingTimeInterval(2)); turn = p.sent("\(what) \(to)", after: turn)
     }
     /// One effect is turned on after Off: from here on songs get their dither again.
     private func wake(_ p: Player) {
@@ -93,26 +94,26 @@ private let ohms: [Int: String] = [-1: "0.1 Ω", 0: "1 Ω", 1: "10 Ω", 2: "100 
         return word(p, "dither") == "on" || !["auto", ""].contains(word(p, "dsd") ?? "")
     }
 
-    /// Off, what was chosen is kept for the next time.
+    /// Off, what was chosen is kept for the next time. All of it is asked for each time, whatever the status says. Off when all is off already forgets nothing.
     func setModes(_ p: Player, _ on: Bool) {
-        let d = UserDefaults.standard, feed = of(p)
+        let d = UserDefaults.standard, feed = of(p), was = modes(p)
         Here.off(p.here?.id ?? "receiver", !on)
-        if feed.wrappedValue.on != on { feed.wrappedValue.on = on }
+        feed.wrappedValue.on = on
         if let id = p.here?.id {
-            let r = on ? d.integer(forKey: "modes dsd \(id)") : Here.chosen(id)
             if on {
                 if d.bool(forKey: "modes filter \(id)") { d.set(true, forKey: "filter \(id)") }
+                if case let r = d.integer(forKey: "modes dsd \(id)"), r > 0 { Here.choose(r, id) }
             } else {
-                d.set(r, forKey: "modes dsd \(id)"); d.set(Here.filter(id) == true, forKey: "modes filter \(id)")
+                if was { d.set(Here.chosen(id), forKey: "modes dsd \(id)"); d.set(Here.filter(id) == true, forKey: "modes filter \(id)") }
+                Here.choose(nil, id)
                 if Here.filter(id) == true { d.removeObject(forKey: "filter \(id)") }   // one effect turned on later brings back only itself
             }
-            Task.detached { Here.shared.dither(); Here.shared.filter(); if r > 0 { Here.shared.rate(on ? r : nil) } }
+            Task.detached { Here.shared.dither(); Here.shared.filter(); Here.shared.rate() }   // each says what is set by the time it is its turn
         } else {
             for (what, first, off) in [("dither", "on", "off"), ("dsd", "auto", "auto")] {   // dither auto would still be there for lossy songs
                 guard let now = word(p, what) else { continue }
-                if !on { d.set(now, forKey: "modes \(what)") }
-                let to = on ? d.string(forKey: "modes \(what)") ?? first : off
-                if to != now { say(p, what, to) }
+                if !on, was { d.set(now, forKey: "modes \(what)") }
+                say(p, what, on ? d.string(forKey: "modes \(what)") ?? first : off)
             }
         }
         askedModes = on
@@ -228,7 +229,7 @@ extension Crossfeed {
             if let dsd = word(p, "dsd") {
                 let words = [("auto", "Automatic"), ("native", "Native"), ("dop", "DoP"), ("pcm", "PCM")]
                 all.append(Effect(id: "dsd", name: "DSD", about: "Automatic: native DSD if the DAC takes it, else PCM.", value: words.first { $0.0 == dsd }?.1 ?? dsd, on: dsd != "auto",
-                                  control: .choice(Binding(get: { dsd }, set: { self.say(p, "dsd", $0) }), words)))
+                                  control: .choice(Binding(get: { dsd }, set: { if $0 != "auto" { self.wake(p) }; self.say(p, "dsd", $0) }), words)))
             }
         }
         let filter = self.filter(p)

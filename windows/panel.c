@@ -433,7 +433,7 @@ static int word_of(worded *w)
     while (is-- && strcmp(s, w->words[is])) {}
     return as_asked(&w->to, is < 0 ? w->otherwise : is);
 }
-static void word_to(worded *w, int is) { w->to = ask_for(is); run("%s %s", w->command, w->words[is]); }
+static void word_to(worded *w, int is) { w->to = ask_for(is); run_next("%s %s", w->command, w->words[is]); }
 static float setting_row(view *v, float x, float y, float w, wchar_t code, const wchar_t *name, const wchar_t *value, int id)
 {
     if (id) { spot_add(v, at(x, y, w, 32), id, 0, ROLE_BUTTON, F(L"%ls: %ls", name, value)); if (is_hot(v, id, 0)) round_box(v, at(x - 6, y, w + 12, 32), 8, fg(0.06f)); }
@@ -458,7 +458,7 @@ static void wake(void)
 {
     if (!out_off()) return;
     out_set_off(false);
-    if (out_here) run("play dither"); else if (word_of(&dither) == 2 && setting(L"modes dither", 1) != 2) word_to(&dither, 0);
+    if (out_here) run_next("play dither"); else if (word_of(&dither) == 2 && setting(L"modes dither", 1) != 2) word_to(&dither, 0);
 }
 static void cross_set(int f)   /* as out_feed */
 {
@@ -466,7 +466,7 @@ static void cross_set(int f)   /* as out_feed */
     out_set_feed(f);
     if (out_here && f > 0) converts();
     if (!out_here) ask_cross = ask_for(f > 0);
-    run("%s", out_feed_words());
+    run_next("%s", out_feed_words());
 }
 
 /* The ETA Filter of this PC's outputs, from the second process, which knows which songs are lossy (lossy.h). The switch as the user set it, else as it runs. */
@@ -490,27 +490,28 @@ static bool modes_on(void)
     if (out_here) return crossed() || (setting(L"convert", 1) && !out_off() && (out_filter() == FILTER_ON || out_rate_own() || sound_dithered()));
     return crossed() || word_of(&dither) == 1 || word_of(&dsd) > 0;
 }
-static void modes_set(bool on)   /* off, what was chosen is kept for the next time */
+/* Off, what was chosen is kept for the next time. All of it is asked for each time, whatever the status says. Off when all is off already forgets nothing. */
+static void modes_set(bool on)
 {
+    bool was = modes_on();
     out_set_off(!on);
-    if (crossed() != on) cross_set(on ? abs(out_feed()) : -abs(out_feed()));
+    cross_set(on ? abs(out_feed()) : -abs(out_feed()));
     if (out_here) {
         wchar_t key[220], filter[220];
         swprintf(key, N(key), L"modes dsd %ls", out_id); swprintf(filter, N(filter), L"modes filter %ls", out_id);
-        int r = on ? setting(key, 0) : out_rate_own();
-        if (!on) { set_setting(key, r); set_setting(filter, out_filter() == FILTER_ON); }
-        if (setting(filter, 0)) { out_set_filter(on ? FILTER_ON : FILTER_AUTO); run("play filter %s", FILTER_WORDS[out_filter()]); }   /* one effect turned on later brings back only itself */
+        if (!on && was) { set_setting(key, out_rate_own()); set_setting(filter, out_filter() == FILTER_ON); }
+        if (on ? setting(filter, 0) : out_filter() == FILTER_ON) out_set_filter(on ? FILTER_ON : FILTER_AUTO);   /* one effect turned on later brings back only itself */
+        if (!on || setting(key, 0)) out_set_rate(on ? setting(key, 0) : -1);
         if (on) converts();
-        run("play dither");
-        if (r) { out_set_rate(on ? r : -1); run("play only %d", out_rate()); }
+        run_next("play dither"); run_next("play filter %s", FILTER_WORDS[out_filter()]); run_next("play only %d", out_rate());
         return;
     }
     static const struct { worded *w; const wchar_t *kept; int first, off; } M[] = { { &dither, L"modes dither", 1, 2 }, { &dsd, L"modes dsd", 0, 0 } };   /* dither auto would still be there for lossy songs */
     for (int i = 0; i < 2; i++) {
         if (!jfind(status_j, M[i].w->key)) continue;
         int is = word_of(M[i].w), kept = setting(M[i].kept, M[i].first), to = asked_switch(on, is, &kept, M[i].w->n, M[i].first, M[i].off);
-        if (!on) set_setting(M[i].kept, kept);
-        if (to != is) word_to(M[i].w, to);
+        if (!on && was) set_setting(M[i].kept, kept);
+        word_to(M[i].w, to);
     }
 }
 /* DSP in the bar: a click opens its window below it; a double-click, and All in that window, switches the sound modes. */
@@ -525,7 +526,7 @@ static void feed_send(bool all)
 {
     if (!unsent || (!all && now_s() - sent_at < 0.05)) return;
     unsent = false; sent_at = now_s();
-    if (crossed()) run("%s", out_feed_words());
+    if (crossed()) run_next("%s", out_feed_words());
 }
 enum { KNOBS = 5 };
 static const struct { const wchar_t *name; int id, from, to, step; glyph kind; } KNOB[KNOBS] = {   /* as out_feed_value; amount: more to the right */
@@ -1103,6 +1104,7 @@ static void choose(worded *w)
     for (int i = 0; i < w->n; i++) ids[i] = i == now_ ? -i - 1 : i + 1;
     int r = menu(win, w->names, ids, w->n);
     if (r && w == &dither) out_set_off(false);   /* it stays as chosen here */
+    if (r > 1 && w == &dsd) wake();
     if (r) word_to(w, r - 1);
 }
 static DWORD WINAPI nets(void *arg)   /* a busy eta-send never stalls the window */
@@ -1158,7 +1160,7 @@ void panel_rates(unsigned has)
     if (r) wake();
     if (r) converts();   /* else most songs would be skipped */
     out_set_rate(r);
-    run("play only %d", r);
+    run_next("play only %d", r);
 }
 /* Where the music goes: the receivers, this PC's outputs, and its ASIO drivers. */
 void panel_outs(const outs *o)
@@ -1204,7 +1206,7 @@ void panel_click(view *v, int id, int arg)
     case R_DOP: { bool on = !out_dop(); out_set_dop(on); run("play dsd %s", on ? "dop" : "auto"); break; }
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }
     case R_QUEUE: { bool on = !queued(); if (out_here) set_setting(L"album queue", on); else ask_queue = ask_for(on); run("play album-queue %s", on ? "on" : "off"); break; }
-    case R_FILTER: { int f = filter_on() ? FILTER_OFF : FILTER_ON; out_set_filter(f); if (f == FILTER_ON) { wake(); converts(); } run("play filter %s", FILTER_WORDS[f]); break; }
+    case R_FILTER: { int f = filter_on() ? FILTER_OFF : FILTER_ON; out_set_filter(f); if (f == FILTER_ON) { wake(); converts(); } run_next("play filter %s", FILTER_WORDS[f]); break; }
     case R_CROSSKIND: kind_set(arg); break;
     case R_ALL: sound_switch(); break;
     case R_ALLOW: if (arg < nwait) { run("rx pair %s", waits[arg].id); strcpy(let_in, waits[arg].id); let_in_until = now_s() + 10; waiting_until = 0; } break;

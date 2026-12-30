@@ -154,20 +154,15 @@ final class Here: @unchecked Sendable {
     /// The DSP switch is off, for this output or for "receiver": until something is turned on again, a lossy song plays as it is.
     static func off(_ id: String) -> Bool { UserDefaults.standard.bool(forKey: "dsp off \(id)") }
     static func off(_ id: String, _ off: Bool) { UserDefaults.standard.set(off, forKey: "dsp off \(id)") }
-    func dither() { one.withLock { sayDither() } }
-    private func sayDither() { if let out { _ = talk("play dither \(Self.off(out.id) ? "off" : "auto")") } }
+    func dither() { one.withLock { if let out { _ = talk("play dither \(Self.off(out.id) ? "off" : "auto")") } } }
     /// The rate the user chose for an output, without what a screen starts with.
     static func chosen(_ id: String) -> Int { UserDefaults.standard.dictionary(forKey: "rates")?[id] as? Int ?? 0 }
     /// Nil: none, as when the output was new.
-    func rate(_ r: Int?) {
-        one.withLock {
-            guard let out else { return }
-            var all = UserDefaults.standard.dictionary(forKey: "rates") ?? [:]
-            all[out.id] = r; UserDefaults.standard.set(all, forKey: "rates")
-            if r ?? 0 > 0, Self.off(out.id) { Self.off(out.id, false); sayDither() }
-            _ = talk("play only \(r ?? Self.rate(out.id))")
-        }
+    @MainActor static func choose(_ r: Int?, _ id: String) {
+        var all = UserDefaults.standard.dictionary(forKey: "rates") ?? [:]
+        all[id] = r; UserDefaults.standard.set(all, forKey: "rates")
     }
+    func rate() { one.withLock { if let out { _ = talk("play only \(Self.rate(out.id))") } } }
 
     /// With Convert When Needed on: 0 to 100. What is set by the time it is this call's turn counts, so that the last one wins.
     func setVolume() { one.withLock { _ = talk("play volume \(loud)") } }
