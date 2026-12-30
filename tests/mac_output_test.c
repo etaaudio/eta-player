@@ -350,7 +350,9 @@ int main(int argc, char **argv)
     puts("ok   output: Stop frees the device sooner than a pause");
 
     /* the whole second process, on a device that isn't there */
-    snprintf(cmd, sizeof cmd, "{ sleep 1; printf 'play filter loud\\n'; sleep 0.3; printf 'play filter off\\n'; sleep 0.3; printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
+    snprintf(cmd, sizeof cmd,   /* each command waits for the answer before it, as in the window: a slow Mac needs seconds to start the process, and it takes one command at a time */
+             "F='%s/said'; : > \"$F\"; got() { i=0; while [ $(wc -l < \"$F\") -lt $1 ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }; "
+             "{ printf 'play filter loud\\n'; got 1; printf 'play filter off\\n'; got 2; printf 'play files 0\\t%s\\n'; got 3; sleep 2; printf 'status\\n'; got 4; } | '%s' --play-here no-such-device >> \"$F\"", dir, a, argv[0]);
     assert(!system(cmd));
     snprintf(cmd, sizeof cmd, "%s/said", dir);
     FILE *f = fopen(cmd, "r");
