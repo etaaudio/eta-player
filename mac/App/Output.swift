@@ -148,7 +148,7 @@ final class Here: @unchecked Sendable {
 
     /// What is set by the time it is this call's turn counts, as with the volume.
     func crossfeed() { one.withLock { if let out { _ = talk(Feed.of(out.id).command) } } }
-    /// An output's ETA Filter as the user switched it. Nil: never, so it is automatic (windows/filter.h).
+    /// An output's ETA Filter as the user switched it. Nil: never, so it is off (windows/eta_filter_load.h).
     static func filter(_ id: String) -> Bool? { UserDefaults.standard.object(forKey: "filter \(id)") as? Bool }
     func filter() { one.withLock { if let out { _ = talk("play filter \(Self.filter(out.id).map { $0 ? "on" : "off" } ?? "auto")") } } }
     /// The DSP switch is off, for this output or for "receiver": until something is turned on again, a lossy song plays as it is.

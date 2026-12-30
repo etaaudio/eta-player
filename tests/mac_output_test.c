@@ -104,7 +104,7 @@ static void automatic(const char *what, const char *path, bool lossy)
     undithered = false;
     assert(!memcmp(plain, own, sizeof plain));
     heard(full, true, FILTER_OFF, off, lossy, false);
-    heard(full, true, FILTER_AUTO, own, lossy, lossy && eta_filter_installed());
+    heard(full, true, FILTER_AUTO, own, lossy, false);   /* never touched: off, for a lossy song too */
     heard(full, true, FILTER_ON, on, lossy, eta_filter_installed());
     double e[3] = { 0 };
     uint32_t dither = 0;
@@ -114,10 +114,10 @@ static void automatic(const char *what, const char *path, bool lossy)
         e[0] += (double)plain[i] * plain[i]; e[1] += (double)own[i] * own[i]; e[2] += (double)on[i] * on[i];
     }
     assert(e[0] > 0 && (dither > 0) == lossy);
-    if (!eta_filter_installed()) assert(!memcmp(own, off, sizeof own) && !memcmp(on, off, sizeof on));   /* not installed: plain dither */
-    else assert(lossy ? !memcmp(own, on, sizeof own) : !memcmp(own, plain, sizeof own));
+    assert(!memcmp(own, off, sizeof own));
+    if (!eta_filter_installed()) assert(!memcmp(on, off, sizeof on));   /* not installed: plain dither */
     if (eta_filter_installed()) assert(e[2] < e[0]);   /* quieter, which makes room for the bass */
-    printf("ok   output: %s: %s\n", what, lossy ? "dither and the ETA Filter by themselves, neither with Dither off, and only dither once the filter is switched off" : "every sample as it is, until the ETA Filter is switched on");
+    printf("ok   output: %s: %s\n", what, lossy ? "dither by itself, none with Dither off, and the ETA Filter only once it is switched on" : "every sample as it is, until the ETA Filter is switched on");
 }
 
 int main(int argc, char **argv)

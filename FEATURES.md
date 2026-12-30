@@ -51,7 +51,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | WMA plays (versions 1 and 2; on the Mac no WMA Pro or Lossless), with its tags and cover | yes | yes |
 | Lossy songs (MP3, AAC, WMA) play on such an output at four times their sample rate, through a linear-phase filter and with dither | yes | yes |
 | Dither for every lossy song on such an output, also at its own sample rate | yes | yes |
-| The ETA Filter on such an output, by itself for lossy songs, from an add-on signed by ETA, which comes with the player | yes | yes |
+| The ETA Filter on such an output, off until it is switched on, from an add-on signed by ETA, which comes with the player | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | Crossfeed for headphones, as in BAE, for each such output | yes | yes |
