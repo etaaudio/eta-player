@@ -20,6 +20,8 @@ $C -std=gnu11 -D_GNU_SOURCE -I$P -Ieta-sender/linux/eta-send tests/lossy_test.c 
 "$OUT/lossy_test" "$L"; rm -rf "$L"
 fi
 echo "== library"; "$OUT/test_library"
+$C -std=c11 mac/App/art_query.c tests/test_art_query.c -o "$OUT/test_art_query"
+echo "== what Album Art searches for"; "$OUT/test_art_query"
 WMA_SAN="-fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all" sh tests/wma.sh
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
 echo "== an app that names the computer that built it is refused, and a build that warns"

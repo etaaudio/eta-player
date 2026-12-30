@@ -60,10 +60,11 @@ static bool edition(word w)   /* what comes before "Edition" */
     size_t d = digits(w);
     return any(w, E) || (d && d + 2 == w.n && (is((word){ w.s + d, 2 }, "th") || is((word){ w.s + d, 2 }, "st") || is((word){ w.s + d, 2 }, "nd") || is((word){ w.s + d, 2 }, "rd")));
 }
-static bool catalog(word w)   /* "ABC-1234", "WPCR12345" */
+static bool capital(char c) { return c >= 'A' && c <= 'Z'; }
+static bool catalog(word w)   /* "ABC-1234", "ABCD12345"; only in capitals: "Part-100" is a title */
 {
     size_t i = 0, d;
-    while (i < w.n && letter(w.s[i])) i++;
+    while (i < w.n && capital(w.s[i])) i++;
     if (i < 2 || i > 6) return false;
     if (i < w.n && (w.s[i] == '-' || w.s[i] == '.')) i++;
     d = digits((word){ w.s + i, w.n - i });
@@ -85,23 +86,31 @@ static size_t split(char *s, word *l, size_t most)
     return n;
 }
 
-/* What is in brackets says nothing of the album: "(Remastered 2011)", "[FLAC]", "(Disc 2)", "[2011]", "(Deluxe Edition)", "[ABC-1234]" */
+/* What is in brackets says nothing of the album: "(Remastered 2011)", "[FLAC]", "(Disc 2)", "[2011]", "(Deluxe Edition)", "[ABC-1234]". Every word has to: "(Bonus Beats)" and "(Live 2011 Remaster)" stay. */
 static bool noise(char *in)
 {
     static const char *const G[] = { "web", "vinyl", "rip", "deluxe", "edition", "expanded", "anniversary", "bonus", "reissue", "explicit", "remaster", "remastered", "remasterd", "v0", "v2", "vbr", "cbr", "16bit", "24bit", NULL };
+    static const char *const BESIDE[] = { "and", "&", "with", "the", "version", "album", "track", "tracks", "original", "recording", "mastering", "mono", "stereo", "audio", "tour", "uk", "us", "eu", "european", "international", NULL };   /* nothing by themselves */
     word l[64];
-    size_t n = split(in, l, 64), years = 0;
+    size_t n = split(in, l, 64), years = 0, says = 0, beside = 0;
     if (!n) return true;
     if (n == 1 && catalog(bare(l[0]))) return true;
-    if (n == 2 && letter(l[0].s[0]) && l[0].n <= 6 && number(l[1]) && l[1].n >= 3) { bool all = true; for (size_t i = 0; i < l[0].n; i++) all = all && letter(l[0].s[i]); if (all && !disc(l[0])) return true; }
+    if (n == 2 && l[0].n >= 2 && l[0].n <= 6 && number(l[1]) && l[1].n >= 3) { bool all = true; for (size_t i = 0; i < l[0].n; i++) all = all && capital(l[0].s[i]); if (all) return true; }   /* "ABCD 12345" */
+    if (disc_number(bare(l[0])) || (n > 1 && disc(l[0]) && number(bare(l[1])))) return true;   /* "Disc 2: Live" too */
     for (size_t i = 0; i < n; i++) {
         word w = bare(l[i]);
-        if (format(w) || disc(w) || disc_number(w) || any(w, G) || starts(w, "remaster")) return true;
-        years += number(w);
+        if (format(w) || disc(w) || disc_number(w) || any(w, G) || starts(w, "remaster")) says++;
+        else if (number(w)) years++;
+        else if (!w.n || any(w, BESIDE) || edition(w)) beside++;
     }
-    return years == n;
+    return years == n || (says && says + years + beside == n);
 }
 
+/* "Ape", "Deluxe" and "Edition" are words of titles too. Beside another word about the format or the edition they are none: "24bit APE", "Super Deluxe", "Deluxe Edition". */
+static bool also_a_title(word w) { return is(w, "ape") || is(w, "deluxe") || is(w, "edition"); }
+static bool about(word w, word of) { return w.n && (format(w) || edition(w) || starts(w, "remaster") || (is(w, "edition") && !is(of, "ape"))) && !is(w, "ape"); }
+
+#define KEPT '\1'   /* a space in brackets that stay */
 void art_query(char *s)
 {
     size_t len = strlen(s);
@@ -122,13 +131,19 @@ void art_query(char *s)
         memcpy(in, p + 1, n); in[n] = 0;
         for (char *c = in; *c; c++) if (*c == '-' && (c == in || c[-1] == ' ' || c[1] == ' ' || !c[1])) *c = ' ';   /* "(Remastered - 2011)" */
         if (noise(in)) memset(p, ' ', (size_t)(e - p + 1));
+        else for (char *c = p; c < e; c++) if (*c == ' ' || *c == '\t') *c = KEPT;   /* what stays, stays whole: one word */
         free(in);
     }
 
     size_t n = split(b, l, len / 2 + 2);
     for (size_t i = 0; i < n; i++) {
-        word w = bare(l[i]), next = i + 1 < n ? bare(l[i + 1]) : (word){ "", 0 };
-        if (format(w) || disc_number(w) || is(w, "deluxe")) drop[i] = true;
+        word w = bare(l[i]), next = i + 1 < n ? bare(l[i + 1]) : (word){ "", 0 }, before = i ? bare(l[i - 1]) : (word){ "", 0 };
+        if (memchr(l[i].s, KEPT, l[i].n)) continue;
+        if (also_a_title(w)) {
+            if (!about(before, w) && !about(next, w)) continue;
+            drop[i] = true;
+            for (size_t k = i; k && edition(bare(l[k - 1])) && !is(w, "ape"); k--) drop[k - 1] = true;   /* "20th Anniversary Edition" */
+        } else if (format(w) || disc_number(w)) drop[i] = true;
         else if (disc(w) && number(next)) {   /* "CD 1", "Disc 2 of 3" */
             drop[i] = drop[i + 1] = true;
             if (i + 3 < n && is(bare(l[i + 2]), "of") && number(bare(l[i + 3]))) drop[i + 2] = drop[i + 3] = true;
@@ -136,10 +151,6 @@ void art_query(char *s)
             drop[i] = true;
             if (year(next)) drop[i + 1] = true;
             if (i && year(bare(l[i - 1]))) drop[i - 1] = true;
-        } else if (is(w, "edition")) {
-            drop[i] = true;
-            if (i && edition(bare(l[i - 1]))) drop[i - 1] = true;
-            if (i > 1 && edition(bare(l[i - 2])) && drop[i - 1]) drop[i - 2] = true;
         }
     }
     /* in front: "01 ", "01 - ", "1. ", "2011 - " */
@@ -161,7 +172,7 @@ void art_query(char *s)
         bool is_sep = separator(l[i]);
         if (is_sep && (o == s || sep)) continue;
         if (o != s) *o++ = ' ';
-        memcpy(o, l[i].s, l[i].n); o += l[i].n;
+        for (size_t k = 0; k < l[i].n; k++) if (l[i].s[k] != KEPT) *o++ = l[i].s[k]; else if (o[-1] != ' ') *o++ = ' ';
         sep = is_sep;
     }
     *o = 0;
@@ -200,7 +211,7 @@ void art_query_guess(const char *folder, char *artist, size_t artist_size, char 
         name[-1] = 0; len = strlen(f);   /* "CD 1": the album is the folder above */
     }
     for (char *c = name; *c; c++) if (*c == '_') *c = ' ';
-    cut = strstr(name, " - ");
+    while ((cut = strstr(name, " - ")) && cut - name <= 4 && number((word){ name, (size_t)(cut - name) })) name = cut + 3;   /* "2009 - Title", "01 - Artist - Title": no artist is called that */
     if (cut) {   /* "Artist - Title"; with an artist from the tags, only if it is the one in front */
         char by[600];
         *cut = 0;

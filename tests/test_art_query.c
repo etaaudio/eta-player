@@ -33,7 +33,7 @@ int main(void)
     q("Glass Harbor (24/192)", "Glass Harbor");
     q("Glass Harbor DSD64", "Glass Harbor");
     q("Glass Harbor [ABC-1234]", "Glass Harbor");
-    q("Glass Harbor (WPCR 12345)", "Glass Harbor");
+    q("Glass Harbor (ABCD 12345)", "Glass Harbor");
     q("Glass Harbor (Deluxe Edition)", "Glass Harbor");
     q("Glass Harbor - 20th Anniversary Edition", "Glass Harbor");
     q("Glass Harbor 2011 Remastered", "Glass Harbor");
@@ -44,10 +44,10 @@ int main(void)
     q("Nora_Vale", "Nora Vale");
     q("  Northern   Lines  ", "Northern Lines");
     /* what stays */
-    q("1984", "1984");
-    q("21", "21");
+    q("1907", "1907");
+    q("53", "53");
     q("2 Moons Over Elm", "2 Moons Over Elm");
-    q("10cc Sunrise", "10cc Sunrise");
+    q("12cc Sunrise", "12cc Sunrise");
     q("Live at the Copper Hall (1986)", "Live at the Copper Hall");
     q("Northern Lines (Live)", "Northern Lines (Live)");
     q("Discotheque Nights", "Discotheque Nights");
@@ -57,6 +57,27 @@ int main(void)
     q("Café Ølsen – Två", "Café Ølsen – Två");
     q("[FLAC]", "[FLAC]");
     q("", "");
+    /* words that also say how it was saved, or which edition it is */
+    q("The Ape Garden", "The Ape Garden");
+    q("Naked Ape", "Naked Ape");
+    q("Hotel Deluxe", "Hotel Deluxe");
+    q("Night Edition", "Night Edition");
+    q("Songs (Part 100)", "Songs (Part 100)");
+    q("Songs [Part-100]", "Songs [Part-100]");
+    q("Lines (Live 2011 Remaster)", "Lines (Live 2011 Remaster)");
+    q("Glass (Web of Paper)", "Glass (Web of Paper)");
+    q("Harbor (Bonus Beats)", "Harbor (Bonus Beats)");
+    q("Harbor (The Deluxe Hotel) [FLAC]", "Harbor (The Deluxe Hotel)");
+    q("Glass Harbor 24bit APE", "Glass Harbor");
+    q("Glass Harbor [APE]", "Glass Harbor");
+    q("Glass Harbor Super Deluxe Edition", "Glass Harbor");
+    q("Glass Harbor Deluxe Remastered", "Glass Harbor");
+    q("Glass Harbor (Super Deluxe)", "Glass Harbor");
+    q("Glass Harbor (20th Anniversary Edition, Remastered)", "Glass Harbor");
+    q("Glass Harbor (2011 Stereo Remaster)", "Glass Harbor");
+    q("Glass Harbor (Deluxe Version with Bonus Tracks)", "Glass Harbor");
+    q("Glass Harbor (Disc 2: Live)", "Glass Harbor");
+    q("Glass Harbor (Live) (Remastered 2011)", "Glass Harbor (Live)");
     /* tags missing: the folder's name */
     g("/Music/Nora Vale - Glass Harbor (2011) [FLAC]", "", "", "Nora Vale", "Glass Harbor");
     g("/Music/Copper Lanterns/Northern Lines/CD 1", "", "", "", "Northern Lines");
@@ -64,6 +85,10 @@ int main(void)
     g("/Music/Quiet_Room_320kbps", "", "", "", "Quiet Room");
     g("/Music/Nora Vale - Glass Harbor", "nora vale", "", "nora vale", "Glass Harbor");
     g("/Music/Glass Harbor - Live", "Nora Vale", "", "Nora Vale", "Glass Harbor - Live");
+    g("/Music/2009 - Northern Lines", "", "", "", "Northern Lines");
+    g("/Music/Nora Vale/2009 - Northern Lines", "Nora Vale", "", "Nora Vale", "Northern Lines");
+    g("/Music/2009 - Nora Vale - Glass Harbor", "", "", "Nora Vale", "Glass Harbor");
+    g("/Music/01 - Glass Harbor/CD 2", "", "", "", "Glass Harbor");
     g("/Music/Anything", "Nora Vale", "Glass Harbor", "Nora Vale", "Glass Harbor");
     /* Pick Covers on Windows: the most pictures first, the same order otherwise; none: left out */
     int pictures[] = { 1, 0, 5, 2, 5, 0 }, order[6], want[] = { 2, 4, 3, 0 };
