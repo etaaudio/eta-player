@@ -388,7 +388,11 @@ uint64_t sum_of(const void *p, size_t n, uint64_t s)
     for (const uint8_t *b = p; n--; b++) s = (s ^ *b) * 1099511628211u;
     return s;
 }
-void sample_name(const char *song, double changed, char out[SAMPLE_NAME]) { snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0))); }
+void sample_name(const char *song, double changed, bool large, char out[SAMPLE_NAME])
+{
+    uint64_t sum = sum_of(&changed, sizeof changed, sum_of(song, strlen(song) + 1, 0));
+    snprintf(out, SAMPLE_NAME, "%016llx.cover", (unsigned long long)(large ? sum_of("large", 5, sum) : sum));
+}
 bool sample_ours(const char *n, bool *unfinished)   /* 0123456789abcdef.cover, or 0123456789abcdef-01234567.new */
 {
     static const char HEX[] = "0123456789abcdef";
@@ -421,6 +425,45 @@ int disc_of(const song *s)
     snprintf(dir, sizeof dir, "%.*s", cut > 0 ? cut : 0, s->path);
     const char *name = dir + slash(dir) + 1;
     return eta_disc((const uint8_t *)name, strlen(name)) == 1 ? disc_number(name) : 0;
+}
+
+/* ponytail: of a song that is in two of its folders only the copy that shows counts; ask shelf_parts if that ever hides a folder */
+static uint64_t tags_sum(const song *s)
+{
+    const char *all[] = { s->title, s->artist, s->album_artist, s->album };
+    uint64_t one = sum_of(&s->track, sizeof s->track, 0);
+    for (int k = 0; k < 4; k++) one = sum_of(all[k], strlen(all[k]) + 1, one);
+    return one;
+}
+uint64_t album_mark(const album *a) { uint64_t m = sum_of(a->id, strlen(a->id), 0); for (int i = 0; i < a->n; i++) m += tags_sum(a->songs[i]); return m; }
+eta_odd album_odd(const album *a, char *folder, size_t cap, uint64_t *mark)
+{
+    size_t most = (size_t)a->n + 1;
+    int *track = malloc(most * sizeof *track), *title = malloc(most * sizeof *title);
+    char (*name)[1100] = malloc(most * sizeof *name), (*id)[2300] = malloc(most * sizeof *id);
+    eta_odd odd = { ETA_ODD_NOT, 0, 0 };
+    if (!track || !title || !name || !id) abort();
+    for (int i = 0; i < a->n; i++) album_id(a->songs[i], id[i], sizeof *id);
+    for (int i = 0, n, first; i < a->n && odd.kind == ETA_ODD_NOT && !album_singles(a); i++) {   /* Singles gathers loose songs of many folders */
+        for (first = 0; strcmp(id[first], id[i]); first++) {}
+        if (first < i || !a->songs[i]->album[0]) continue;   /* without an album's name they are loose ones, whose numbers say nothing */
+        *mark = sum_of(id[i], strlen(id[i]), 0);
+        n = 0;
+        for (int j = i; j < a->n; j++) if (!strcmp(id[j], id[i])) {
+            const song *s = a->songs[j];
+            char cut[1000];
+            snprintf(cut, sizeof cut, "%s", s->title[0] ? s->title : s->path + slash(s->path) + 1);
+            plain_text(cut, name[n], sizeof *name);
+            track[n] = s->track;
+            for (title[n] = 0; strcmp(name[title[n]], name[n]); title[n]++) {}
+            *mark += tags_sum(s);   /* added, so that the same songs in another order have the same sum */
+            n++;
+        }
+        odd = eta_odd_tracks(track, title, (size_t)n);
+        snprintf(folder, cap, "%.*s", (int)strcspn(id[i], "\n"), id[i]);
+    }
+    free(track); free(title); free(name); free(id);
+    return odd;
 }
 
 typedef struct { char *id; song *s; char *dir; int disc; } filed;
@@ -512,6 +555,25 @@ static void fill(album *a, struct block **m)
     free(v); free(g);
 }
 
+static bool in_library(const keep *k, const song *s) { for (int i = 0; i < k->nfolders; i++) if (path_inside(s->path, k->folders[i])) return true; return false; }
+song **keep_folders(const keep *k, int *n)
+{
+    map one = { 0 };
+    char dir[2300];
+    for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i] && in_library(k, k->songs.v[i])) {
+        song *s = k->songs.v[i];
+        snprintf(dir, sizeof dir, "%s", s->path);
+        dir[slash(dir)] = 0;
+        void **v = map_at(&one, dir, true);
+        if (!*v || strcmp(s->path, ((song *)*v)->path) < 0) *v = s;
+    }
+    song **all = malloc((one.n + 1) * sizeof *all);
+    if (!all) abort();
+    *n = 0;
+    for (size_t i = 0; i < one.cap; i++) if (one.k[i]) all[(*n)++] = song_ref(one.v[i]);
+    map_free(&one);
+    return all;
+}
 shelf *shelf_parts(const keep *k)
 {
     shelf *h = calloc(1, sizeof *h);
@@ -521,9 +583,7 @@ shelf *shelf_parts(const keep *k)
     if (!h || !f) abort();
     for (size_t i = 0; i < k->songs.cap; i++) if (k->songs.k[i]) {
         song *s = k->songs.v[i];
-        bool in = false;
-        for (int j = 0; j < k->nfolders && !in; j++) in = path_inside(s->path, k->folders[j]);
-        if (!in) continue;
+        if (!in_library(k, s)) continue;
         char id[2300], dir[1100];
         album_id(s, id, sizeof id);
         int cut = slash(s->path);

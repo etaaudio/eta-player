@@ -1,9 +1,10 @@
 /* The library and Tidy Up of the real ETA Player on Windows, in a folder of its own, for what only shows with their windows. It presses what a screen reader finds, and is ETA Meta's
  * stand-in itself: nothing goes to the internet. It waits for what should happen, up to 8 s each. SPDX-License-Identifier: MIT
  *     x86_64-w64-mingw32-gcc -std=gnu11 -Wall -Wextra tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static
- *     tidy_windows_test.exe <eta-player.exe>, while no other ETA Player runs */
+ *     tidy_windows_test.exe <eta-player.exe> [parts, as in PARTS], while no other ETA Player runs */
 #define COBJMACROS
 #include <windows.h>
+#include <winioctl.h>
 #include <oleacc.h>
 #include <fcntl.h>
 #include <io.h>
@@ -24,7 +25,7 @@ static int bad;
 
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 
-/* A move, and the look for covers on this computer, go on until they are stopped. If it is told to end in the middle of a move, it puts a song back first, which takes until the test says so. */
+/* A move, and the look for the first album's covers on this computer, go on until they are stopped. If it is told to end in the middle of a move, it puts a song back first, which takes until the test says so. */
 static int eta_meta(void)
 {
     char l[4000], was[20] = "";
@@ -35,8 +36,9 @@ static int eta_meta(void)
     _setmode(_fileno(stdout), _O_BINARY);
     for (printf("eta-meta\t1\n"); fflush(stdout), fgets(l, sizeof l, stdin); snprintf(was, sizeof was, "%.19s", l)) {
         int n = strchr(l, '\t') ? atoi(strchr(l, '\t') + 1) : 0;
+        if (!strncmp(l, "options-online", 14)) put("asked", l, strlen(l));
         l[strcspn(l, "\t\r\n")] = 0;
-        if (!strcmp(l, "move") || !strcmp(l, "options")) continue;
+        if (!strcmp(l, "move") || (!strcmp(l, "options") && n == 1)) continue;
         if (!strcmp(l, "stop")) { printf("failed\t%s\tstopped\n", was); continue; }
         if (!strcmp(l, "undo")) { cut = true; printf("failed\tundo\tnot-moved\n"); continue; }
         if (!strcmp(l, "open") && cut) { printf("failed\topen\tunfinished\n"); continue; }
@@ -51,6 +53,11 @@ static int eta_meta(void)
         if (!strcmp(l, "dated")) for (int i = 1; i <= 2; i++) printf("dated\t%d\t2009\t%s\t\tOdalys\tAlbum %d\t/Music/%d\n", i, saved & i ? "have" : "none", i, i);
         if (!strcmp(l, "released")) { asked++; printf("first\t%d\t\t%d\tmusicbrainz\t\t%d\tno-key\t\t\t\t\tAlbum\n", n, 1970 + asked, 1970 + asked); }
         if (!strcmp(l, "write-released")) saved |= n;
+        bool busy = !access("busy", 0);   /* MusicBrainz; and no song has lost its album */
+        if (busy && !strcmp(l, "renumber")) { printf("failed\trenumber\tbusy\n"); continue; }
+        if (!strcmp(l, "renumber")) printf("fix\t1\t2\t2\trenumbered\tOdalys\tBlue\t/B\nfix\t2\t5\t9\trenumbered look\tOdalys\tRed\t/R\ntag\t1\t/B/a.wav\t\t\t\t3\t0\t1405\n");
+        if (!busy && !strcmp(l, "strays")) printf("place\t0\tstray\t1\t/U/F01/X.mp3\t/Odalys/Blue/03 So.mp3\tjoins\tOdalys\tBlue\nplace\t1\tstray-mix\t1\t/U/Mix/Y.mp3\t/Odalys/Red/04 No.mp3\tnew\tOdalys\tRed\n");
+        if (!strcmp(l, "write")) printf("wrote\t2\n");
         printf("done\t%s\n", strcmp(l, "options-online") ? l : "options-online");   /* the player looks for this word in the file */
     }
     if (!strcmp(was, "move")) { for (int i = 0; access("go", 0) && i < 400; i++) Sleep(50); rename("Music\\away.txt", "Music\\back.wav"); }
@@ -92,8 +99,10 @@ static bool check(bool ok, const char *what)
 {
     thing t;
     printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    for (int i = 0; !ok && i < 2; i++) if (see(i ? TIDY : MAIN, L"", &t)) {
-        for (LONG n = t.c.lVal; n > 0; n--) { BSTR s = NULL; t.c.lVal = n; IAccessible_get_accName(t.a, t.c, &s); printf("       %s: %ls\n", i ? "Tidy Up" : "the player", s ? s : L""); SysFreeString(s); }
+    static const wchar_t *const WHERE[] = { MAIN, TIDY, MENU };
+    static const char *const SAYS[] = { "the player", "Tidy Up", "the menu" };
+    for (int i = 0; !ok && i < 3; i++) if (see(WHERE[i], L"", &t)) {
+        for (LONG n = t.c.lVal; n > 0; n--) { BSTR s = NULL; t.c.lVal = n; IAccessible_get_accName(t.a, t.c, &s); printf("       %s: %ls\n", SAYS[i], s ? s : L""); SysFreeString(s); }
         IAccessible_Release(t.a);
     }
     bad += !ok;
@@ -321,6 +330,99 @@ static void orders(void)   /* in the bar over an open album and Mix too, where a
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Artist"), "so does the switch, drawn to another order with the mouse");
     press(MAIN, L"Sort by Color"); UNTIL(chosen(L"Sort by Color"));
 }
+static void click(LONG y)   /* at the left edge of the large window, where no cover is while few are found */
+{
+    HWND h = FindWindowW(MAIN, NULL);
+    PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM(12, y)); PostMessageW(h, WM_LBUTTONUP, 0, MAKELPARAM(12, y));
+}
+static LONG above(LONG by)   /* the slab, in the large window */
+{
+    thing t;
+    LONG x = 0, y = 0, w = 0, h = 0;
+    if (!UNTIL(see(MAIN, SLAB, &t))) return 0;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x, y };
+    ScreenToClient(t.h, &p);
+    return p.y - by;
+}
+static BOOL CALLBACK search(HWND h, LPARAM text) { return !IsWindowVisible(h) || !SendMessageW(h, WM_SETTEXT, 0, text); }
+static void look_for(const wchar_t *text) { press(MAIN, L"Search"); UNTIL(!EnumChildWindows(FindWindowW(MAIN, NULL), search, (LPARAM)text)); }
+static void beside(void)   /* the covers, and below them beside the title */
+{
+    look_for(L"Album 5");
+    check(UNTIL(albums(L" of 1")), "a search leaves one album");
+    click(above(150)); Sleep(500);
+    check(albums(L" of 1"), "a click beside the covers only closes the results");
+    click(above(150));
+    check(UNTIL(albums(L" of 10")), "the next one leaves the search");
+    still();
+    check(labs(place(L"Album 5,", 0, 0.5) - place(SLAB, 0, 0.5)) < 5, "and the album stays in the middle");
+    look_for(L"Album 6"); UNTIL(albums(L" of 1")); KEY(VK_ESCAPE);
+    click(above(30));
+    check(UNTIL(albums(L" of 10")), "so does a click beside the title");
+    look_for(L"Nothing like it"); UNTIL(!there(MAIN, SLAB)); KEY(VK_ESCAPE);
+    click(300);
+    check(UNTIL(albums(L" of 10")), "and one where nothing was found");
+}
+static wchar_t in_middle(double along)   /* '3' for "Album 3", whose cover is in the middle; along: a double-click there, from the cover's left edge, sent at once, as the first click changes what is there */
+{
+    static const UINT ALL[] = { WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP };
+    wchar_t cover[] = L"Album 0, , ";   /* its song's name ends before the second comma */
+    thing t;
+    LONG x = 0, y = 0, w = 0, h = 0;
+    bool is = false;
+    for (int i = 0; !is && i < 400; i++) { cover[6] = (wchar_t)('0' + i % 10); is = see(MAIN, cover, &t); }
+    if (!is) return 0;
+    IAccessible_accLocation(t.a, &x, &y, &w, &h, t.c);
+    IAccessible_Release(t.a);
+    POINT p = { x + (LONG)(w * along), y + h / 2 };
+    ScreenToClient(t.h, &p);
+    for (int i = 0; along > 0 && i < 4; i++) PostMessageW(t.h, ALL[i], 0, MAKELPARAM(p.x, p.y));
+    return cover[6];
+}
+static void box_ok(void) { HWND h = box(); if (h) answer(GetDlgCtrlID(FindWindowExW(h, NULL, L"Button", NULL))); }   /* the only button of a box isn't always IDOK */
+static void no_eta(void) { UNTIL(box()); box_ok(); Sleep(500); box_ok(); }   /* a song plays through ETA, which isn't here: the player says so */
+static bool chose(wchar_t n)   /* the song that Mix stands at is that album's. Mix has more songs, any of them */
+{
+    char l[2000], want[40];
+    bool is = false;
+    FILE *f = fopen("ETA\\mix.txt", "rb");
+    snprintf(want, sizeof want, "\\Album %c\\", (char)n);
+    while (f && fgets(l, sizeof l, f)) is |= l[0] == 'N' && l[1] == '\t' && strstr(l, want);
+    if (f) fclose(f);
+    return is;
+}
+static void double_clicks(void)
+{
+    wchar_t beside[] = L"Album 0", middle[] = L"Album 0";
+    KEY(VK_HOME); KEY(VK_RIGHT); still();
+    middle[6] = in_middle(1.2); still();   /* on the next one */
+    beside[6] = in_middle(0);
+    no_eta();
+    check(beside[6] != middle[6] && there(MAIN, SLAB), "a double-click on a cover beside the middle brings it there");
+    check(UNTIL(chose(beside[6])), "and plays its album");
+    KEY(VK_HOME); KEY(VK_RIGHT); still();
+    in_middle(0.5); no_eta();
+    check(UNTIL(!there(MAIN, SLAB)), "a double-click on the cover in the middle opens its album");
+    check(UNTIL(chose(middle[6])), "and plays it");
+    press(MAIN, L"Sort by Color"); UNTIL(there(MAIN, SLAB));
+}
+static bool begins(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
+#define OPEN UNTIL(there(MAIN, L"More: music folders"))
+static void last_song(void)   /* it was closed with Mix open, after a song of Album 7 */
+{
+    char at[MAX_PATH + 60];
+    PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0);
+    if (!check(WaitForSingleObject(it.hProcess, 8000) == WAIT_OBJECT_0, "it closes")) return;
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 7\\Album 7.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    put("ETA\\player.ini", "[player]\nlibrary=0\norder=0\n", 27);
+    check(begins() && OPEN && UNTIL(there(MAIN, SLAB)), "it opens with the covers");
+    check(UNTIL(in_middle(0) == L'7'), "and the album of the last song in the middle");
+    KEY(VK_RIGHT); still();
+    look(L"Later"); Sleep(1000);
+    check(in_middle(0) != L'7', "which stays only until you go on");
+}
 static void moves(void)
 {
     press(MAIN, L"More"); press(MENU, L"Tidy Up Library");
@@ -334,6 +436,26 @@ static void moves(void)
     if (there(TIDY, L"Start")) press(TIDY, L"Start");
     check(UNTIL(there(TIDY, L"Move")), "and then it does");
     press(TIDY, L"Stop"); UNTIL(there(TIDY, L"Start"));
+}
+static void rest(void)   /* To Be Sorted alone: only what is sure is ticked, and Skip goes on to its second list */
+{
+    static const wchar_t *const OTHERS[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort", L"Covers" };
+    check(UNTIL(there(TIDY, L"To Be Sorted")), "an ETA Meta that knows it has To Be Sorted");
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Write 2 Songs")) && there(TIDY, L"Red, Odalys"), "of the wrong track numbers only the sure ones are ticked");
+    press(TIDY, L"Write 2 Songs");
+    check(UNTIL(there(TIDY, L"Move 1")) && there(TIDY, L"03 So, to Blue, Odalys") && there(TIDY, L"04 No, to Red, Odalys"), "then the songs that lost their album, and one of a mix isn't ticked");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    press(TIDY, L"Start"); UNTIL(there(TIDY, L"Write 2 Songs")); press(TIDY, L"Skip");
+    check(UNTIL(there(TIDY, L"Move 1")), "Skip goes on to the second list");
+    press(TIDY, L"Skip"); UNTIL(can(L"Start"));
+    check(there(TIDY, L"To Be Sorted, Skipped"), "both skipped");
+    put("busy", "", 0);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"To Be Sorted, Not everything was checked")), "a list that couldn't be checked stays said, though the next has nothing to do");
+    remove("busy"); UNTIL(can(L"Start"));
+    for (int i = 0; i < 6; i++) press(TIDY, OTHERS[i]);
 }
 static void release_dates(void)
 {
@@ -374,12 +496,29 @@ static void names(void)   /* an album without tags: its songs, and an artist and
     check(UNTIL(field_has(L"Tide Tables")), "and so is another album by the same artist");
     press(TIDY, L"Back");
 }
+static bool has_asked(const char *what)
+{
+    char l[400] = "";
+    FILE *f = fopen("asked", "rb");
+    if (f) { l[fread(l, 1, sizeof l - 1, f)] = 0; fclose(f); }
+    return strstr(l, what);
+}
+static void at_once(void)   /* the search icon on an album */
+{
+    remove("asked");
+    press(TIDY, L"Search MusicBrainz for the cover of Tide Tables");
+    check(UNTIL(has_asked("\tGlass Harbor\tTide Tables")), "the search icon opens an album and asks MusicBrainz at once");
+    press(TIDY, L"Back"); UNTIL(there(TIDY, L"Search MusicBrainz")); remove("asked");
+    press(TIDY, L"Search MusicBrainz for the cover of " UNTAGGED);
+    check(UNTIL(has_asked("\tGlass Harbor\tNorthern Lines")), "for one without tags with the names from its files");
+    press(TIDY, L"Back"); UNTIL(there(TIDY, L"Search MusicBrainz"));
+}
 static void album_art(void)
 {
     char p[MAX_PATH + 20];
     CreateDirectoryA("Music\\" UNTAGGED, NULL);
     silence("Music\\" UNTAGGED "\\01 Quiet Room.wav"); silence("Music\\" UNTAGGED "\\02 Paper Moons.wav");
-    press(TIDY, L"Open Album Art"); names(); press(TIDY, L"Blue, Odalys"); press(TIDY, L"Choose File");
+    press(TIDY, L"Open Album Art"); at_once(); names(); press(TIDY, L"Blue, Odalys"); press(TIDY, L"Choose File");
     snprintf(p, sizeof p, "%s\\cover.png", dir);
     UNTIL(box()); Sleep(500);
     bool is = UNTIL(typed(p));
@@ -394,6 +533,167 @@ static void album_art(void)
     check(there(TIDY, L"Blue, Odalys") && !there(TIDY, L"Back"), "no album opens before the last change is undone");
     press(TIDY, L"Done"); UNTIL(there(TIDY, L"Start"));
 }
+
+static int total(void)   /* how many albums the slab says there are */
+{
+    thing t;
+    if (!see(MAIN, SLAB, &t)) return -1;
+    IAccessible_Release(t.a);
+    const wchar_t *at = wcsstr(t.name, L" of ");
+    return at ? _wtoi(at + 4) : -1;
+}
+static unsigned crc(const unsigned char *p, size_t n) { unsigned c = ~0u; while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0); } return ~c; }
+static unsigned char *big(unsigned char *p, unsigned v) { for (int i = 0; i < 4; i++) p[i] = (unsigned char)(v >> (24 - 8 * i)); return p + 4; }
+static void stripes(const char *name)   /* a PNG of 700 x 700, black and white lines of 2: small, it is all grey */
+{
+    enum { SIDE = 700, RAW = SIDE * (SIDE + 1), BLOCK = 65535 };
+    static unsigned char f[RAW + 1000], raw[RAW];
+    static const unsigned char head[] = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, SIDE >> 8, SIDE & 255, 0, 0, SIDE >> 8, SIDE & 255, 8, 0, 0, 0, 0 };
+    unsigned a = 1, b = 0;
+    for (int i = 0; i < RAW; i++) { int x = i % (SIDE + 1); raw[i] = x && (x - 1) / 2 % 2 ? 255 : 0; a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    memcpy(f, head, sizeof head);
+    unsigned char *p = big(f + sizeof head, crc(f + 12, 17)), *len = p, *data = p + 4;
+    memcpy(data, "IDAT\x78\x01", 6); p = data + 6;
+    for (int at = 0; at < RAW; at += BLOCK) {   /* not compressed */
+        int n = RAW - at < BLOCK ? RAW - at : BLOCK;
+        *p++ = at + n == RAW; *p++ = (unsigned char)n; *p++ = (unsigned char)(n >> 8); *p++ = (unsigned char)~n; *p++ = (unsigned char)(~n >> 8);
+        memcpy(p, raw + at, (size_t)n); p += n;
+    }
+    p = big(p, b << 16 | a);
+    big(len, (unsigned)(p - data - 4));
+    p = big(p, crc(data, (size_t)(p - data)));
+    memcpy(p, "\0\0\0\0IEND\xAE\x42\x60\x82", 12);
+    put(name, f, (size_t)(p + 12 - f));
+}
+static bool sharp(void)   /* the lines on the cover in the middle can be seen: the small one is grey, and in Wine, which only leaves lines out as it shrinks, has wider ones */
+{
+    HWND h = FindWindowW(MAIN, NULL);
+    RECT r;
+    int was = 0, changes = 0;
+    LONG y = above(200);
+    GetClientRect(h, &r);
+    HDC c = GetDC(h);
+    for (int x = r.right / 2 - 30; x < r.right / 2 + 30; x++) { int g = GetGValue(GetPixel(c, x, y)); changes += abs(g - was) > 100; was = g; }
+    ReleaseDC(h, c);
+    return changes > 25;
+}
+static bool is_red(const char *name)   /* the very bytes that song_in puts inside */
+{
+    unsigned char b[200];
+    FILE *f = fopen(name, "rb");
+    size_t n = f ? fread(b, 1, sizeof b, f) : 0;
+    if (f) fclose(f);
+    return n == sizeof RED && !memcmp(b, RED, n);
+}
+static void covers_step(void)
+{
+    static const wchar_t *const OFF[] = { L"Unpack", L"Duplicates", L"Merge", L"Fix tags", L"Sort", L"To Be Sorted" };
+    song_in("Inside", "one"); song_in("Several", "one"); song_in("Several", "two");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    UNTIL(shows("Inside", "one", false) && shows("Several", "two", false)); Sleep(1500);
+    if (!there(TIDY, L"Start")) { press(MAIN, L"More"); press(MENU, L"Tidy Up Library"); }
+    for (int i = 0; i < 6; i++) press(TIDY, OFF[i]);
+    press(TIDY, L"Start");
+    check(UNTIL(there(TIDY, L"Save 1 Cover")) && there(TIDY, L"one"), "the Covers step finds a cover that is only inside the songs, where the folder has one album");
+    check(access("Music\\Inside\\cover.png", 0), "it isn't beside them before the user says so");
+    press(TIDY, L"Save 1 Cover"); UNTIL(there(TIDY, L"Start"));
+    check(is_red("Music\\Inside\\cover.png") && access("Music\\Inside\\cover.new", 0) && access("Music\\Several\\cover.png", 0), "and saves it there, as it is, and no other");
+    for (int i = 0; i < 6; i++) press(TIDY, OFF[i]);
+}
+static void large_covers(void)
+{
+    char at[MAX_PATH + 60];
+    PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(TIDY, NULL));   /* it lies over the covers */
+    CreateDirectoryA("Music\\Zebra", NULL); silence("Music\\Zebra\\Zebra.wav"); stripes("Music\\Zebra\\cover.png");
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    look_for(L"Zebra"); check(UNTIL(albums(L" of 1")), "an album with fine lines on its cover");
+    KEY(VK_ESCAPE);
+    check(UNTIL(sharp()), "its cover is sharp once the row stands still");
+    Sleep(500);
+    PostMessageW(FindWindowW(MAIN, NULL), WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Zebra\\Zebra.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    check(MoveFileA("Music", "Away"), "the disk with the music goes away");
+    check(begins() && OPEN && UNTIL(there(MAIN, L"Zebra, ")) && UNTIL(sharp()), "and after a start the cover is still sharp");
+    MoveFileA("Away", "Music");
+}
+static void all_pictures(void)   /* of an open album: its cover, one in a folder of scans, which is there twice, and one inside the song */
+{
+    #define PANE_KEY(k) PostMessageW(FindWindowW(MENU, NULL), WM_KEYDOWN, k, 0)
+    song_in("Book", "Pages"); put("Music\\Book\\cover.png", BLUE, sizeof BLUE);
+    CreateDirectoryA("Music\\Book\\Scans", NULL); stripes("Music\\Book\\Scans\\back.png"); put("Music\\Book\\Scans\\front.png", BLUE, sizeof BLUE);
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    look_for(L"Pages"); UNTIL(albums(L" of 1")); KEY(VK_ESCAPE); KEY(VK_RETURN);
+    place(L"Cover: show", WM_LBUTTONDOWN, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5); Sleep(300);
+    check(!there(MENU, L"") && !there(MAIN, SLAB), "a click on the cover of an open album does nothing");
+    place(L"Cover: show", WM_LBUTTONDOWN, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5); place(L"Cover: show", WM_LBUTTONDBLCLK, 0.5); place(L"Cover: show", WM_LBUTTONUP, 0.5);
+    check(UNTIL(there(MENU, L"cover.png, 1 of 3")), "a double-click shows all its pictures, the cover first, and one that is there twice once");
+    PANE_KEY(VK_RIGHT); check(UNTIL(there(MENU, L"back.png, 2 of 3")), "then those in a folder of scans");
+    PANE_KEY(VK_RIGHT); check(UNTIL(there(MENU, L"In \u201cPages.wav\u201d, 3 of 3")), "and the one inside the song");
+    PANE_KEY(VK_ESCAPE); check(UNTIL(!FindWindowW(MENU, NULL)) && !there(MAIN, SLAB), "Escape closes them, and the album stays open");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_ESCAPE);
+}
+static void singles(void)   /* loose songs, the album at the end */
+{
+    CreateDirectoryA("Music\\Unsorted", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes\\F01", NULL); CreateDirectoryA("Music\\Unsorted\\Mixes\\F02", NULL);
+    silence("Music\\Unsorted\\Mixes\\F01\\Loose one.wav"); silence("Music\\Unsorted\\Mixes\\F02\\Loose two.wav");   /* where ETA Meta puts what it can't sort */
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files"); UNTIL(library_has("Loose two.wav")); Sleep(1500);
+    KEY(VK_END); still(); KEY(VK_RETURN);
+    check(UNTIL(there(MAIN, L"To Be Sorted. Some of these songs may belong to an album.")), "Singles offers To Be Sorted");
+    press(MAIN, L"To Be Sorted. Some of these");
+    check(UNTIL(can(L"Start")), "which opens Tidy Up, and starts nothing");
+    press(TIDY, L"Start"); check(UNTIL(there(TIDY, L"Write 2 Songs")), "Start then goes to To Be Sorted alone");
+    press(TIDY, L"Stop"); UNTIL(can(L"Start"));
+    PostMessageW(FindWindowW(TIDY, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(TIDY, NULL));
+    press(MAIN, L"Don't show this again"); check(UNTIL(!there(MAIN, L"To Be Sorted.")), "it can be closed for good");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_RETURN); Sleep(500);
+    check(there(MAIN, L"Cover: show") && !there(MAIN, L"To Be Sorted."), "and stays closed");
+    KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB));
+}
+static void notification_area(void)   /* what a click and a right-click on the icon tell the window */
+{
+    #define ICON(what) PostMessageW(FindWindowW(MAIN, NULL), WM_APP + 3, 1, what)
+    HWND h = FindWindowW(MAIN, NULL), over = NULL;
+    RECT r;
+    char log[600], at[MAX_PATH + 60];
+    SYSTEMTIME t;
+    PostMessageW(h, WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);   /* Album 3 played last, and was played today */
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 3\\Album 3.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    GetSystemTime(&t);
+    #define PLAY "{\"key\":\"%s\",\"title\":\"Album 3\",\"artist\":\"\",\"album\":\"Album 3\",\"start\":\"%04d-%02d-%02dT%02d:%02d:%02dZ\",\"seconds\":%d}\n"
+    snprintf(log, sizeof log, PLAY PLAY, "\\u001falbum 3\\u001falbum 3", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, 3720, "y", 2020, 1, 1, 1, 1, 1, 60); put("ETA\\listening.jsonl", log, strlen(log));
+    if (!check(begins() && OPEN, "it opens")) return;
+    h = FindWindowW(MAIN, NULL); still();
+    ICON(WM_LBUTTONUP); check(UNTIL(IsIconic(h)), "a click on the icon minimizes the window");
+    ICON(WM_LBUTTONUP); check(UNTIL(!IsIconic(h) && IsWindowVisible(h)), "and the next one shows it again");
+    GetWindowRect(h, &r);
+    over = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE, r.left - 5, r.top - 5, r.right - r.left + 10, r.bottom - r.top + 10, NULL, NULL, NULL, NULL);
+    ICON(WM_LBUTTONUP); Sleep(500); check(!IsIconic(h), "one that is covered isn't minimized");
+    DestroyWindow(over);
+    ICON(WM_RBUTTONUP);
+    check(UNTIL(there(MENU, L"Play")) && there(MENU, L"Stop") && there(MENU, L"Open ETA Player") && there(MENU, L"Exit") && there(MENU, L"Album 3") && there(MENU, L"Played 1 time. Today: 62 minutes"), "a right-click opens the controls, with the last song and what the listening log has on it");
+    PostMessageW(FindWindowW(MENU, NULL), WM_KEYDOWN, VK_ESCAPE, 0); UNTIL(!FindWindowW(MENU, NULL)); Sleep(400);
+    ShowWindow(h, SW_MINIMIZE); ICON(WM_RBUTTONUP); press(MENU, L"Open ETA Player"); check(UNTIL(!IsIconic(h)), "which show the window, too");
+    press(MAIN, L"More"); press(MENU, L"Show in Notification Area"); Sleep(300);
+    check(GetPrivateProfileIntA("player", "tray", 1, "ETA\\player.ini") == 0 || GetPrivateProfileIntA("player", "tray", 1, ".\\ETA\\player.ini") == 0, "More takes the icon away");
+    press(MAIN, L"More"); press(MENU, L"Show in Notification Area");
+}
+static void many_files(void)   /* one that hangs holds up only itself: whoever opens it waits for as long as the test has this lock on it. Wine doesn't know such locks */
+{
+    static OVERLAPPED o;
+    DWORD k;
+    int was = total();
+    if (GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) { puts("NOT TRIED: a file that hangs"); return; }
+    CreateDirectoryA("Music\\Hangs", NULL); silence("Music\\Hangs\\Hangs.wav");
+    CreateDirectoryA("Music\\Reads", NULL); silence("Music\\Reads\\Reads.wav");
+    HANDLE h = CreateFileA("Music\\Hangs\\Hangs.wav", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (!check(h != INVALID_HANDLE_VALUE && !DeviceIoControl(h, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &k, &o) && GetLastError() == ERROR_IO_PENDING, "the test can make a file hang")) return;
+    press(MAIN, L"More"); press(MENU, L"Look for Changed Files");
+    check(UNTIL(total() == was + 1), "the library shows the other new songs while one file hangs");
+    CloseHandle(h);
+    check(UNTIL(total() == was + 2), "and that one once it can be read");
+}
+
+static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "rest", rest }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "singles", singles }, { "notification_area", notification_area }, { "many_files", many_files } };   /* each goes on from what the ones before left */
 
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)
@@ -416,9 +716,12 @@ int main(int argc, char **argv)
     setlocale(LC_ALL, "");
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
-    if (!CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it)) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
-    #define OPEN UNTIL(there(MAIN, L"More: music folders"))
-    if (check(OPEN || OPEN, "the window is there")) { covers(); lost(); orders(); editions(); moves(); release_dates(); key(); album_art(); folder_covers(); }
+    if (!begins()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
+    if (check(OPEN || OPEN, "the window is there")) for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {   /* the first one always: it makes the library */
+        bool wanted = argc < 3 || !i;
+        for (int k = 2; k < argc; k++) wanted |= !strcmp(argv[k], PARTS[i].name);
+        if (wanted) PARTS[i].run();
+    }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

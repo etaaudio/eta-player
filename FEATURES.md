@@ -14,8 +14,8 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Another click on Tempo: by key | yes | yes |
 | Double-click on Genre or Format: by both | yes | yes |
 | Faster scrolling after 20 albums | yes | yes |
-| Double-click on a cover plays the album | yes | to do |
-| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | no |
+| Double-click on a cover plays the album | yes | yes |
+| Double-click on the cover of an open album: all its pictures, from its folders and its songs, as a small row of covers | yes | yes |
 | Search with typos, colors, fields and suggestions, artists among them | yes | yes |
 | A color wheel for the covers (`color:`), and Add All | yes | yes |
 | Search for what is on a cover (`cover:`) | yes | no |
@@ -27,7 +27,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Copies without a cover join their album | yes | yes |
 | Discs in the order of their numbers | to do | yes |
 | Tempo or key is remembered after a restart | yes | yes |
-| Many files at once while reading folders | yes | to do |
+| Many files at once while reading folders | yes | yes |
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
 | A playlist of one's own, to add to, sort and clear | no | no |
@@ -40,11 +40,11 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | A folder dropped on Mix, or chosen with Add Music there, joins the library | yes | yes |
 | Radio: only by a double-click on Mix; stations of one's own and a search in Radio Browser | yes | to do |
 | The same top bar over the covers, an open album, Mix and the radio: an order leads to the covers in that order | yes | yes |
-| A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
+| A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | yes |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
-| The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |
+| The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | yes |
 | The last song goes on where it was, after Stop, closing and a restart, another output or the radio (Mac); from its start only if it ended or can't be wound | yes | yes |
-| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar" | yes | no |
+| ETA Player in the menu bar: a click minimizes its window or shows it again; a right-click shows the song, Play/Pause, Stop, Up Next and what the listening log has on it; View and More have "Show in Menu Bar". Windows: in the notification area, with "Show in Notification Area" under More, and Open and Exit in the panel | yes | yes |
 | Play modes and the receiver's details | yes | yes |
 | Plays on the computer's own outputs, past its mixer (Windows: WASAPI exclusive, Mac: Core Audio's hog mode) | yes | yes |
 | Converts and dithers what such an output can't play, if wanted | yes | yes |
@@ -72,19 +72,19 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Small player | no | yes |
 | The song's name in the player opens its album; the song and its album are marked in the library | yes | yes |
 | Small covers of the library are kept on this computer, so that they show at once | yes | yes |
-| Large covers are kept, too | yes | no |
-| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | no |
+| Large covers are kept, too | yes | yes |
+| In the row, the five covers in the middle are sharp once it stands still, the others softer; a cover that has left the row is not read | yes | yes |
 | cover.jpg or cover.png in an album's folder goes before the picture in the songs | yes | yes |
 | Media keys | yes | yes |
 | Plays along with Apple's Music app | yes | no |
 | A listening log, kept only on this computer: the songs played, when and for how long, with Pause and Clear under More | yes | yes |
 | Tidy Up Library (beta), with the ETA Meta engine | yes | yes |
-| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | no |
-| Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | to do |
-| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | to do |
+| Its Covers step also saves a cover that is only inside the songs to the album's folder, as it is | yes | yes |
+| Tidy Up Library ends with "To Be Sorted": albums whose track numbers look wrong, and songs that lost their album, where MusicBrainz agrees, with an ETA Meta that knows "renumber" and "strays" | yes | yes |
+| An open album whose track numbers look wrong, and Singles, offer To Be Sorted | yes | yes |
 | Album Art (beta): see every album's cover and pick another one, from the disk, online or a file of one's own, with the ETA Meta engine | yes | yes |
 | Album Art shows an album's songs, and suggests an artist and title from the names of its files and folder when the tags don't have them | yes | yes |
-| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | to do |
+| Album Art has a search icon on each album, which asks MusicBrainz at once | yes | yes |
 | Album Art shows the likeliest picture of an album without a cover, faded, and how many it has to choose from | yes | yes |
 | Album Art's Pick Covers goes through the albums without a cover, the ones with most pictures first | yes | yes |
 | Album Art searches with the artist and title cleaned of disc numbers, formats, remaster and edition words, and shows the album's folder as it is | yes | yes |

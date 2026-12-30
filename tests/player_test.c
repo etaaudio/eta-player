@@ -71,7 +71,7 @@ static const char *last_asked(const char *start) { for (int i = nheard; i--;) if
 /* ---- the window ---- */
 
 typedef struct { IAccessible *a; VARIANT c; HWND h; wchar_t name[200]; } thing;
-static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last one whose name begins so: a row's own buttons come before the bar's. NULL: prints them all */
+static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last one whose name begins so: a row's own buttons come before the bar's. "=Mix": all of the name, as others begin so. NULL: prints them all */
 {
     LONG n = 0;
     t->h = FindWindowW(in, NULL);
@@ -83,7 +83,7 @@ static bool see(const wchar_t *in, const wchar_t *name, thing *t)   /* the last 
         IAccessible_get_accName(t->a, t->c, &s);
         lstrcpynW(t->name, s ? s : L"", 200);
         SysFreeString(s);
-        if (!name) printf("       there is \"%ls\"\n", t->name); else if (t->name[0] && !wcsncmp(t->name, name, wcslen(name))) return true;
+        if (!name) printf("       there is \"%ls\"\n", t->name); else if (t->name[0] && (*name == '=' ? !wcscmp(t->name, name + 1) : !wcsncmp(t->name, name, wcslen(name)))) return true;
     }
     IAccessible_Release(t->a);
     return false;
@@ -341,6 +341,10 @@ static void last_song(void)
     #define PLAYS(state) plays("{\"state\":\"" state "\",\"track\":\"Song 3.wav\",\"index\":2,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.5,\"duration_s\":2}")
     int from = nheard;
     twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
+    PostMessageW(FindWindowW(MAIN, NULL), WM_APP + 3, 1, WM_RBUTTONUP);   /* on its icon in the notification area */
+    check(UNTIL(there(MENU, L"Next: Song 4") && there(MENU, L"Pause")) && there(MENU, L"Song 3") && there(MENU, L"Next: Song 6") && !there(MENU, L"Next: Song 7"), "the icon's panel shows the song and the next three");
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
     plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
     from = nheard;
     plays("null"); UNTIL(asked(from, "play files 9\t"));
@@ -497,6 +501,7 @@ static void once_more(void)
     int from = nheard;
     if (runs()) return;   /* tidy_up has said so */
     if (!check(starts() && UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "started again, it has the last song and its place")) return;
+    press(MAIN, L"=Mix");   /* it opens with the covers */
     key(VK_SPACE);
     check(UNTIL(goes_on(from)), "and Play goes on there too");
 }
@@ -655,7 +660,8 @@ static void dsd_here(void)
 }
 
 /* DSP switched off for one of this PC's outputs (ETA#275): the ETA Filter with it, which is on here, and it stays so when ETA Player starts again. */
-static bool opens(void) { return starts() && (UNTIL(there(MAIN, L"Song 1")) || UNTIL(there(MAIN, L"Song 1"))); }
+static bool starts_in_mix(void) { if (!starts()) return false; UNTIL(there(MAIN, L"=Mix")); press(MAIN, L"=Mix"); return true; }   /* it opens with the covers, at the last song's album */
+static bool opens(void) { return starts_in_mix() && (UNTIL(there(MAIN, L"Song 1")) || UNTIL(there(MAIN, L"Song 1"))); }
 static void ends(void) { TerminateProcess(it.hProcess, 0); WaitForSingleObject(it.hProcess, 5000); CloseHandle(it.hThread); CloseHandle(it.hProcess); }
 static void off_stays(void)
 {
@@ -789,7 +795,7 @@ static void mix(void)
     plays("null"); close_player();
     CopyFileA("ETA\\mix.txt", "ETA\\mix.kept", FALSE); CopyFileA("ETA\\last.txt", "ETA\\last.kept", FALSE);
     wchar_t folder[MAX_PATH]; swprintf(folder, MAX_PATH, L"%hs\\Music", dir);
-    if (check(starts() && UNTIL(there(MAIN, L"Refresh Mix")), "it starts again")) {
+    if (check(starts_in_mix() && UNTIL(there(MAIN, L"Refresh Mix")), "it starts again")) {
         press(MAIN, L"Library"); press(MAIN, L"More"); press(MENU, folder);
         bool left = UNTIL((read_rows(), now_at >= 0 && nrows == now_at + 1));
         Sleep(2500); read_rows();   /* a new list would be there by now */
@@ -804,7 +810,7 @@ static void mix(void)
     put("ETA\\library.txt", "ETA library 1\nF\tQ:\\Gone\nend\n", 31);
     read_rows(); int had = nrows;
     from = nheard;
-    if (check(starts() && UNTIL(there(MAIN, L"Refresh Mix")), "it starts without the drive")) {
+    if (check(starts_in_mix() && UNTIL(there(MAIN, L"Refresh Mix")), "it starts without the drive")) {
         Sleep(1000); press(MAIN, L"Play");
         check(UNTIL(box_says(L"can't be reached")), "Play says that the song can't be reached");
         box_ok(); Sleep(1500); read_rows();
