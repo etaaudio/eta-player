@@ -1,7 +1,8 @@
 name: CI, Apple Silicon
 
-# ci.yml's Mac is an Intel one, which can't run Apple Silicon programs: here one does, if GitHub has a Mac for it within 10 minutes.
-# main doesn't require it. If no Mac comes, the run is cancelled, and that says nothing about the change.
+# All tests, also those that the parts passed already, on our own Mac, by the owner's decision of 29 December 2026. main doesn't require it.
+# A pull request from someone else's copy gets GitHub's Mac, if one comes within 10 minutes. If none comes, the run is cancelled, and that says
+# nothing about the change.
 on:
   push: { branches: [main, 'release/*'], paths: &paths ['**', '!**.md', '!windows/**', windows/convert.h, windows/device.h, windows/dsd.h, windows/lossy.h] }
   pull_request: { paths: *paths }
@@ -16,20 +17,28 @@ concurrency: { group: apple-silicon, queue: max }
 jobs:
   test:
     name: Mac tests on Apple Silicon
-    runs-on: macos-26
-    timeout-minutes: 90
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "eta-mac"]') }}
+    timeout-minutes: 150   # with the wait for another repository's Mac test
     env: { ALL_TESTS: '1' }   # what the parts passed may have been on an Intel Mac
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: tests/mac.sh
-        run: |
-          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-          command -v flac >/dev/null || brew install flac
-          sh tests/mac.sh
+        run: |   # as in ci.yml
+          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+              sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off
+              command -v flac >/dev/null || brew install flac
+              exec sh tests/mac.sh
+          fi
+          PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
+          command -v flac >/dev/null || { echo "::error::no flac on this Mac: brew install flac"; exit 1; }
+          git submodule foreach --quiet --recursive 'git clean -qffdx'
+          mkdir -p "$HOME/Library/Caches/eta-mac-updates"
+          lockf -k "$HOME/Library/Caches/eta-mac-updates/lock" nice -n 15 sh tests/mac.sh
 
   wait:
     name: A Mac within 10 minutes?
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository   # our own Mac may be busy: that job waits
     runs-on: ubuntu-latest
     permissions: { actions: write, contents: read, pull-requests: read }
     steps:
