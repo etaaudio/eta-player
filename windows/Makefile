@@ -21,7 +21,7 @@ LIBRARY = ../eta-library
 DISC    = ../mac/App/cd.c ../mac/App/art_query.c
 comma   := ,
 LIBS    = -lws2_32 -lcomctl32 -lshell32 -lshlwapi -lole32 -loleaut32 -luuid -loleacc -ladvapi32 -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi \
-          -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lruntimeobject -lshcore -liphlpapi -lavrt
+          -lmfplat -lmfreadwrite -lmfuuid -lwinhttp -lbcrypt -lcrypt32 -lruntimeobject -lshcore -liphlpapi -lavrt
 
 eta-player.exe: $(PARTS:%=%.c) $(PLAYER) $(DISC) $(wildcard $(LIBRARY)/*.c) $(wildcard *.h) $(LIBRARY)/LibraryCore.h ../VERSION eta-player.rc eta-player.ico eta-player.manifest
 	$(WINDRES) eta-player.rc -o eta-player.res.o
