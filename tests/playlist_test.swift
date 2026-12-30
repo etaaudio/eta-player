@@ -450,7 +450,7 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         cross.setModes(away, true)
         check(cross.modes(away), "on at once")
         try await Task.sleep(for: .milliseconds(400))
-        check(asks == ["play feed 6.000 700 280", "dither on"], "on: crossfeed and dither: \(asks)")
+        check(asks == ["play feed 6.000 700 280", "dither on", "dsd auto"], "on: crossfeed and dither: \(asks)")
         away.status = ["crossfeed": "6 700 280", "dither": "on", "dsd": "dop"]; asks = []
         cross.setModes(away, false)
         try await Task.sleep(for: .milliseconds(400))
@@ -480,7 +480,29 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         try await Task.sleep(for: .milliseconds(2200))
         away.status = ["crossfeed": "6 700 280", "dither": "off", "dsd": "auto"]; asks = []
         cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300))
-        check(asks == ["play feed off"], "off doesn't bring dither back: \(asks)")
+        let quiet: Set = ["play feed off", "dither off", "dsd auto"]
+        check(asks == quiet, "off doesn't bring dither back: \(asks)")
+        // Off again asks for the same, whatever the status says, and forgets nothing.
+        asks = []
+        cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300))
+        check(asks == quiet && !cross.modes(away), "off twice is off: \(asks)")
+        away.status = ["crossfeed": "off", "dither": "off", "dsd": "auto"]; try await Task.sleep(for: .milliseconds(2200)); asks = []
+        cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300))
+        check(asks == quiet, "also when the service says that all is off: \(asks)")
+        for k in chosen { UserDefaults.standard.removeObject(forKey: k) }
+        away.status = ["crossfeed": "6 700 280", "dither": "on", "dsd": "dop"]; try await Task.sleep(for: .milliseconds(2200))
+        cross.setModes(away, false); cross.setModes(away, false); try await Task.sleep(for: .milliseconds(300)); asks = []
+        cross.setModes(away, true); try await Task.sleep(for: .milliseconds(300))
+        check(asks == ["play feed 6.000 700 280", "dither on", "dsd dop"], "on after two offs: all that was chosen: \(asks)")
+        // A slow service: what On asks for doesn't arrive after what Off asks for.
+        var order: [String] = []
+        let before = away.ask
+        away.ask = { c in if ["dither on", "play feed 6.000 700 280", "dsd dop"].contains(c) { usleep(300_000) }; one.withLock { order.append(c) }; return ["ok": true] }
+        cross.setModes(away, true); try await Task.sleep(for: .milliseconds(100)); cross.setModes(away, false)
+        try await Task.sleep(for: .milliseconds(1800))
+        let ends = ["play feed", "dither", "dsd"].map { w in one.withLock { order.last { $0.hasPrefix(w) } } ?? "-" }
+        check(ends == ["play feed off", "dither off", "dsd auto"], "on, then off within a second, ends as off: \(ends)")
+        away.ask = before
 
         // Radio: a queue of one without an end. Pause is Stop, and Play comes back to the station, not to the playlist.
         let air = Player(); air.ask = { _ in ["ok": true] }
@@ -609,6 +631,10 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
         check(!again.modes(ours) && !again.filtering(ours), "off after a restart too")
         cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
         check(cross.modes(ours) && bass.wrappedValue && cross.of(ours).wrappedValue.on && Here.rate("x") == 96000, "on: all that was chosen is back")
+        cross.setModes(ours, false); cross.setModes(ours, false); cross.setModes(ours, true); cross.setModes(ours, false); try await Task.sleep(for: .milliseconds(2300))
+        check(!cross.modes(ours) && Here.off("x") && Here.chosen("x") == 0 && !bass.wrappedValue && !cross.of(ours).wrappedValue.on, "off, off, on, off at once: off")
+        cross.setModes(ours, true); try await Task.sleep(for: .milliseconds(300))
+        check(cross.modes(ours) && bass.wrappedValue && cross.of(ours).wrappedValue.on && Here.rate("x") == 96000, "and on still brings all of it back")
         for k in ["convert", "crossfeed x", "rates", "modes dsd x"] { UserDefaults.standard.removeObject(forKey: k) }
         cross.of(ours).wrappedValue.on = false; bass.wrappedValue = true; try await Task.sleep(for: .milliseconds(2300))
         check(cross.modes(ours), "the ETA Filter alone counts as on")
