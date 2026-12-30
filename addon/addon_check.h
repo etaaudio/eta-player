@@ -24,10 +24,10 @@
 #include <Security/Security.h>
 #endif
 
-/* ETA's certificate: its SHA-256 fingerprint. On a Mac also what codesign asks of the library itself. */
+/* ETA's certificate, "ETA Audio 2026": its SHA-256 fingerprint. No add-on that this checks was ever signed with the older one. On a Mac also what codesign asks of the library itself. */
 typedef struct { uint8_t sha256[32]; const char *codesign; } addon_signer;
-static const addon_signer ADDON_ETA = { { 0xE9, 0x63, 0xC6, 0x97, 0xCD, 0xC2, 0xF5, 0xFC, 0x7C, 0xC6, 0x78, 0xC0, 0xD5, 0xF5, 0x27, 0x75, 0xC0, 0x09, 0xFA, 0x3F, 0x52, 0x97, 0x1E, 0xD5, 0xB0, 0xE4, 0x65, 0x9D, 0x18, 0x93, 0xEC, 0xEF },
-                                 "certificate leaf = H\"2aad830c710154a9e1be31294442915d6d60380d\"" };   /* the same certificate: codesign's language has only its SHA-1 */
+static const addon_signer ADDON_ETA = { { 0x3B, 0xF3, 0x12, 0x67, 0x79, 0x69, 0xD1, 0x55, 0x2D, 0xE0, 0x1A, 0x63, 0x41, 0xFF, 0xDB, 0xEB, 0x2A, 0xC8, 0x9A, 0x68, 0x21, 0x45, 0x1B, 0xF5, 0x67, 0x0A, 0xA0, 0xBE, 0xD0, 0x1B, 0xC8, 0xEB },
+                                 "certificate leaf = H\"48a4735c8131177a6f307f8d9c975eee827bbfd6\"" };   /* the same certificate: codesign's language has only its SHA-1 */
 
 static const char NOT_ETA[] = "This add-on isn't signed by ETA.", DAMAGED[] = "This add-on is damaged.", MISSING[] = "This add-on isn't complete.";
 static const char *const FILES[] = { "SHA256SUMS", "SHA256SUMS.sig" };
