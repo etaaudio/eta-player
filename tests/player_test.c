@@ -353,6 +353,20 @@ static void last_song(void)
     from = nheard;
     key(VK_SPACE);
     check(UNTIL(goes_on(from)), "and Play goes on there");
+    from = nheard;
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    plays("{\"state\":\"loading\",\"track\":\"Song 4.wav\",\"index\":3,\"count\":9,\"position_s\":0,\"duration_s\":0}");
+    press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); plays("null");
+    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "a song that was stopped before it sounded is the one that shows");
+    from = nheard;
+    key(VK_SPACE);
+    check(UNTIL(asked(from, "play files 3\t")) && !asked(from, "play files 2\t"), "and the one that Play starts");
+    press(MAIN, L"Stop"); UNTIL(asked(from, "play stop")); Sleep(600);   /* longer than a double-click */
+    mouse(WM_LBUTTONDOWN, L"Song 3", 0.5); mouse(WM_LBUTTONUP, L"Song 3", 0.5);
+    check(UNTIL(there(MAIN, L"Position: 0:01 of 0:02")), "another row, clicked, shows with its place");
+    from = nheard;
+    key(VK_SPACE);
+    check(UNTIL(goes_on(from)), "and Play goes on there");
     static char half[44 + 176400];
     FILE *f = fopen("Music\\Song 3.wav", "rb");
     if (f) { fread(half, 1, 44, f); fclose(f); }

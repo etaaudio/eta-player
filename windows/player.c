@@ -477,9 +477,9 @@ static void on_player(const char *j)
         if (stopped_row < 0) stopped_row = now_row;   /* the bar goes on showing this song: Play means it */
     }
     now_row = row;
-    int shown = playing ? row : place_row();   /* while nothing plays the last song shows, and where it goes on */
+    int shown = playing ? row : stopped_row >= 0 ? stopped_row : place_row();   /* while nothing plays the song that Play means shows, and where it goes on */
     const song *s = shown >= 0 ? tracks[shown] : NULL;
-    position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
+    position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 && place.path && !strcmp(s->path, place.path) ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
     if (row >= 0 && strcmp(k, "loading")) keep_place(tracks[row]->path, position);
     if (runs && position > 0) stopped_row = -1;   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : s ? s->seconds : 0;
@@ -897,12 +897,13 @@ static void add_menu(void)
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r) add(r == 2);
 }
+static void means(int i) { if (stopped_row >= 0 && stopped_row != i) { stopped_row = i; list_changed(); } }   /* Play, once there is something to play again: the bar shows it */
 static void pick_row(int i)
 {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (i < 0 || i >= ntracks) return;
     key_row = i;
-    if (stopped_row >= 0) stopped_row = i;
+    means(i);
     if (shift && anchor_row >= 0) { int a = anchor_row < i ? anchor_row : i, z = anchor_row < i ? i : anchor_row; for (int k = 0; k < ntracks; k++) picked[k] = k >= a && k <= z; }
     else if (ctrl) { picked[i] = !picked[i]; anchor_row = i; }
     else { for (int k = 0; k < ntracks; k++) picked[k] = k == i; anchor_row = i; }
@@ -912,7 +913,7 @@ static void row_menu(int i)
 {
     if (i < 0 || i >= ntracks) return;
     key_row = anchor_row = i;
-    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; if (stopped_row >= 0) stopped_row = i; redraw(); }
+    if (!picked[i]) { for (int k = 0; k < ntracks; k++) picked[k] = k == i; means(i); redraw(); }
     const wchar_t *const t[] = { L"Play", L"Remove from Playlist\tDel" };
     int r = menu(win, t, (const int[]){ 1, 2 }, 2);
     if (r == 1) play_row(i); else if (r == 2) remove_rows(gone_picked, NULL);
@@ -1001,7 +1002,7 @@ static void mouse(UINT msg, LPARAM lp)
         down_x = x; down_y = y; moved = false;
         v->down_id = id; v->down_arg = arg;
         if (id) SetCapture(win);
-        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else { key_row = anchor_row = arg; if (stopped_row >= 0) stopped_row = arg; } }
+        if (id == P_ROW) { if (!picked[arg] || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0) pick_row(arg); else { key_row = anchor_row = arg; means(arg); } }
         else if (id) drag(v, PRESS, x, y);
         redraw();
         break;
