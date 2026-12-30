@@ -69,9 +69,9 @@ put "$own" us "$T/lib.dll" 0.2.0;       loads "$B" "nor does the same version"
 put "$own" us "$T/lib.dll";             loads "$B" "nor one that doesn't say its version"
 echo 0.3.0 > "$own/version";            loads "$B" "nor one with a version that ETA didn't sign"
 put "$own" us "$T/lib.dll" 0.10.0;      loads "$O" "a newer one of the user's is taken"
-find "$own" -type f -exec cksum {} + > "$T/before"
+before=$(find "$own" -type f -exec cksum {} +)   # not cmp: MSYS2 has none
 put "$bundled" us "$T/lib.dll" 0.11.0;  loads "$B" "after an update with a newer one, that is"; loads "$B" "and the next time too"
-find "$own" -type f -exec cksum {} + | cmp - "$T/before" || { echo "FAIL: the user's folder was changed"; exit 1; }
+[ "$(find "$own" -type f -exec cksum {} +)" = "$before" ] || { echo "FAIL: the user's folder was changed"; exit 1; }
 put "$own" them "$T/lib.dll" 0.12.0;    loads "$B" "a newer one that somebody else signed isn't taken"
 put "$own" us "$T/newer.dll" 0.12.0;    loads "$B" "nor a newer one for another version of the player"
 put "$own" us "$T/lib.dll" 0.12.0; head -c 900 "$T/lib.dll" > "$own/$LIB"; loads "$B" "nor a half-copied one"
