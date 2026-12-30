@@ -175,6 +175,7 @@ enum { ORDERS_WIDE = 408 };   /* the orders, 6 of 60 and 6 around them, and the 
 extern bool editions;      /* all editions of an album are one */
 void covers_order(view *v, float x, float y, float right);   /* the switch for the order and the button for editions, in the bar */
 void covers_click(view *v, int id, int arg, bool twice);
+bool covers_beside(int id);                          /* empty space around the covers: a click there leaves the search */
 void covers_drag(view *v, int phase, int id, int arg, float x0, float x, float y, bool moved);
 void covers_lost(void);                              /* the mouse was taken away in the middle of a drag */
 bool covers_wheel(float x, float y, float notches);
