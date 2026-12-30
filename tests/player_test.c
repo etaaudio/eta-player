@@ -505,6 +505,7 @@ static void pause_while_it_loads(void)
     check(!asked(from, "play files") && UNTIL(!there(MAIN, L"Pause")), "Stop after Pause stops");
 }
 static bool box_says(const wchar_t *what) { wchar_t t[600] = L""; HWND h = box(); if (h) GetDlgItemTextW(h, 0xFFFF, t, 600); return wcsstr(t, what) != NULL; }
+static void box_ok(void) { HWND h = box(); if (h) answer(GetDlgCtrlID(FindWindowExW(h, NULL, L"Button", NULL))); }   /* the only button of a box isn't always IDOK */
 static void close_player(void) { TerminateProcess(it.hProcess, 0); WaitForSingleObject(it.hProcess, 5000); UNTIL(!FindWindowW(MAIN, NULL)); }
 /* This PC's output, one that isn't there: a song that starts on it ends with another box, "The output isn't connected" or as Windows says it. */
 static void full_volume(void)
@@ -518,10 +519,10 @@ static void full_volume(void)
     press(MAIN, L"Output.");
     press(MAIN, L"Convert when needed");
     check(WARNS, "Convert When Needed off, the volume at 20 % and nothing playing: the user is warned of full volume");
-    if (box()) answer(IDOK);
+    box_ok();
     key(VK_SPACE);
     check(TRIED, "and then Play plays");
-    if (box()) answer(IDOK);
+    box_ok();
     press(MAIN, L"Convert when needed"); Sleep(300);
     press(MAIN, L"Convert when needed");   /* the second process still runs, with nothing to play */
     check(WARNS, "off once more after the last song: warned again");
@@ -529,24 +530,24 @@ static void full_volume(void)
     if (!check(starts() && UNTIL(there(MAIN, L"Output.")), "it opens again")) return;
     key(VK_SPACE);
     check(WARNS, "after a crash, Play warns first");
-    if (box()) answer(IDOK);
+    box_ok();
     Sleep(2500);
     check(!box(), "and starts nothing by itself");
     key(VK_SPACE);
     check(TRIED, "the next Play plays");
-    if (box()) answer(IDOK);
+    box_ok();
 
     press(MAIN, L"Output."); press(MAIN, L"Convert when needed"); Sleep(300);
     HANDLE h = slow("Music\\Song 3.wav");   /* the last song, from its place */
     key(VK_SPACE); Sleep(300);
     press(MAIN, L"Convert when needed");
     check(WARNS, "off while a song loads: warned");
-    if (box()) answer(IDOK);
+    box_ok();
     CloseHandle(h); Sleep(2500);
     check(!box(), "and that song doesn't start by itself");
     key(VK_SPACE);
     check(TRIED, "but with Play");
-    if (box()) answer(IDOK);
+    box_ok();
 }
 
 /* This PC's own outputs: the second process, on one that isn't there. What becomes of a DSD song, player.c says before the device is opened. */
