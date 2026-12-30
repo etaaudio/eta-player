@@ -1201,7 +1201,7 @@ void panel_click(view *v, int id, int arg)
     switch (id) {
     case R_CLOSE: panel_show(false); break;
     case R_OUT: out_list(); break;
-    case R_CONVERT: { bool on = !setting(L"convert", 1); set_setting(L"convert", on); run("play convert %s", on ? "on" : "off"); break; }
+    case R_CONVERT: out_set_convert(!setting(L"convert", 1)); break;
     case R_RATES: out_rates(); break;
     case R_DOP: { bool on = !out_dop(); out_set_dop(on); run("play dsd %s", on ? "dop" : "auto"); break; }
     case R_ORDER: { bool on = !setting(L"precise", 0); set_setting(L"precise", on); run("play modulator %d", on ? 7 : 5); break; }

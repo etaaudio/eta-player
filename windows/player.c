@@ -290,11 +290,13 @@ void play_row(int row)
         message(F(L"%ls: %ls", W(tracks[row]->title), tracks[row]->f.channels && tracks[row]->f.channels != 2 ? L"not stereo" : wide(l[0] ? l : "can't be read", f, N(f))));
         return;
     }
+    stopped_row = row;   /* Play means it, also after the warning */
+    if (!out_may_start()) return;
     const char *p[200];
     int n = 0, start = 0;
     for (int i = row > 50 ? row - 50 : 0; i < ntracks && n < 200; i++) if (playable(tracks[i])) { if (i == row) start = n; queue[n] = i; p[n++] = tracks[i]->path; }   /* eta-send takes up to 200 */
     nqueue = n;
-    awaited = true; stopped_row = row; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
+    awaited = true; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_want(p + (start ? start - 1 : 0), n - (start ? start - 1 : 0) < 5 ? n - (start ? start - 1 : 0) : 5);
     play_files(p, n, start, place.path && !strcmp(place.path, tracks[row]->path) ? place.at : 0);
 }
@@ -347,9 +349,17 @@ const wchar_t *stop_name(void)   /* a receiver is free already when a song is pa
     if (!out_here) return L"Stop";
     return F(L"Stop and release %.120ls", out_name[0] && wcscmp(out_name, L"The output") ? out_name : L"the device");
 }
+static void pause_song(bool on, const char *cmd)
+{
+    if (!on_its_way()) { run("%s", cmd); return; }
+    paused = on;
+    hold_song(on);
+    keys_tell();
+    redraw();
+}
 void play_pause(void)
 {
-    if (playing) { run("play toggle"); return; }
+    if (playing) { pause_song(!paused, "play toggle"); return; }
     int r = stopped_row >= 0 || browsing ? stopped_row : first_picked();
     for (int i = 0; r < 0 && i < ntracks; i++) if (playable(tracks[i])) r = i;
     if (r >= 0) play_row(r);
@@ -446,7 +456,7 @@ static void on_player(const char *j)
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
     if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
-        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = !strcmp(jraw(pl, "state", k, sizeof k), "paused"); }
+        if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = on_hold(!strcmp(jraw(pl, "state", k, sizeof k), "paused")); }
         return;
     }
     awaited = false;
@@ -1236,7 +1246,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
         if (wp == 6) run("play next"); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
-        else if (wp == 0 && paused) run("play resume"); else if (wp == 1 && !paused) run("play pause");
+        else if (wp == 0 && paused) pause_song(false, "play resume"); else if (wp == 1 && !paused) pause_song(true, "play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
     case WM_APP_TRAY:

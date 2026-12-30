@@ -151,13 +151,36 @@ bool run_now(char *cmd)
     free(cmd);
     return ok;
 }
+/* Pause and Play while a song is on its way. What plays until then hears of it at once, and the song when it is there: `play files` and `play seek` both end a pause. */
+static volatile LONG hold;   /* the song's number: it waits. Below 0: it plays */
+static SRWLOCK hold_one = SRWLOCK_INIT;
+bool on_hold(bool otherwise) { LONG h = hold, n = asked; return h == n || (h != -n && otherwise); }
+static void hold_tell(LONG n, bool there)   /* there: the song just came. Each command has its own thread, and the last one says what was pressed last */
+{
+    static LONG told;
+    char r[1024];
+    AcquireSRWLockExclusive(&hold_one);
+    LONG h = hold;
+    if ((h == n || h == -n) && n == asked && (there || h != told)) { ask(h > 0 ? "play pause" : "play resume", r, sizeof r); told = h; }
+    ReleaseSRWLockExclusive(&hold_one);
+}
+static DWORD WINAPI hold_thread(void *n) { hold_tell((LONG)(LONG_PTR)n, false); return 0; }
+void hold_song(bool on)
+{
+    LONG n = asked;
+    hold = on ? n : -n;
+    HANDLE t = CreateThread(NULL, 0, hold_thread, (void *)(LONG_PTR)n, 0, NULL);
+    if (t) CloseHandle(t);
+}
 void run_turn(char *cmd, LONG n, double from)
 {
     char seek[40], r[1024];
     AcquireSRWLockExclusive(&one_by_one);
     mine = n;
     if (n > done && (n == asked || !strcmp(cmd, "play stop"))) {
-        if (run_now(cmd) && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+        bool song = strcmp(cmd, "play stop"), ok = run_now(cmd);
+        if (ok && from > 0 && !outdated()) { snprintf(seek, sizeof seek, "play seek %.1f", from); ask(seek, r, sizeof r); }   /* no message if it can't: a damaged file may only play from its start, and the status says so */
+        if (ok && song) hold_tell(n, true);
     } else free(cmd);
     turn_done(n);
     ReleaseSRWLockExclusive(&one_by_one);
