@@ -101,7 +101,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         let large = (0..<100_000).map { song("/large/\($0)", "Artist \($0 % 5000)", "Album \($0 % 9000)", genre: "Genre \($0 % 20)", bpm: Double(60 + $0 % 120)) }
         let taste = Taste([Outcome(path: "/large/1", kind: .skip(played: 1))], in: ["/large/1": large[1]]), start = Date()
         let got = Shuffle.pick(25, from: large, after: large[1], used: ["/large/2"], taste: taste, using: &dice), took = -start.timeIntervalSinceNow
-        ck("100,000 songs, in \(took) s", got.count == 25 && apart(got) && took < 5)   // this is built without -O
+        ck("100,000 songs, in \(took) s", got.count == 25 && apart(got) && took < 5)   // built with -O, as the app is
     }
 
     static func heard() {
