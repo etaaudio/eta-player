@@ -107,33 +107,23 @@ jobs:
 
   macos:
     needs: scope
-    # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again, for the other image.
-    # Pull request #121 alone runs on our own Mac, by the owner's decision of 29 December 2026: this repository is public.
+    # GitHub's Mac. If none comes within 10 minutes, ci-mac-again.yml asks again.
     if: ${{ !cancelled() && needs.scope.outputs.mac != 'false' }}
     name: macOS   # posts the status "Mac", which main requires
     permissions: { contents: read, statuses: write }
-    # Intel: it starts within a minute, and builds the app for Apple Silicon too. That one can't run here: ci-apple-silicon.yml tests it when a Mac is free.
-    runs-on: ${{ github.head_ref == 'claude/eta-signing-github-actions-hrsyyy' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON('["self-hosted", "macOS", "ARM64", "eta-mac"]') || contains('1 3 5 7 9 11', github.run_attempt) && 'macos-15-intel' || 'macos-26-intel' }}
-    timeout-minutes: 120   # on our own Mac with the wait for another test
+    # Intel: it starts within a minute, and builds the app for Apple Silicon too. It isn't run anywhere: the owner's decision, as GitHub is short of such Macs.
+    runs-on: macos-15-intel   # not macos-26-intel: programs built with AddressSanitizer die there with "Illegal instruction" (Xcode 26.3)
+    timeout-minutes: 60
+    env: { DEVELOPER_DIR: /Applications/Xcode_26.3.app }   # Liquid Glass needs the macOS 26 SDK
     steps:
       - uses: actions/checkout@v5
         with: { submodules: recursive, ref: '${{ inputs.ref }}' }
-      - name: Xcode 26.3, or the one our own Mac has   # Liquid Glass needs the macOS 26 SDK
-        run: if [ "$RUNNER_ENVIRONMENT" = github-hosted ] || [ -d /Applications/Xcode_26.3.app ]; then echo DEVELOPER_DIR=/Applications/Xcode_26.3.app >> "$GITHUB_ENV"; fi
       - name: tests/mac.sh
         env: { GH_TOKEN: '${{ github.token }}' }   # to look up what the parts passed already
         run: |
-          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-              sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
-              command -v flac >/dev/null || brew install flac
-              exec sh tests/mac.sh
-          fi
-          # Our own Mac: its settings stay as they are. One Mac test at a time, with the lock of ETA's packaging/mac-updates.sh: a busy Mac fails the timing tests
-          PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
-          command -v flac >/dev/null || { echo "::error::no flac on this Mac: brew install flac"; exit 1; }
-          git submodule foreach --quiet --recursive 'git clean -qffdx'   # checkout leaves what an earlier run built in the parts
-          mkdir -p "$HOME/Library/Caches/eta-mac-updates"
-          lockf -k "$HOME/Library/Caches/eta-mac-updates/lock" nice -n 15 sh tests/mac.sh
+          sudo sysctl -w kern.timer.coalescing_enabled=0; sudo mdutil -a -i off   # macOS wakes sleeping programs up to 0.1 s late, and indexes the disk: too much for the tests that play in real time
+          command -v flac >/dev/null || brew install flac
+          sh tests/mac.sh
       - run: make -C mac app ARCH=arm64 OUT=build/arm64 && ditto -c -k --keepParent "mac/build/arm64/ETA Player.app" eta-player-mac.zip
       - uses: actions/upload-artifact@v4   # to try it on a Mac that has ETA
         with: { name: eta-player-mac, path: eta-player-mac.zip }

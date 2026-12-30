@@ -9,7 +9,7 @@ $C -std=c11 tests/test_modes.c -o "$OUT/test_modes" -lm
 echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
 echo "== device"; "$OUT/test_device"
-$C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c windows/json.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
+$C -O1 -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c windows/json.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
 $C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_listening.c windows/listening.c windows/json.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_listening" -lm
 $C -O1 -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_mix.c windows/mix.c windows/insights.c windows/listening.c windows/json.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_mix" -lm
 $C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm $([ "$(uname)" != Darwin ] || echo "-framework Security -framework CoreFoundation")
