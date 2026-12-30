@@ -78,6 +78,7 @@ int main(void)
     q("Glass Harbor (Deluxe Version with Bonus Tracks)", "Glass Harbor");
     q("Glass Harbor (Disc 2: Live)", "Glass Harbor");
     q("Glass Harbor (Live) (Remastered 2011)", "Glass Harbor (Live)");
+    q("{FLAC() - })Live])", "- })Live])");   /* brackets in brackets */
     /* tags missing: the folder's name */
     g("/Music/Nora Vale - Glass Harbor (2011) [FLAC]", "", "", "Nora Vale", "Glass Harbor");
     g("/Music/Copper Lanterns/Northern Lines/CD 1", "", "", "", "Northern Lines");

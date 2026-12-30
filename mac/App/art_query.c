@@ -172,7 +172,7 @@ void art_query(char *s)
         bool is_sep = separator(l[i]);
         if (is_sep && (o == s || sep)) continue;
         if (o != s) *o++ = ' ';
-        for (size_t k = 0; k < l[i].n; k++) if (l[i].s[k] != KEPT) *o++ = l[i].s[k]; else if (o[-1] != ' ') *o++ = ' ';
+        for (size_t k = 0; k < l[i].n; k++) if (l[i].s[k] != KEPT) *o++ = l[i].s[k]; else if (o > s && o[-1] != ' ') *o++ = ' ';
         sep = is_sep;
     }
     *o = 0;
