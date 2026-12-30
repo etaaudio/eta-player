@@ -26,7 +26,7 @@ static int day_number(struct tm d)
     if (m < 3) { y--; m += 12; }
     return 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d.tm_mday;
 }
-static int day_at(double t) { return day_number(local(t)); }
+int day_at(double t) { return day_number(local(t)); }
 static int by_int(const void *a, const void *b) { int x = *(const int *)a, y = *(const int *)b; return (x > y) - (x < y); }
 
 static void days_make(insights *o, const listening *l, double now, int first_weekday)

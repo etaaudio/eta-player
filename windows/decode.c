@@ -18,7 +18,7 @@
 static CRITICAL_SECTION dec_mu, dec_one;   /* dec_one: one decode at a time, none twice */
 static HANDLE dec_wake;
 static volatile LONG dec_gen;   /* moves on when the wanted tracks change: a decode for the old ones stops */
-static wchar_t *dec_want[8];   /* the sources to keep decoded (copies: the playlist may change meanwhile) */
+static wchar_t *dec_want[8];   /* the sources to keep decoded (copies: the list may change meanwhile) */
 static int dec_nwant;
 
 static bool one_of(const char *path, const char *const *exts, size_t n)
@@ -203,7 +203,7 @@ static DWORD WINAPI decoder(void *arg)
     return 0;
 }
 
-typedef struct { char *cmd; wchar_t *first; LONG turn, at; double from; } play_job;
+typedef struct { char *cmd; wchar_t *first; LONG turn, at; double from; bool passes; } play_job;
 static volatile LONG first_gen;   /* moves on when another song is to play first */
 
 /* `play files`, once the first track exists. eta-send waits for the next one's file (the decoder
@@ -211,9 +211,15 @@ static volatile LONG first_gen;   /* moves on when another song is to play first
 static DWORD WINAPI play_thread(void *arg)
 {
     play_job *j = arg;
+    if (j->passes && GetFileAttributesW(j->first) == INVALID_FILE_ATTRIBUTES) {   /* gone since Mix chose it: the window takes the next one */
+        turn_done(j->turn);
+        PostMessageW(win, WM_APP_GONE, (WPARAM)j->turn, 0);
+        free(j->first); free(j->cmd); free(j);
+        return 0;
+    }
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ensure_decoded(j->first, &first_gen, j->at);
-    if (j->from > 0) {   /* the file as it is now: the playlist may not know its length yet, or an old one */
+    if (j->from > 0) {   /* the file as it is now: the list may not know its length yet, or an old one */
         char u[3 * LONG_PATH];
         song *s = read_song(utf8(j->first, u, sizeof u), 0);
         j->from = place_start(j->from, s->seconds);
@@ -226,14 +232,14 @@ static DWORD WINAPI play_thread(void *arg)
 }
 
 /* `play files` with these, starting with number `start`, `from` seconds into it. */
-void play_files(const char *const *paths, int n, int start, double from)
+LONG play_files(const char *const *paths, int n, int start, double from, bool passes)
 {
     size_t cap = 32, at;
     wchar_t w[LONG_PATH], q[LONG_PATH + 24];
     for (int i = 0; i < n; i++) cap += strlen(paths[i]) + 3 * MAX_PATH;
     char *c = malloc(cap);
     play_job *j = calloc(1, sizeof *j);
-    if (!c || !j) { free(c); free(j); return; }
+    if (!c || !j) { free(c); free(j); return 0; }
     at = (size_t)snprintf(c, cap, "play files %d", start);
     for (int i = 0; i < n; i++) {
         c[at++] = '\t';
@@ -241,7 +247,7 @@ void play_files(const char *const *paths, int n, int start, double from)
         at += strlen(c + at);
     }
     j->cmd = c;
-    j->from = from;
+    j->from = from; j->passes = passes;
     j->first = _wcsdup(wide(paths[start], w, N(w)));
     static uint64_t last;
     uint64_t this = j->first ? fnv(j->first) : 0;
@@ -249,8 +255,10 @@ void play_files(const char *const *paths, int n, int start, double from)
     last = this;
     j->at = first_gen;
     j->turn = turn_take();
+    LONG turn = j->turn;
     HANDLE t = j->first ? CreateThread(NULL, 0, play_thread, j, 0, NULL) : NULL;
-    if (t) CloseHandle(t); else { turn_done(j->turn); free(j->first); free(j); free(c); }
+    if (t) CloseHandle(t); else { turn_done(turn); free(j->first); free(j); free(c); }
+    return turn;
 }
 
 void decode_start(void)

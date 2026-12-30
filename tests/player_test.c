@@ -19,7 +19,7 @@
 #define MENU L"EtaGlass"
 #define TIDY L"EtaTidy"
 #define UNTIL(c) ({ ULONGLONG to_ = GetTickCount64() + 8000; bool is_; while (!(is_ = (c)) && GetTickCount64() < to_) Sleep(20); is_; })
-static char dir[MAX_PATH], heard[300][8000], player[500] = "null", asks[100] = "", ode[400] = "", state[20] = "STREAMING";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
+static char dir[MAX_PATH], heard[400][8000], player[500] = "null", asks[100] = "", ode[400] = "", state[20] = "STREAMING";   /* heard: the commands; player, asks and ode: what plays, who wants to pair, and the receiver's other system, for the status */
 static volatile LONG nheard;
 static SRWLOCK lock = SRWLOCK_INIT;
 static PROCESS_INFORMATION it;
@@ -42,7 +42,7 @@ static DWORD WINAPI eta_send(void *l)
         if (!strcmp(q, "status")) snprintf(a, sizeof a, "{\"ok\":true,\"state\":\"%s\",\"paired\":true,\"receiver\":\"Alpha\",\"dac\":\"One\",\"peer_id\":\"aa\",\"buffer_ms\":50,\"buffer_min_ms\":1.5,\"cycle_setting_us\":500,"
             "\"dither\":\"%s\",\"dsd\":\"auto\",\"crossfeed\":\"%s\",\"sender_mode\":\"normal\",\"group\":null,\"rx_waiting\":[%s],%s\"player\":%s}\n", state, dither, feed ? "6.0 700 280" : "off", asks, ode, player);
         else if (!strcmp(q, "peers")) strcpy(a, "{\"ok\":true,\"paired\":{\"id\":\"aa\",\"name\":\"Alpha\"},\"group\":[{\"id\":\"aa\",\"name\":\"Alpha\"}],\"seen\":[{\"id\":\"bb\",\"name\":\"Bravo\",\"status\":\"available\"},{\"id\":\"cc\",\"name\":\"Charlie\",\"status\":\"available\"}]}\n");
-        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 300) { strcpy(heard[nheard], q); nheard++; }
+        else { strcpy(a, "{\"ok\":true}\n"); if (n && nheard < 400) { strcpy(heard[nheard], q); nheard++; }
             if (!strncmp(q, "play feed ", 10)) feed = strcmp(q + 10, "off"); else if (!strncmp(q, "dither ", 7)) snprintf(dither, sizeof dither, "%.19s", q + 7); }
         ReleaseSRWLockExclusive(&lock);
         send(s, a, (int)strlen(a), 0);
@@ -323,6 +323,7 @@ static void keys(void)
     check(UNTIL(asked(from, "play next")) && !asked(from, "play files"), "Enter plays nothing where a button has just gone");
 }
 static void put(const char *name, const void *p, size_t n);
+static const char LIBRARY[] = "[player]\r\nlibrary=1\r\n";
 static bool starts(void) { return CreateProcessA("eta-player.exe", NULL, NULL, NULL, FALSE, 0, NULL, dir, &(STARTUPINFOA){ .cb = sizeof(STARTUPINFOA) }, &it); }
 static bool goes_on(int from)   /* the third song, from 1.5 s on */
 {
@@ -335,11 +336,10 @@ static void last_song(void)
     int from = nheard;
     twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
     plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
-    plays("null");
-    check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "the playlist is over: its last song shows, at its start");
     from = nheard;
-    key(VK_SPACE); UNTIL(asked(from, "play files")); Sleep(300);
-    check(asked(from, "play files 8\t") && !asked(from, "play seek"), "and Play starts that one, not the row that was clicked long ago");
+    plays("null"); UNTIL(asked(from, "play files 9\t"));
+    check(asked(from, "play files 9\t") && !asked(from, "play seek"), "the album is over: Mix goes on with a song of its own, from its start");
+    plays("{\"state\":\"playing\",\"track\":\"?\",\"index\":250,\"count\":251,\"format\":\"S16\",\"rate\":44100,\"position_s\":0.5,\"duration_s\":300}"); UNTIL(there(MAIN, L"Position: 0:00 of 5:00"));
     from = nheard;
     twice_on(L"Song 3"); UNTIL(asked(from, "play files 2\t"));
     PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
@@ -371,9 +371,9 @@ static void last_song(void)
     check(asked(from, "play files 2\t") && !asked(from, "play seek"), "but from its start if the file got shorter than that meanwhile");
     CopyFileA("Music\\Song 1.wav", "Music\\Song 3.wav", FALSE);
     from = nheard;
-    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next"); UNTIL(asked(from, "play next"));
+    twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t")); press(MAIN, L"Next"); UNTIL(asked(from, "play files 4\t"));
     Sleep(300);
-    check(asked(from, "play next") && asked(from, "play files 3\t") && !asked(from, "play seek"), "another song starts at its beginning");
+    check(asked(from, "play files 3\t") && asked(from, "play files 4\t") && !asked(from, "play seek"), "another song starts at its beginning, and so does the one after it with Next, though the first isn't there yet");
 }
 /* The listening log, and the library for the suggestions add-on. The songs are 2 s long, so one counts after a second. */
 static bool file_says(const char *name, const char *what)
@@ -429,7 +429,7 @@ static bool some_away(void)   /* as the menu has it */
 static void look(void) { press(MAIN, L"More"); press(MENU, L"Look for Changed Files"); }
 static void folders(void)
 {
-    press(MAIN, L"Library");
+    press(MAIN, L"Album");   /* from the open album to the covers */
     UNTIL(library_has("\t2\t-1\t0\n"));   /* it has looked for their keys too: nothing else is new afterwards */
     UNTIL(!rename("Music", "Away")); look();
     bool away = UNTIL(some_away());
@@ -554,7 +554,7 @@ static void full_volume(void)
 {
     #define WARNS UNTIL(box_says(L"full volume"))
     #define TRIED (UNTIL(box()) && !box_says(L"full volume"))
-    static const char INI[] = "[player]\r\noutput=none\r\nconvert=1\r\nvolume=20\r\n";
+    static const char INI[] = "[player]\r\nlibrary=1\r\noutput=none\r\nconvert=1\r\nvolume=20\r\n";
     close_player();
     put("ETA\\player.ini", INI, sizeof INI - 1);
     if (!check(starts() && UNTIL(there(MAIN, L"Output.")), "it opens with this PC's output")) return;
@@ -663,7 +663,86 @@ static void off_stays(void)
     twice_on(L"DSP"); check(UNTIL(there(MAIN, L"DSP. The sound modes are on")) && UNTIL(GetPrivateProfileIntA("player", "rate none", 0, ini) == 96000), "and on brings it back every time");
 }
 
-static DWORD WINAPI limit(void *a) { (void)a; Sleep(110000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
+/* Mix, without the add-on: a list that is there before anything plays, one song at a time for eta-send, and what Next, a song's end and a click teach it. */
+static char rows[12][300];   /* the songs' names in the list, as it is saved */
+static int nrows, now_at;
+static bool read_rows(void)
+{
+    char l[4000], *v;
+    FILE *f = fopen("ETA\\mix.txt", "rb");
+    nrows = 0; now_at = -1;
+    while (f && nrows < 12 && fgets(l, sizeof l, f)) if ((*l == 'R' || *l == 'N') && l[1] == '\t') {
+        int k = 0;
+        for (v = strtok(l, "\t"); v && k < 4; v = strtok(NULL, "\t")) k++;
+        if (*l == 'N') now_at = nrows;
+        const char *name = v && strrchr(v, '\\') ? strrchr(v, '\\') + 1 : "?";
+        snprintf(rows[nrows++], 300, "%s", name);
+    }
+    if (f) fclose(f);
+    return nrows > 5;
+}
+static int songs_in(const char *cmd) { int n = 0; for (; cmd && *cmd; cmd++) n += *cmd == '\t'; return n; }
+static void at_place(int index, const char *file, double at, double of)
+{
+    char t[500];
+    snprintf(t, sizeof t, "{\"state\":\"playing\",\"track\":\"%s\",\"index\":%d,\"count\":%d,\"format\":\"S16\",\"rate\":44100,\"position_s\":%.1f,\"duration_s\":%.1f}", file, index, index + 1, at, of);
+    plays(t); Sleep(1300);
+}
+static void mix(void)
+{
+    static const char INI[] = "[player]\r\nlibrary=0\r\nmixCards=0\r\n", OLD[] = "D:\\Mine\\1.flac\r\nD:\\Mine\\2.flac\r\n", LOG[] = "ETA\\listening.jsonl";
+    char was[12][300], cmd[40];
+    close_player(); plays("null");
+    put("ETA\\player.ini", INI, sizeof INI - 1); put("ETA\\playlist.txt", OLD, sizeof OLD - 1);
+    remove("ETA\\mix.txt"); remove("ETA\\last.txt"); remove(LOG);
+    int from = nheard;
+    if (!check(starts() && UNTIL(read_rows()) && UNTIL(there(MAIN, L"Refresh Mix")), "Mix has songs before anything plays")) return;
+    check(UNTIL(ticked(MAIN, L"Balanced")) && file_says("ETA\\mix.txt", "\tshuffle\t") && !file_says("ETA\\mix.txt", "Mine"), "it is on Balanced, shuffled as there is no add-on, and the playlist of an earlier version isn't in it");
+    Sleep(500); check(!asked(from, "play "), "and nothing starts by itself");
+    Sleep(1500); read_rows();   /* it asked for the add-on's songs meanwhile, and shuffled again without one */
+    press(MAIN, L"Play"); UNTIL(asked(from, "play files 0\t"));
+    check(songs_in(asked(from, "play files 0\t")) == 1, "Play starts the first song, and eta-send gets only that one");
+    at_place(0, rows[0], 7, 200);
+    check(UNTIL(read_rows() && now_at == 0) && there(MAIN, L"Pause"), "it plays");
+    memcpy(was, rows, sizeof was);
+    from = nheard;
+    press(MAIN, L"Next");
+    check(UNTIL(asked(from, "play files 1\t")) && UNTIL(file_says(LOG, "\"choice\":\"skipped\"")), "Next starts the next one, and is a skip");
+    at_place(1, was[1], 7, 200);
+    UNTIL(read_rows() && now_at == 1);
+    check(!strcmp(rows[0], was[0]) && !strcmp(rows[1], was[1]), "what played stays in the list");
+    memcpy(was, rows, sizeof was);
+    from = nheard;
+    at_place(1, was[1], 199.5, 200); plays("null");
+    check(UNTIL(asked(from, "play files 2\t")) && UNTIL(file_says(LOG, "\"choice\":\"heard\"")), "at its end the list goes on, and the song was heard");
+    at_place(2, was[2], 7, 200); UNTIL(read_rows() && now_at == 2);
+
+    from = nheard;
+    press(MAIN, L"Calm");
+    check(UNTIL(ticked(MAIN, L"Calm")) && UNTIL(file_says("ETA\\player.ini", "etaMood=calm")), "a mood is chosen, and remembered");
+    press(MAIN, L"Mix: Calm"); press(MENU, L"Energetic");
+    check(UNTIL(ticked(MAIN, L"Energetic")) && UNTIL(file_says("ETA\\player.ini", "etaMood=energetic")), "also with the rings in the bar");
+    bool other = false;
+    for (int i = 0; i < 5 && !other; i++) { read_rows(); memcpy(was, rows, sizeof was); press(MAIN, L"Refresh Mix"); other = UNTIL(read_rows() && memcmp(was[3], rows[3], sizeof was[3] * 3)); }   /* by chance it may be the same */
+    check(other && !strcmp(was[2], rows[2]) && now_at == 2, "Refresh makes a new list below the song that plays");
+    check(!asked(from, "play "), "and none of that touches what plays");
+    read_rows();
+    wchar_t w[300];
+    MultiByteToWideChar(CP_UTF8, 0, rows[4], -1, w, 300);
+    if (wcsrchr(w, L'.')) *wcsrchr(w, L'.') = 0;
+    if (!wcscmp(w, L"tagged")) wcscpy(w, L"Lattice");
+    from = nheard;
+    twice_on(w); snprintf(cmd, sizeof cmd, "play files 4\t");
+    check(UNTIL(asked(from, cmd)), "a click on a song plays it, and the list goes on from there");
+    Sleep(500); int n = 0; for (int i = from; i < nheard; i++) n += !strncmp(heard[i], "play files", 10);
+    check(n == 1, "a double-click plays it once, though the page moved under the mouse");
+    char list[2000] = "";
+    FILE *f = fopen("ETA\\playlist.txt", "rb"); if (f) { list[fread(list, 1, sizeof list - 1, f)] = 0; fclose(f); }
+    check(!strcmp(list, OLD), "the old playlist is still saved, for whoever goes back");
+    plays("null");
+}
+
+static DWORD WINAPI limit(void *a) { (void)a; Sleep(140000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 static void put(const char *name, const void *p, size_t n) { FILE *f = fopen(name, "wb"); if (!f || fwrite(p, 1, n, f) != n) { printf("can't write %s\n", name); exit(2); } fclose(f); }
 int main(int argc, char **argv)
 {
@@ -694,6 +773,7 @@ int main(int argc, char **argv)
     put("ETA\\playlist.txt", t, strlen(t));
     snprintf(t, sizeof t, "ETA library 1\nF\t%s\\Music\nend\n", dir);
     put("ETA\\library.txt", t, strlen(t));
+    put("ETA\\player.ini", LIBRARY, sizeof LIBRARY - 1);
 
     setlocale(LC_ALL, "");
     WSAStartup(MAKEWORD(2, 2), &w);
@@ -706,7 +786,7 @@ int main(int argc, char **argv)
     CreateThread(NULL, 0, limit, NULL, 0, NULL);
     if (!starts()) { printf("the player doesn't start: %lu\n", GetLastError()); return 2; }
     #define OPEN UNTIL(there(MAIN, L"Song 1") && there(MAIN, L"Receiver"))
-    if (check(OPEN || OPEN, "the window is there, with its playlist and its receiver")) { at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); listening_log(); pause_while_it_loads(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); off_stays(); full_volume(); }
+    if (check(OPEN || OPEN, "the window is there, with the library and its receiver")) { press(MAIN, L"Music, "); UNTIL(there(MAIN, L"Song 9")); at_start(); receiver(); switch_to_ode(); quick_clicks(); position_line(); keys(); last_song(); listening_log(); pause_while_it_loads(); small_player(); folders(); search_closes(); kept_running(); tidy_up(); once_more(); off_stays(); full_volume(); mix(); }
     TerminateProcess(it.hProcess, 0);
     WaitForSingleObject(it.hProcess, 5000);
     SetCurrentDirectoryA("..");

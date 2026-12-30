@@ -30,16 +30,16 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Many files at once while reading folders | yes | to do |
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
-| A playlist of one's own, to add to, sort and clear | no | yes |
-| Mix in the playlist's place: ETA picks songs of the library that go together, by a mood (Calm, Balanced, Energetic), with a suggestions add-on signed by ETA, which comes with the player. Shuffle library takes any song, and is what plays without the add-on. Nobody edits the list, a click plays a song and the list goes on from there, and Next teaches it | yes | to do |
-| The rings, in Mix and in the top bar between the search and DSP: which mood comes next. A double-click on those in Mix, or Refresh Mix under More, makes a new list | yes | to do |
-| The listener's own numbers as cards in Mix, of the last 30 days, from the listening log: days in a row, songs, time, how many picks were heard to the end, genres, and top artists with guests | yes | to do |
-| How often each song was played, and when last, in the list | yes | to do |
-| A double-click on the cover in the play bar, or More, leads to where the song plays from: its album, Mix or the stations | yes | to do |
-| Songs dropped on the window play right away, and the list stays as it is | yes | no |
-| A folder dropped on the playlist (Mac: Mix), or chosen with Add Music there, joins the library | yes | yes |
+| A playlist of one's own, to add to, sort and clear | no | no |
+| Mix in the playlist's place: ETA picks songs of the library that go together, by a mood (Calm, Balanced, Energetic), with a suggestions add-on signed by ETA, which comes with the player. Shuffle library takes any song, and is what plays without the add-on. Nobody edits the list, a click plays a song and the list goes on from there, and Next teaches it | yes | yes |
+| The rings, in Mix and in the top bar between the search and DSP: which mood comes next. A double-click on those in Mix, or Refresh Mix under More, makes a new list | yes | yes |
+| The listener's own numbers as cards in Mix, of the last 30 days, from the listening log: days in a row, songs, time, how many picks were heard to the end, genres, and top artists with guests | yes | yes |
+| How often each song was played, and when last, in the list | yes | yes |
+| A double-click on the cover in the play bar, or More, leads to where the song plays from: its album, Mix or the stations | yes | yes |
+| Songs dropped on the window play right away, and the list stays as it is | yes | yes |
+| A folder dropped on Mix, or chosen with Add Music there, joins the library | yes | yes |
 | Radio: only by a double-click on Mix; stations of one's own and a search in Radio Browser | yes | to do |
-| The same top bar over the covers, an open album, the playlist (Mac: Mix) and the radio: an order leads to the covers in that order | yes | yes |
+| The same top bar over the covers, an open album, Mix and the radio: an order leads to the covers in that order | yes | yes |
 | A click beside the covers, or Escape, leaves the search; the album in the middle stays there | yes | to do |
 | Closing the window stops the music and frees the output, also on a receiver | yes | yes |
 | The last song stays on show after Stop, closing and a restart, and the covers open at its album | yes | to do |

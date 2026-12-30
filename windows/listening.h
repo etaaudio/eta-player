@@ -7,11 +7,11 @@
 #include "library.h"
 
 typedef struct { char *key, *title, *artist, *album; double start, seconds; } play;   /* start: since 1970 */
-typedef struct { char *path; bool skipped; double time, seconds; } choice;   /* seconds: of one that was skipped, how much was heard */
+typedef struct { char *path; bool skipped; double time, seconds; } log_choice;   /* seconds: of one that was skipped, how much was heard */
 typedef struct {
     play *plays;
     int n, cap;
-    choice *choices;
+    log_choice *choices;
     int nchoices, choices_cap;
     map times;          /* of each song, by its key: how often it was played and when last. A list asks for many */
     int changes;        /* of what the cards show, but for the seconds of the song that plays */

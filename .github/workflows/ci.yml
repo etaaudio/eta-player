@@ -69,13 +69,15 @@ jobs:
           rm -f d.wav; exit $bad
       - name: The ETA Filter add-on is loaded only with the right signature
         run: CC=gcc sh tests/eta_filter.sh
+      - name: The suggestions add-on is found, started only with the right signature, and ended in time
+        run: CC=gcc sh tests/suggest_windows.sh
       - name: Our WMA decoder, to the last bit, and beside Windows' own
         run: sh tests/wma.sh && cp "${TMPDIR:-/tmp}/eta-player-tests/wma_check.exe" . && mkdir windows-own && ./wma_check.exe -keep windows-own tests/wma/*.wma >/dev/null
       - uses: actions/upload-artifact@v4   # to try it on a PC's own files
         with: { name: wma-check-windows-x86_64, path: "wma_check.exe\nwindows-own" }
       - name: Quick clicks, keys, menus and message boxes in the real window
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/player_test.c -o player_test.exe -lws2_32 -lole32 -loleaut32 -luuid -loleacc -static && ./player_test.exe windows/eta-player.exe
-        timeout-minutes: 3
+        timeout-minutes: 5
       - name: The library and Tidy Up in the real windows
         run: gcc -std=gnu11 -Wall -Wextra -Werror tests/tidy_windows_test.c -o tidy_windows_test.exe -lole32 -loleaut32 -luuid -loleacc -lgdi32 -static && ./tidy_windows_test.exe windows/eta-player.exe
         timeout-minutes: 3
@@ -87,8 +89,8 @@ jobs:
       ignore: >-
         *.md .github/workflows/[!c]*
         windows/*.c windows/Makefile windows/eta-player.*
-        windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/json.h windows/library.h windows/listening.h windows/modes.h windows/release.h windows/util.h
-        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_device.c tests/test_library.c tests/test_listening.c tests/test_modes.c
+        windows/app.h windows/dates.h windows/draw.h windows/engine.h windows/insights.h windows/json.h windows/library.h windows/listening.h windows/mix.h windows/modes.h windows/release.h windows/suggest_run.h windows/util.h
+        tests/features.sh tests/run.sh tests/player_test.c tests/tidy_windows_test.c tests/lossy_test.c tests/test_device.c tests/test_library.c tests/suggest_windows.sh tests/suggest_windows_test.c tests/test_listening.c tests/test_mix.c tests/test_modes.c
 
   no-mac:   # main requires the status "Mac", which the job macOS, skipped here, would post
     needs: scope

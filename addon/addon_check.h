@@ -52,6 +52,7 @@ static inline int version_cmp(const char *a, const char *b)
 #include <fcntl.h>
 #else
 #include <CommonCrypto/CommonDigest.h>
+#include <mach-o/dyld.h>
 #include <Security/Security.h>
 #endif
 
@@ -227,6 +228,36 @@ static inline const char *addon_check(const char *folder, const char *lib, const
 }
 
 /* ---- which of two: the one in the user's own folder, or the one that came with the player ---- */
+
+/* Where an add-on can be: in the user's folder for add-ons, which updates of the player leave alone, and with the player, whose updates replace it.
+ * Mac: ~/Library/Application Support/ETA/Add-ons/<name>, and Contents/Resources/Add-ons/<name> in the app.
+ * Windows: %LOCALAPPDATA%\ETA\Add-ons\<name>, and Add-ons\<name> beside the program. "": not known. */
+typedef struct { char own[3 * 1024], bundled[3 * 1024]; } addon_folders;
+static inline addon_folders addon_where(const char *name)
+{
+    addon_folders w = { "", "" };
+#ifdef _WIN32
+    char base[3 * LONG_PATH];
+    wchar_t exe[LONG_PATH], *cut;
+    const wchar_t *local = _wgetenv(L"LOCALAPPDATA");
+    DWORD n = GetModuleFileNameW(NULL, exe, LONG_PATH);
+    if (local && snprintf(w.own, sizeof w.own, "%s\\ETA\\Add-ons\\%s", utf8(local, base, sizeof base), name) >= (int)sizeof w.own) w.own[0] = 0;
+    if (n && n < LONG_PATH && (cut = wcsrchr(exe, L'\\'))) {
+        *cut = 0;
+        if (snprintf(w.bundled, sizeof w.bundled, "%s\\Add-ons\\%s", utf8(exe, base, sizeof base), name) >= (int)sizeof w.bundled) w.bundled[0] = 0;
+    }
+#else
+    const char *home = getenv("HOME");
+    char exe[3 * 1024], *cut;
+    uint32_t n = sizeof exe;
+    if (home && snprintf(w.own, sizeof w.own, "%s/Library/Application Support/ETA/Add-ons/%s", home, name) >= (int)sizeof w.own) w.own[0] = 0;
+    if (!_NSGetExecutablePath(exe, &n) && (cut = strrchr(exe, '/'))) {
+        *cut = 0;
+        if (snprintf(w.bundled, sizeof w.bundled, "%s/../Resources/Add-ons/%s", exe, name) >= (int)sizeof w.bundled) w.bundled[0] = 0;
+    }
+#endif
+    return w;
+}
 
 /* The version of an add-on that addon_check took: its file "version", if it is the one that ETA signed. False: it isn't known. */
 static inline bool addon_version(const char *folder, char out[40])

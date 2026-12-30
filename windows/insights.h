@@ -18,9 +18,11 @@ typedef struct {
     share shares[SHARES]; int nshares;
     top_artist artists[TOP_ARTISTS]; int nartists;
 } insights;
+extern insights mix_numbers;   /* the window's: suggest.c */
 
 void insights_make(insights *i, const listening *l, song *const *all, int nall, double now, int first_weekday);   /* first_weekday: 0 Sunday, 1 Monday */
 void insights_free(insights *i);
+int  day_at(double t);                       /* the day's number, local: neighbours differ by one */
 int  insights_gauge(const insights *i);       /* how many of ETA's choices were heard to their end, in percent; -1: too few to say */
 int  shares_of(const char *const *tags, const double *seconds, int n, share out[SHARES]);   /* the five largest, then all others as one. The percentages add up to 100, and none is 0 */
 int  artists_of(const char *artist, const char *title, const map *known, char out[][300], int cap);   /* the artists of a song, each once, the main one first, then its guests. known: the library's, as artist_same has them */

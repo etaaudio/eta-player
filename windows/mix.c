@@ -290,17 +290,29 @@ int shuffle_pick(int n, song *const *all, int nall, const song *after, const map
 const char *const SUGGEST_SAID[] = { "", "Mix needs ETA's add-on to pick songs that go together", "The suggestions add-on isn't signed by ETA", "The suggestions add-on needs an update",
                                      "Your library has no music that can be played now", "No suggestions for this song", "No suggestions right now" };
 
-void suggest_request(FILE *f, const char *library, const char *seed, mood by, int count, int dice, char *const *played, int nplayed, const outcome *heard, int nheard)
+typedef struct { char *b; size_t n, cap; } said;
+static void say(said *t, const char *s)
 {
-    fputs("{\"version\":1,\"library\":", f); jput(f, library); fputs(",\"seed\":", f); jput(f, seed);
-    fprintf(f, ",\"mood\":\"%s\",\"count\":%d,\"seed_rng\":%d,\"played\":[", MOOD_WORDS[by], count, dice);
-    for (int i = 0; i < nplayed; i++) { if (i) putc(',', f); jput(f, played[i]); }
-    fputs("],\"feedback\":[", f);
+    size_t n = strlen(s);
+    if (t->n + n >= t->cap) t->b = room(t->b, t->cap = 2 * (t->n + n) + 1000);
+    memcpy(t->b + t->n, s, n + 1); t->n += n;
+}
+static void say_text(said *t, const char *s) { char *q = jquote(s); say(t, q); free(q); }
+char *suggest_request(const char *library, const char *seed, mood by, int count, int dice, char *const *played, int nplayed, const outcome *heard, int nheard)
+{
+    said t = { 0 };
+    char w[200];
+    say(&t, "{\"version\":1,\"library\":"); say_text(&t, library); say(&t, ",\"seed\":"); say_text(&t, seed);
+    snprintf(w, sizeof w, ",\"mood\":\"%s\",\"count\":%d,\"seed_rng\":%d,\"played\":[", MOOD_WORDS[by], count, dice); say(&t, w);
+    for (int i = 0; i < nplayed; i++) { if (i) say(&t, ","); say_text(&t, played[i]); }
+    say(&t, "],\"feedback\":[");
     for (int i = 0; i < nheard; i++) {
-        fputs(i ? ",{\"path\":" : "{\"path\":", f); jput(f, heard[i].path);
-        if (heard[i].skipped) fprintf(f, ",\"event\":\"skip\",\"played_s\":%.3f}", isfinite(heard[i].played) && heard[i].played > 0 ? heard[i].played : 0); else fputs(",\"event\":\"listen\"}", f);
+        say(&t, i ? ",{\"path\":" : "{\"path\":"); say_text(&t, heard[i].path);
+        snprintf(w, sizeof w, ",\"event\":\"skip\",\"played_s\":%.3f}", isfinite(heard[i].played) && heard[i].played > 0 ? heard[i].played : 0);
+        say(&t, heard[i].skipped ? w : ",\"event\":\"listen\"}");
     }
-    fputs("]}", f);
+    say(&t, "]}");
+    return t.b;
 }
 static bool whole_path(const char *p) { return *p == '/' || (isalpha((unsigned char)*p) && p[1] == ':' && p[2] == '\\') || (p[0] == '\\' && p[1] == '\\'); }
 suggest_says suggest_answer(const char *json, long code, const char *seed, char *const *played, int nplayed, int most, char ***paths, unsigned **why, int *n)

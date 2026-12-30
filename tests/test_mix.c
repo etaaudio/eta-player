@@ -144,11 +144,9 @@ static void test_shuffle(void)
 
 static void test_addon(void)
 {
-    char *text; size_t len, n = 0; (void)n;
     char *played[] = { "D:\\m\\0.flac", "D:\\m\\2.flac" };
     outcome heard[] = { { "D:\\m\\0.flac", true, 3 }, { "D:\\m\\2.flac", false, 0 } };
-    FILE *f = open_memstream(&text, &len);
-    suggest_request(f, "C:\\l.json", "D:\\m\\\"1\".flac", CALM, 3, 11, played, 2, heard, 2); fclose(f);
+    char *text = suggest_request("C:\\l.json", "D:\\m\\\"1\".flac", CALM, 3, 11, played, 2, heard, 2);
     assert(!strcmp(text, "{\"version\":1,\"library\":\"C:\\\\l.json\",\"seed\":\"D:\\\\m\\\\\\\"1\\\".flac\",\"mood\":\"calm\",\"count\":3,\"seed_rng\":11,\"played\":[\"D:\\\\m\\\\0.flac\",\"D:\\\\m\\\\2.flac\"],"
                          "\"feedback\":[{\"path\":\"D:\\\\m\\\\0.flac\",\"event\":\"skip\",\"played_s\":3.000},{\"path\":\"D:\\\\m\\\\2.flac\",\"event\":\"listen\"}]}")); free(text);
     char **p; unsigned *why; int k;
@@ -176,7 +174,7 @@ static void heard(const char *title, const char *artist, const char *album, int 
     if (L.n == cap) L.plays = realloc(L.plays, (size_t)(cap = L.cap = cap ? 2 * cap : 64) * sizeof *L.plays);
     L.plays[L.n++] = (play){ listening_key("", title, artist, album), strdup(title), strdup(artist), strdup(album), now_ - days * 86400.0 - 3600, seconds };
 }
-static void ends(int n, int skipped, int days) { L.choices = realloc(L.choices, (size_t)(L.nchoices + n + skipped) * sizeof *L.choices); for (int i = 0; i < n + skipped; i++) L.choices[L.nchoices++] = (choice){ strdup("/x"), i >= n, now_ - days * 86400.0, 0 }; L.choices_cap = L.nchoices; }
+static void ends(int n, int skipped, int days) { L.choices = realloc(L.choices, (size_t)(L.nchoices + n + skipped) * sizeof *L.choices); for (int i = 0; i < n + skipped; i++) L.choices[L.nchoices++] = (log_choice){ strdup("/x"), i >= n, now_ - days * 86400.0, 0 }; L.choices_cap = L.nchoices; }
 static insights all_of_it(song **s, int n) { insights i; insights_make(&i, &L, s, n, now_, 1); L.file = strdup(""); listening_close(&L); return i; }
 static const char *shares(const char *const *tags, const double *seconds, int n)
 {

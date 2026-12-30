@@ -72,7 +72,7 @@ double taste_weight(const outcome *heard, int nheard, song *const *all, int nall
 
 typedef enum { SUGGEST_OK, SUGGEST_MISSING, SUGGEST_UNSIGNED, SUGGEST_VERSION, SUGGEST_LIBRARY, SUGGEST_NOTHING, SUGGEST_FAILED } suggest_says;
 extern const char *const SUGGEST_SAID[];
-void suggest_request(FILE *f, const char *library, const char *seed, mood by, int count, int dice, char *const *played, int nplayed, const outcome *heard, int nheard);
+char *suggest_request(const char *library, const char *seed, mood by, int count, int dice, char *const *played, int nplayed, const outcome *heard, int nheard);   /* to free */
 /* The songs of an answer, each once, without the seed and those that were played. code: how the process ended. paths: to free, each and all. */
 suggest_says suggest_answer(const char *json, long code, const char *seed, char *const *played, int nplayed, int most, char ***paths, unsigned **why, int *n);
 #endif

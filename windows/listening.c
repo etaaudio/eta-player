@@ -67,7 +67,7 @@ char *listening_key(const char *path, const char *title, const char *artist, con
 }
 
 static void drop(play *p) { free(p->key); free(p->title); free(p->artist); free(p->album); memset(p, 0, sizeof *p); }
-static void drop_choice(choice *c) { free(c->path); }
+static void drop_choice(log_choice *c) { free(c->path); }
 typedef struct { int plays; double last; } times;
 static void count(listening *l, const play *p)
 {
@@ -75,7 +75,7 @@ static void count(listening *l, const play *p)
     if (!*t && !(*t = calloc(1, sizeof **t))) abort();
     (*t)->plays++; (*t)->last = p->start;
 }
-static void add_choice(listening *l, choice c)   /* takes it over */
+static void add_choice(listening *l, log_choice c)   /* takes it over */
 {
     if (l->nchoices == l->choices_cap && !(l->choices = realloc(l->choices, (size_t)(l->choices_cap = l->choices_cap ? 2 * l->choices_cap : 64) * sizeof *l->choices))) abort();
     l->choices[l->nchoices++] = c;
@@ -130,7 +130,7 @@ static void read_line(listening *l, const char *j)
 {
     if (jfind(j, "choice")) {
         char *what = jtext(j, "choice"), *when = jtext(j, "time");
-        choice c = { jtext(j, "path"), what && !strcmp(what, "skipped"), 0, jnum_or(j, "seconds", 0) };
+        log_choice c = { jtext(j, "path"), what && !strcmp(what, "skipped"), 0, jnum_or(j, "seconds", 0) };
         if (j[strlen(j) - 1] == '}' && c.path && time_of(when, &c.time) && what && (c.skipped || !strcmp(what, "heard"))) add_choice(l, c); else drop_choice(&c);
         free(what); free(when);
         return;
@@ -207,7 +207,7 @@ void listening_hear(listening *l, const song *s, double at, double of, double ti
 void listening_chose(listening *l, const song *s, const char *mood, bool skipped, double seconds, double time)
 {
     if (l->paused) return;
-    add_choice(l, (choice){ copy(s->path), skipped, floor(time), skipped ? seconds : 0 });
+    add_choice(l, (log_choice){ copy(s->path), skipped, floor(time), skipped ? seconds : 0 });
     l->changes++;
     FILE *f = file_open(l->file, APPEND);
     if (!f) return;
@@ -223,7 +223,7 @@ void listening_copy(listening *to, const listening *from)
 {
     memset(to, 0, sizeof *to);
     for (int i = 0; i < from->n; i++) { const play *p = &from->plays[i]; add(to, (play){ copy(p->key), copy(p->title), copy(p->artist), copy(p->album), p->start, p->seconds }); }
-    for (int i = 0; i < from->nchoices; i++) { choice c = from->choices[i]; c.path = copy(c.path); add_choice(to, c); }
+    for (int i = 0; i < from->nchoices; i++) { log_choice c = from->choices[i]; c.path = copy(c.path); add_choice(to, c); }
 }
 void listening_rest(listening *l) { save(l); l->now.seen = -1; }
 void listening_pause(listening *l, bool on) { listening_rest(l); l->paused = on; }
