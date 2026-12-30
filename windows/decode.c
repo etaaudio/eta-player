@@ -7,6 +7,7 @@
  * ALAC comes out bit-exact (16- and 24-bit samples survive float); MP3, AAC and WMA are lossy, and the
  * window says so. ponytail: skipping ahead faster than the decoder (about 1 s a track) skips a track. */
 #include "app.h"
+#include <shlwapi.h>
 #include "modes.h"
 #include "lossy.h"
 #include <mfapi.h>
@@ -18,7 +19,7 @@
 static CRITICAL_SECTION dec_mu, dec_one;   /* dec_one: one decode at a time, none twice */
 static HANDLE dec_wake;
 static volatile LONG dec_gen;   /* moves on when the wanted tracks change: a decode for the old ones stops */
-static wchar_t *dec_want[8];   /* the sources to keep decoded (copies: the playlist may change meanwhile) */
+static wchar_t *dec_want[8];   /* the sources to keep decoded (copies: the list may change meanwhile) */
 static int dec_nwant;
 
 static bool one_of(const char *path, const char *const *exts, size_t n)
@@ -211,9 +212,18 @@ static volatile LONG first_gen;   /* moves on when another song is to play first
 static DWORD WINAPI play_thread(void *arg)
 {
     play_job *j = arg;
+    if (GetFileAttributesW(j->first) == INVALID_FILE_ATTRIBUTES) {   /* eta-send would pass over it and say nothing */
+        wchar_t root[LONG_PATH];
+        lstrcpynW(root, j->first, LONG_PATH);
+        bool away = !PathStripToRootW(root) || (PathAddBackslashW(root), GetFileAttributesW(root) == INVALID_FILE_ATTRIBUTES);
+        PostMessageW(win, WM_APP_GONE, (WPARAM)j->turn, away ? DRIVE_AWAY : FILE_GONE);
+        turn_done(j->turn);
+        free(j->first); free(j->cmd); free(j);
+        return 0;
+    }
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ensure_decoded(j->first, &first_gen, j->at);
-    if (j->from > 0) {   /* the file as it is now: the playlist may not know its length yet, or an old one */
+    if (j->from > 0) {   /* the file as it is now: the list may not know its length yet, or an old one */
         char u[3 * LONG_PATH];
         song *s = read_song(utf8(j->first, u, sizeof u), 0);
         j->from = place_start(j->from, s->seconds);
@@ -226,14 +236,14 @@ static DWORD WINAPI play_thread(void *arg)
 }
 
 /* `play files` with these, starting with number `start`, `from` seconds into it. */
-void play_files(const char *const *paths, int n, int start, double from)
+LONG play_files(const char *const *paths, int n, int start, double from)
 {
     size_t cap = 32, at;
     wchar_t w[LONG_PATH], q[LONG_PATH + 24];
     for (int i = 0; i < n; i++) cap += strlen(paths[i]) + 3 * MAX_PATH;
     char *c = malloc(cap);
     play_job *j = calloc(1, sizeof *j);
-    if (!c || !j) { free(c); free(j); return; }
+    if (!c || !j) { free(c); free(j); return 0; }
     at = (size_t)snprintf(c, cap, "play files %d", start);
     for (int i = 0; i < n; i++) {
         c[at++] = '\t';
@@ -249,8 +259,10 @@ void play_files(const char *const *paths, int n, int start, double from)
     last = this;
     j->at = first_gen;
     j->turn = turn_take();
+    LONG turn = j->turn;
     HANDLE t = j->first ? CreateThread(NULL, 0, play_thread, j, 0, NULL) : NULL;
-    if (t) CloseHandle(t); else { turn_done(j->turn); free(j->first); free(j); free(c); }
+    if (t) CloseHandle(t); else { turn_done(turn); free(j->first); free(j); free(c); }
+    return turn;
 }
 
 void decode_start(void)

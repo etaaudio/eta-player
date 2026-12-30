@@ -3,13 +3,10 @@ import AppKit
 import SwiftUI
 
 extension Player {
-    /// The songs that follow the one that plays, in the order they will: the rest of the queue etad has, then the playlist below it, as goOn(after:) has it.
+    /// The songs that follow the one that plays, in the order they will.
     func upNext(_ most: Int) -> [Track] {
-        guard let now = starting ?? playing else { return [] }
-        let queued = starting == nil ? Array(queue.drop { $0.id != now.id }.dropFirst()) : []   // until a song has started, the queue is the old one
-        let end = (queued.last ?? now).id
-        let below = tracks.firstIndex { $0.id == end }.map { tracks[($0 + 1)...] } ?? []
-        return Array((queued + below).filter(\.playable).prefix(most))
+        guard let now = starting ?? playing, now.station == nil else { return [] }
+        return Array(list.next.map(\.track).filter(\.playable).prefix(most))
     }
 }
 
@@ -133,15 +130,15 @@ struct MenuBarPanel: View {
     @AppStorage("albumArt") private var art = true
 
     var body: some View {
-        let t = p.starting ?? p.shown, next = p.upNext(3), plays = p.player != nil && !p.paused
+        let t = p.starting ?? p.shown, next = p.upNext(3), plays = p.plays
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 if art { CoverView(url: t?.url, side: 56) }
                 names(t?.title ?? p.player?["track"] as? String ?? "Not Playing", t?.artist ?? "").font(.body)
                 HStack(spacing: 14) {
-                    Button { p.message = nil; p.playPause(selected: nil) } label: {   // the last error is over
+                    Button { p.message = nil; p.playPause() } label: {   // the last error is over
                         Label(plays ? "Pause" : "Play", systemImage: plays ? "pause.fill" : "play.fill").font(.system(size: 24)).frame(width: 26, height: 30).contentShape(Rectangle())
-                    }.help("Play or pause").disabled(!p.busy && t == nil && p.tracks.isEmpty)
+                    }.help("Play or pause").disabled(!p.busy && t == nil && p.list.rows.isEmpty)
                     Button { p.stop() } label: { Label("Stop", systemImage: "stop.fill").font(.system(size: 18)).frame(width: 22, height: 30).contentShape(Rectangle()) }
                         .help(p.here.map { "Stop and release \($0.name)" } ?? "Stop").disabled(!p.busy)
                 }.labelStyle(.iconOnly).buttonStyle(.plain)

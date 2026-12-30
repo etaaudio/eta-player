@@ -48,8 +48,157 @@ static uint32_t best(uint32_t song, const uint32_t *has, bool deep, bool from_lo
     return 0;
 }
 
+/* The ETA Filter add-on, through the converter */
+static double *filtered(eta_phys p, uint32_t rate, const double *x, uint32_t n, bool on)   /* x through the converter at its own rate, into 24 bits */
+{
+    conv c;
+    uint8_t o[CONV_PIECE * 6];
+    double *y = malloc(n * sizeof *y);
+    uint32_t b = frame_bytes(p) / 2;
+    assert(conv_open(&c, p, rate, ETA_PHYS_S24_3, rate));
+    c.filter.on = on;
+    for (uint32_t at = 0; at < n; at += CONV_PIECE) {
+        uint32_t m = n - at < CONV_PIECE ? n - at : CONV_PIECE;
+        for (uint32_t i = 0; i < 2 * m; i++) {
+            if (p == ETA_PHYS_S24_4) { put(c.raw + 4 * i, ETA_PHYS_S24_3, x[at + i / 2]); c.raw[4 * i + 3] = c.raw[4 * i + 2] & 0x80 ? 255 : 0; }
+            else put(c.raw + b * i, p, x[at + i / 2]);
+        }
+        conv_run(&c, c.raw, conv_need(&c, m), o, m, 1);
+        for (uint32_t i = 0; i < m; i++) { y[at + i] = value(o + 6 * i, ETA_PHYS_S24_3); assert(on == false || fabs(y[at + i] - value(o + 6 * i + 3, ETA_PHYS_S24_3)) < 5e-7); }   /* both sides, but for the dither */
+    }
+    conv_close(&c);
+    return y;
+}
+/* The ETA Filter add-on, through the loader (windows/eta_filter_load.h). The processing is in the private add-on, and so are the tests of it.
+ * Here: without the add-on nothing of the filter runs; one that isn't right isn't loaded; and with one that is, the filter runs, is switched without clicks, and never clips.
+ * tests/eta_filter.sh gives ETA_FILTER_TEST_ADDON: a folder with an add-on, ETA_FILTER_TEST_SIGNER: the SHA-256 fingerprint (hex) of the certificate to trust, else ETA's,
+ * and ETA_FILTER_TEST_BAD: what the loader has to say to it, if it must not be loaded. ETA_FILTER_TEST_FROM: only which one of the players' own two folders
+ * is taken: a part of the path of the library that has to be loaded, or empty: none. */
+static void versions_test(void)
+{
+    static const char *const UP[] = { "0.0.9", "0.1.0-1", "0.1.0-alpha", "0.1.0-beta", "0.1.0-beta.1", "0.1.0-beta.2", "0.1.0-beta.10", "0.1.0-rc.1", "0.1.0", "0.1.1", "0.2.0-beta.1", "0.10.0", "1.0.0" };
+    static const char *const NOT[] = { "", "1", "1.2", "1.2.", "1.2.3.4", "v1.2.3", "1.2.3-", "1.2.3-a.", "1.2.3-a b", "1.2.3-a-b", "1.2.3 ", "1.2.x", "beta" };
+    for (int i = 0; i < (int)(sizeof UP / sizeof *UP); i++) {
+        assert(version_ok(UP[i]));
+        for (int k = 0; k < (int)(sizeof UP / sizeof *UP); k++) { int c = version_cmp(UP[i], UP[k]); assert(i < k ? c < 0 : i > k ? c > 0 : !c); }
+    }
+    for (size_t i = 0; i < sizeof NOT / sizeof *NOT; i++) assert(!version_ok(NOT[i]));
+    assert(!version_cmp("0.01.0", "0.1.0"));
+    puts("ok   add-ons: which version is the older one");
+}
+#if defined _WIN32 || defined __APPLE__
+static addon_signer signer(const char *hex)
+{
+    addon_signer by = { { 0 }, NULL };
+    for (int i = 0; hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
+    return by;
+}
+static int which_test(const char *from, const char *want)
+{
+    addon_signer by = signer(getenv("ETA_FILTER_TEST_SIGNER"));
+    char at[3 * 1024] = "none";
+    const char *bad = eta_filter_load(NULL, &by);
+    if (!bad) {
+#ifdef _WIN32
+        wchar_t w[1024];
+        assert(GetModuleFileNameW(FILTER_LIB.lib, w, 1024));
+        utf8(w, at, sizeof at);
+#else
+        Dl_info i;
+        void *f;
+        memcpy(&f, &FILTER_LIB.api, sizeof f);
+        assert(dladdr(f, &i));
+        snprintf(at, sizeof at, "%s", i.dli_fname);
+#endif
+    }
+    printf("loaded: %s. %s\n", at, bad ? bad : "");
+    return !(*from ? !bad && strstr(at, from) : bad && want && strstr(bad, want) && !eta_filter_installed());
+}
+#endif
+static void eta_filter_loaded_test(void);
+static void eta_filter_test(void)
+{
+    const double most = 8388607 / 8388608.0;
+    enum { N = 44100 };
+    static double noise[N];
+    uint32_t r = 1, other = 0;
+    for (int i = 0; i < N; i++) noise[i] = (double)((int32_t)((r = r * 1664525 + 1013904223) >> 8) - 8388608) / 8388608;
+
+    /* a lossy song at its own rate gets dither, a lossless one stays as it was */
+    double *y = filtered(ETA_PHYS_S24_3, N, noise, N, false);
+    for (int i = 0; i < N; i++) assert(y[i] == noise[i]);
+    free(y);
+    y = filtered(ETA_PHYS_S24_4, N, noise, N, false);
+    for (int i = 0; i < N; i++) { if (i && noise[i] < most) assert(fabs(y[i] - noise[i]) < 1.5 / 8388608); other += y[i] != noise[i]; }
+    assert(other > N / 10);
+    free(y);
+    puts("ok   lossy songs at their own rate get dither; lossless ones stay as they were");
+
+    assert(!filter_runs(FILTER_AUTO, true, true) && !filter_runs(FILTER_ON, false, true));
+    y = filtered(ETA_PHYS_S24_3, N, noise, N, true);
+    for (int i = 0; i < N; i++) assert(y[i] == noise[i]);   /* asked for, but not installed: as it was */
+    free(y);
+    puts("ok   ETA Filter: not installed, nothing of it runs and the sound stays as it was");
+
+    const char *dir = getenv("ETA_FILTER_TEST_ADDON"), *hex = getenv("ETA_FILTER_TEST_SIGNER"), *want = getenv("ETA_FILTER_TEST_BAD");
+    if (!dir) return;
+#if defined _WIN32 || defined __APPLE__
+    addon_signer by = signer(hex);
+    const char *bad = eta_filter_load(dir, hex ? &by : NULL);
+    if (bad) printf("     %s: %s\n", dir, bad);
+    fflush(stdout);   /* an assertion that fails would lose it on Windows */
+    assert(want ? bad && strstr(bad, want) && !eta_filter_installed() && !filter_runs(FILTER_ON, true, true) : !bad && eta_filter_installed());
+    if (!bad) eta_filter_loaded_test();
+#else
+    (void)hex; (void)want; (void)eta_filter_loaded_test;   /* no add-ons here */
+#endif
+}
+static void eta_filter_loaded_test(void)
+{
+    assert(filter_runs(FILTER_AUTO, true, true) && !filter_runs(FILTER_AUTO, true, false) && !filter_runs(FILTER_AUTO, false, true));
+    assert(filter_runs(FILTER_ON, false, false) && !filter_runs(FILTER_OFF, true, true));
+    puts("ok   ETA Filter: automatic for lossy songs while Dither is Automatic, and the user's switch counts for all");
+    const double most = 8388607 / 8388608.0;
+    static const uint32_t RATES[] = { 44100, 48000, 96000, 192000, 384000 };
+    for (size_t k = 0; k < sizeof RATES / sizeof *RATES; k++) {
+        uint32_t rate = RATES[k], n = 2 * rate;
+        double *x = malloc(n * sizeof *x), top = 0, low = 0;
+        for (uint32_t t = 0; t < n; t++) x[t] = most * sin(2 * PI * 30 * t / rate);
+        double *y = filtered(ETA_PHYS_S24_3, rate, x, n, true);
+        for (uint32_t t = rate / 2; t < n; t++) top = fmax(top, fabs(y[t]));
+        free(y);
+        for (uint32_t t = 0; t < n; t++) x[t] = (t / (rate / 60) % 2 ? most : -most);   /* a square wave: steep edges */
+        y = filtered(ETA_PHYS_S24_3, rate, x, n, true);
+        for (uint32_t t = 0; t < n; t++) low = fmax(low, fabs(y[t]));
+        free(y); free(x);
+        printf("     ETA Filter, %6u Hz: full-scale 30 Hz peaks at %.2f dB, a full-scale square wave at %.2f dB\n", rate, db(top), db(low));
+        assert(top < most && low < most && top > 0.5);
+    }
+    puts("ok   ETA Filter: loaded from the add-on, and full-scale sound doesn't clip");
+
+    conv c;
+    uint8_t o[CONV_PIECE * 6];
+    assert(conv_open(&c, ETA_PHYS_S24_3, 48000, ETA_PHYS_S24_3, 48000));
+    double was = 0, jump = 0, top = 0, top_on = 0;
+    for (int turn = 0; turn < 30; turn++) {
+        c.filter.on = turn >= 5 && turn < 15;
+        for (uint32_t i = 0; i < CONV_PIECE; i++) { double v = 0.5 * sin(2 * PI * 30 * (turn * CONV_PIECE + i) / 48000.0); put(c.raw + 6 * i, ETA_PHYS_S24_3, v); put(c.raw + 6 * i + 3, ETA_PHYS_S24_3, v); }
+        conv_run(&c, c.raw, conv_need(&c, CONV_PIECE), o, CONV_PIECE, 1);
+        for (uint32_t i = 0; i < CONV_PIECE; i++) { double now = value(o + 6 * i, ETA_PHYS_S24_3); if (turn || i) jump = fmax(jump, fabs(now - was)); was = now; top = fmax(top, fabs(now)); if (turn >= 8 && turn < 15) top_on = fmax(top_on, fabs(now)); }
+    }
+    conv_close(&c);
+    printf("     ETA Filter: largest step %.4f, peak %.3f, peak while on %.3f\n", jump, top, top_on);
+    assert(jump < 0.01 && top_on > 0.2 && top_on < 0.45);   /* quieter, which makes room for the bass */
+    puts("ok   ETA Filter: no click when it is switched, and off again every sample as it was");
+}
+
 int main(void)
 {
+#if defined _WIN32 || defined __APPLE__
+    if (getenv("ETA_FILTER_TEST_FROM")) return which_test(getenv("ETA_FILTER_TEST_FROM"), getenv("ETA_FILTER_TEST_BAD"));
+#endif
+    versions_test();
+    eta_filter_test();
     eta_phys q;
     const uint32_t both[] = { 44100, 48000, 0 }, usb[] = { 44100, 48000, 88200, 96000, 0 }, tv[] = { 48000, 96000, 192000, 0 }, old[] = { 8000, 0 };
     assert(best(96000, both, true, false, &q) == 48000 && q == ETA_PHYS_S24_3 && best(96000, both, false, false, &q) == 48000 && q == ETA_PHYS_S16);

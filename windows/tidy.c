@@ -425,7 +425,7 @@ static void new_cover(const char *in)   /* the library and the player show it, t
     for (char *c = f; *c; c++) if (*c == '/') *c = '\\';
     moved_last = false;
     cover_changed(f, lib ? lib->s : NULL); library_cover(f);
-    if (now_row >= 0 && now_row < ntracks && in_album_folder(tracks[now_row]->path, f)) keys_again();
+    if (now_song && in_album_folder(now_song->path, f)) keys_again();
     for (int i = 0; i < narts; i++) if (!strcmp(arts[i].folder, in)) arts[i].seen = UNSEEN;
     redraw();
 }
@@ -507,7 +507,7 @@ static void list_in(const wchar_t *dir, bool folders, path_list *to)   /* what i
     FindClose(h);
     if (to->n > from) qsort(to->p + from, (size_t)(to->n - from), sizeof *to->p, by_path);
 }
-static void list_free(path_list *l) { for (int i = 0; i < l->n; i++) free(l->p[i]); free(l->p); }
+static void paths_free(path_list *l) { for (int i = 0; i < l->n; i++) free(l->p[i]); free(l->p); }
 static void cut_wide(const char *s, wchar_t *out, int cap) { wchar_t w[LONG_PATH]; lstrcpynW(out, wide(s, w, N(w)), cap); }
 static void CALLBACK read_inside(PTP_CALLBACK_INSTANCE pool, void *p)
 {
@@ -545,7 +545,7 @@ static void CALLBACK read_inside(PTP_CALLBACK_INSTANCE pool, void *p)
     if (names.other[0]) cut_wide(names.other, in->others[in->nothers++], N(in->others[0]));
     in->guessed = names.guessed;
     for (int i = 0; i < in->n; i++) { free(paths[i]); free(by[i]); }
-    list_free(&files); list_free(&folders);
+    paths_free(&files); paths_free(&folders);
     snprintf(turn, sizeof turn, "%ld", s->turn);
     answer *a = answer_new((char *[]){ (char *)"inside", turn }, 2);
     if (a) { a->own = true; a->inside = in; answer_post(s->to, a); } else free(in);

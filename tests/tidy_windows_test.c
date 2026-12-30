@@ -72,7 +72,7 @@ static bool see(const wchar_t *in, const wchar_t *name, thing *t)
         IAccessible_get_accName(t->a, t->c, &s);
         lstrcpynW(t->name, s ? s : L"", 200);
         SysFreeString(s);
-        if (t->name[0] && !wcsncmp(t->name, name, wcslen(name))) return true;
+        if (t->name[0] && (*name == '=' ? !wcscmp(t->name, name + 1) : !wcsncmp(t->name, name, wcslen(name)))) return true;   /* "=Mix": all of the name, as others begin so */
     }
     IAccessible_Release(t->a);
     return false;
@@ -300,23 +300,23 @@ static bool chosen(const wchar_t *name)
     IAccessible_Release(t.a);
     return v.lVal & STATE_SYSTEM_CHECKED;
 }
-static void orders(void)   /* in the bar over an open album and the playlist too, where a click on one leads to the covers. Only the covers have the slab */
+static void orders(void)   /* in the bar over an open album and Mix too, where a click on one leads to the covers. Only the covers have the slab */
 {
     KEY(VK_RETURN);
     check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "an open album has the orders over it");
     press(MAIN, L"Sort by Genre");
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on one leads from there to the covers in that order");
-    press(MAIN, L"Playlist");
-    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "so has the playlist");
+    press(MAIN, L"=Mix");
+    check(UNTIL(!there(MAIN, SLAB)) && UNTIL(there(MAIN, L"Sort by Genre")), "so has Mix");
     press(MAIN, L"Sort by Genre");
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Genre"), "a click on the order that is chosen already leads to the covers too");
     press(MAIN, L"Sort by Tempo"); UNTIL(chosen(L"Sort by Tempo"));
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    press(MAIN, L"=Mix"); UNTIL(!there(MAIN, SLAB));
     press(MAIN, L"Sort by Tempo");
-    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Tempo"), "from the playlist Tempo stays Tempo");
+    check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Tempo"), "from Mix Tempo stays Tempo");
     press(MAIN, L"Sort by Tempo");
     check(UNTIL(chosen(L"Sort by Key")), "and over the covers another click on it changes it to Key");
-    press(MAIN, L"Playlist"); UNTIL(!there(MAIN, SLAB));
+    press(MAIN, L"=Mix"); UNTIL(!there(MAIN, SLAB));
     place(L"Sort by Color", WM_LBUTTONDOWN, 0.5); place(L"Sort by Color", WM_MOUSEMOVE, 1.5); place(L"Sort by Artist", WM_MOUSEMOVE, 0.5); place(L"Sort by Artist", WM_LBUTTONUP, 0.5);
     check(UNTIL(there(MAIN, SLAB)) && chosen(L"Sort by Artist"), "so does the switch, drawn to another order with the mouse");
     press(MAIN, L"Sort by Color"); UNTIL(chosen(L"Sort by Color"));

@@ -1,5 +1,6 @@
 /* Songs, albums, search and order: see library.h. SPDX-License-Identifier: MIT */
 #include "library.h"
+#include "json.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -285,6 +286,55 @@ bool keep_save(const keep *k, FILE *f)
         fprintf(f, "L\t%.*s\t%s\t%g\t%g\t%d\t%s\n", (int)(nl - k->looks.k[i]), k->looks.k[i], nl + 1, l->l.hue, l->l.light, l->l.known, hex);
     }
     fprintf(f, "end\n");
+    return !ferror(f);
+}
+
+/* A list for each field: one value for each song, or for each cover. */
+static void list_open(FILE *f, const char *name) { fprintf(f, "%s\"%s\":[", strcmp(name, "folders") ? "," : "{", name); }
+static void base64(FILE *f, const uint8_t *b, int n)   /* n: a multiple of 3 */
+{
+    static const char C64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (; n > 0; n -= 3, b += 3) { putc(C64[b[0] >> 2], f); putc(C64[(b[0] & 3) << 4 | b[1] >> 4], f); putc(C64[(b[1] & 15) << 2 | b[2] >> 6], f); putc(C64[b[2] & 63], f); }
+}
+_Static_assert(THUMB % 3 == 0, "base64 without padding");
+bool keep_json(const keep *k, FILE *f)
+{
+    enum { TEXTS = 6 };
+    static const char *const NAMES[TEXTS] = { "path", "title", "artist", "album", "albumArtist", "genre" };
+    map named = { 0 };   /* the albums' names as the tags have them: a cover's key has them without accents */
+    char id[2300];
+    const char *comma = "";
+    #define EACH_SONG for (size_t i = (comma = "", 0); i < k->songs.cap; i++) if (k->songs.k[i] && (s = k->songs.v[i]))
+    #define EACH_LOOK for (size_t i = (comma = "", 0); i < k->looks.cap; i++) if (k->looks.k[i] && (l = k->looks.v[i]))
+    const song *s;
+    const sight *l;
+    list_open(f, "folders");
+    for (int i = 0; i < k->nfolders; i++) { if (i) putc(',', f); jput(f, k->folders[i]); }
+    for (int t = 0; t < TEXTS; t++) {
+        putc(']', f); list_open(f, NAMES[t]);
+        EACH_SONG { fputs(comma, f); comma = ","; jput(f, (const char *const[TEXTS]){ s->path, s->title, s->artist, s->album, s->album_artist, s->genre }[t]); }
+    }
+    putc(']', f); list_open(f, "seconds");
+    EACH_SONG { fprintf(f, "%s%.3f", comma, isfinite(s->seconds) ? s->seconds : 0); comma = ","; }
+    putc(']', f); list_open(f, "bpm");
+    EACH_SONG { if (isfinite(s->bpm) && s->bpm > 0) fprintf(f, "%s%g", comma, s->bpm); else fprintf(f, "%snull", comma); comma = ","; album_id(s, id, sizeof id); *map_at(&named, id, true) = s->album; }
+    putc(']', f); list_open(f, "lookID");
+    EACH_LOOK {
+        void **name = map_at(&named, k->looks.k[i], false);
+        const char *nl = strchr(k->looks.k[i], '\n');
+        if (name) snprintf(id, sizeof id, "%.*s%s", (int)(nl + 1 - k->looks.k[i]), k->looks.k[i], (const char *)*name);
+        fputs(comma, f); comma = ","; jput(f, name ? id : k->looks.k[i]);
+    }
+    putc(']', f); list_open(f, "hue");
+    EACH_LOOK { if (l->l.known && l->l.hue >= 0) fprintf(f, "%s%g", comma, l->l.hue); else fprintf(f, "%snull", comma); comma = ","; }
+    putc(']', f); list_open(f, "light");
+    EACH_LOOK { fprintf(f, "%s%g", comma, l->l.known ? l->l.light : -1); comma = ","; }   /* -1: no cover */
+    putc(']', f); list_open(f, "small");
+    EACH_LOOK { fputs(comma, f); comma = ","; if (!l->has) { fputs("null", f); continue; } putc('"', f); base64(f, l->small, THUMB); putc('"', f); }
+    fputs("]}\n", f);
+    #undef EACH_SONG
+    #undef EACH_LOOK
+    map_free(&named);
     return !ferror(f);
 }
 static int cut_line(char *l, char **v, int most)
@@ -994,6 +1044,36 @@ shelf *shelf_make(const keep *k, bool editions, bool (*away)(const song *, void 
     free(root); free(head); free(c); free(p); free(inside); free(l); free(h->a);
     h->a = a; h->n = count;
     return h;
+}
+
+static bool same_words(const char *a, const char *b)
+{
+    char x[1100], y[1100], cut[1000];
+    snprintf(cut, sizeof cut, "%s", a); plain_text(cut, x, sizeof x);
+    snprintf(cut, sizeof cut, "%s", b); plain_text(cut, y, sizeof y);
+    return !strcmp(x, y);
+}
+/* How well one of an album's songs stands for t: 0 not at all, 4 a copy with its number too: there is an "Intro" on each disc. */
+static int stands_for(const song *o, const song *t)
+{
+    if (fabs(o->seconds - t->seconds) > 2 || !same_words(o->title, t->title)) return 0;
+    if (!same_words(o->artist, t->artist)) return t->artist[0] ? 0 : 1;
+    return !same_format(o, t) ? 2 : disc_of(o) != disc_of(t) || o->track != t->track ? 3 : 4;
+}
+int shelf_song(const shelf *s, const song *t, int *at)
+{
+    char id[2300];
+    int in = -1, best = 0;
+    for (int i = 0; i < s->n; i++) for (int j = 0; j < s->a[i].n; j++) if (!strcmp(s->a[i].songs[j]->path, t->path)) { *at = j; return i; }
+    album_id(t, id, sizeof id);
+    int home = shelf_find(s, id);
+    /* The loose songs of a folder have one ID, but each can stand behind an album of its own (find_homes): then those too, for a song that this one is no better than. */
+    for (int all = 0; all < 2 && !best && (!all || eta_loose(t->path)); all++) for (int i = all ? 0 : home; i >= 0 && i < (all ? s->n : home + 1); i++) for (int j = 0; j < s->a[i].n; j++) {
+        const song *o = s->a[i].songs[j];
+        int k = !all || eta_sound_worth(o->f) >= eta_sound_worth(t->f) ? stands_for(o, t) : 0;
+        if (k > best) { best = k; in = i; *at = j; }
+    }
+    return in;
 }
 
 /* ---- order ---- */

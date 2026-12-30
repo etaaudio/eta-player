@@ -815,6 +815,20 @@ void draw_picture(view *v, picture *p, box to, float alpha)
     ID2D1RenderTarget_DrawBitmap(v->t, b, &d, alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &s);
 }
 
+void draw_round(view *v, picture *p, float x, float y, float r)
+{
+    ID2D1Bitmap *b = bitmap(v, p);
+    ID2D1BitmapBrush *with_ = NULL;
+    float side = (float)(p->w < p->h ? p->w : p->h), k = 2 * r / side;
+    if (!b) return;
+    D2D1_BITMAP_BRUSH_PROPERTIES how = { D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+    D2D1_BRUSH_PROPERTIES is = { 1, { { { k, 0, 0, k, x - k * (float)p->w / 2, y - k * (float)p->h / 2 } } } };
+    if (FAILED(v->t->lpVtbl->CreateBitmapBrush(v->t, b, &how, &is, &with_))) return;
+    D2D1_ELLIPSE e = { { x, y }, r, r };
+    ID2D1RenderTarget_FillEllipse(v->t, &e, (ID2D1Brush *)with_);
+    ID2D1BitmapBrush_Release(with_);
+}
+
 /* ---- leaning pictures ---- */
 
 static float lean_height(lean l, float x) { return l.right - l.left < 0.01f ? l.hl : l.hl + (l.hr - l.hl) * (x - l.left) / (l.right - l.left); }

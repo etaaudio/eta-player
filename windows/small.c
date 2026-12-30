@@ -25,7 +25,7 @@ static void keys(view *v, float x, float y, float size, float gap)   /* around x
 static void paint(void)
 {
     view *v = &S;
-    const song *s = now_row >= 0 ? tracks[now_row] : NULL;
+    const song *s = now_song;
     if (!view_begin(v, wash())) return;
     float side = v->w;
     bool was = dark, seen = over || v->ring;
@@ -76,9 +76,9 @@ void small_press(int id)
         break;
     }
     case S_CLOSE: case S_BACK: PostMessageW(small_win, WM_CLOSE, 0, 0); break;
-    case S_PREV: run("play prev"); break;
+    case S_PREV: play_prev(); break;
     case S_PLAY: play_pause(); break;
-    case S_NEXT: run("play next"); break;
+    case S_NEXT: play_next(); break;
     case S_STOP: stop_music(); break;
     }
     small_redraw();
