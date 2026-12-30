@@ -25,6 +25,8 @@ for s in CommandLine.arguments.dropFirst(2) {
     let (k, v) = { ($0[0], $0.count > 1 ? $0[1] : "") }(s.split(separator: ":", maxSplits: 1).map(String.init))
     switch k {
     case "press": guard let e = named(v) else { print("NOT THERE:", v); continue }; let f = frame(e); click(CGPoint(x: f.midX, y: f.midY)); pause(1.2)
+    case "double": guard let e = named(v) else { print("NOT THERE:", v); continue }; let f = frame(e), at = CGPoint(x: f.midX, y: f.midY)
+        for n in 1...2 { for t in [CGEventType.leftMouseDown, .leftMouseUp] { let c = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: at, mouseButton: .left)!; c.setIntegerValueField(.mouseEventClickState, value: Int64(n)); c.post(tap: .cghidEventTap); pause(0.04) } }; pause(1)
     case "size": let n = v.split(separator: "x").map { Double($0)! }; var p = CGPoint(x: 10, y: 30), z = CGSize(width: n[0], height: n[1])
         guard let w = window else { print("NO WINDOW"); continue }
         AXUIElementSetAttributeValue(w, "AXPosition" as CFString, AXValueCreate(.cgPoint, &p)!); AXUIElementSetAttributeValue(w, "AXSize" as CFString, AXValueCreate(.cgSize, &z)!); pause(1); print("size", frame(w))

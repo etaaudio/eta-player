@@ -15,12 +15,15 @@ D=com.etaaudio.player; drive() { "$W/drive" "$O" "$@" 2>&1 | tee -a "$O/log.txt"
 quit() { osascript -e 'tell application "ETA Player" to quit'; sleep 2; killall "ETA Player" 2>/dev/null; sleep 1; }
 start() { open "$A"; sleep 7; }
 # An empty library
-rm -f "$LIB"; start; drive light size:1240x760 "press:For You" shot:empty tree; quit
+rm -f "$LIB"; start; drive light size:1240x800 "press:Mix" shot:empty; quit
 # A library, nothing played yet, without the add-on
-cp "$W/library.json" "$LIB"; start; drive size:1240x760 "press:For You" shot:first-start "press:What ETA plays next" shot:rings-in-bar key:53 "press:Shuffle library" shot:shuffled; quit
+cp "$W/library.json" "$LIB"; start; drive size:1240x800 "press:Mix" shot:first-start "press:Click to choose what comes next" shot:rings-in-bar key:53 "press:Shuffle library" shot:shuffled "double:Refresh Mix" wait:1 shot:refreshed; quit
 defaults read $D etaMood; defaults delete $D etaMood
+seed() { defaults write $D etaList -data "$(python3 scratch/seed.py "$L" "$LOG" "$W/songs.json" "$@")"; }
+echo "09 Glass Meridian.flac" > "$W/plays"
+# A log that is nearly empty
+seed few; start; drive size:1240x800 "press:Mix" wait:2 shot:few; quit
 # In the middle of an evening
-defaults write $D etaList -data "$(python3 scratch/seed.py "$L" "$LOG" "$W/songs.json")"; echo "09 Glass Meridian.flac" > "$W/plays"
-start; drive size:1240x760 "press:For You" wait:2 shot:light size:1000x700 shot:smallest "press:Shows the receiver" wait:1 shot:smallest-receiver tree size:1240x760 key:53 dark shot:dark-receiver "press:Close" wait:1 shot:dark light "press:Library" wait:1 shot:library
-defaults write $D listeningLogPaused -bool true; quit; start; drive "press:For You" wait:2 shot:paused; quit
+seed; start; drive size:1240x800 "press:Mix" wait:2 shot:light tree size:1000x500 shot:smallest "press:Shows the receiver" wait:1 shot:smallest-receiver key:53 "press:Close" wait:1 size:1240x800 dark shot:dark "press:Shows the receiver" wait:1 shot:dark-receiver "press:Close" wait:1 light "press:Library" wait:1 shot:library "double:Double-click to go to where this plays from" wait:1 shot:back-in-mix
+defaults write $D listeningLogPaused -bool true; quit; start; drive "press:Mix" wait:2 shot:paused; quit
 cp "$HOME/Library/Logs/DiagnosticReports/"*.ips "$O/" 2>/dev/null; true
