@@ -373,20 +373,26 @@ func dropped(_ urls: [URL]) -> (songs: [URL], folders: [URL], empty: [URL]) {
         let rows = Array(lo..<min(tracks.count, lo + 200)).filter { tracks[$0].playable || $0 == row }
         guard tracks[row].playable else { message = "\(tracks[row].title): \(tracks[row].format)"; return }
         let urls = rows.map { tracks[$0].url }, start = rows.firstIndex(of: row) ?? 0
-        let songs = rows.map { tracks[$0] }, at = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
-        func started() { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
+        let songs = rows.map { tracks[$0] }, place = startsAt(tracks[row])   // what can't be wound, such as a damaged file, plays from its start: etad's status says so, and the place follows
+        @MainActor func started(_ at: Double) { queue = songs; if status["player"] is [String: Any] { var pl = player!; pl["index"] = start + 1; pl["track"] = urls[start].lastPathComponent; pl["position_s"] = at; status["player"] = pl } }   // until then the old song plays, from the old queue
         asked += 1; starting = tracks[row]; stopped = nil; picked = false; hush()
         let mine = asked, send = send, ask = ask, here = here, moving = moving
         Task.detached {
             await moving?.value
+            let at = place > 0 ? Self.within(urls[start], place) : 0
             if here != nil {   // it opens them itself: it is this user's
                 guard let t = await self.sending(mine, { let e = Here.shared.play(urls, start: start); if e == nil, at > 0 { _ = Here.shared.ask("play seek \(at)") }; return e }) else { return }   // in one go: a stop comes after both
-                return await self.done(mine, t.value, started)
+                return await self.done(mine, t.value) { started(at) }
             }
             let files = Etad.opened(urls)
             guard let t = await self.sending(mine, { let e = send(files, start); if e == nil, at > 0 { _ = ask("play seek \(at)") }; return e }) else { return files.forEach { if $0.fd >= 0 { close($0.fd) } } }   // another song was asked for meanwhile
-            await self.done(mine, t.value, started)
+            await self.done(mine, t.value) { started(at) }
         }
+    }
+    /// The place in the file as it is now: the playlist has the length from when it was read, and a shorter one may have its name since.
+    nonisolated private static func within(_ file: URL, _ at: Double) -> Double {
+        let long = Track(file).seconds
+        return long > 0 && at >= long ? 0 : at
     }
     /// Hands the song over, unless another was asked for or Stop was pressed. From here on a stop waits, and then stops it.
     func sending(_ mine: Int, _ job: @escaping @Sendable () -> String?) -> Task<String?, Never>? {

@@ -182,6 +182,16 @@ func release(_ s: String) { let fd = open(s, O_RDWR | O_NONBLOCK); usleep(700_00
             let short = fresh([one]); try await wait("a file that got shorter") { short.tracks.count == 1 }
             check(short.shown.map { short.startsAt($0) } == 0, "its old place is behind its end")
             short.playPause(selected: nil); try await wait("it plays from its start") { sent == [["last one.wav"]] && !short.busy }; check(said.isEmpty, "without a jump: \(said)")
+            // The same while it stays on the playlist, which has its old length.
+            var longer = head; longer[1] = le(36 + 88200, 4); longer[11] = le(88200, 4)
+            let long = Data(Array(longer.joined()) + [UInt8](repeating: 0, count: 88200))
+            try long.write(to: one)
+            let cut = fresh([one]); try await wait("a longer one") { cut.tracks.count == 1 }; check(cut.tracks[0].seconds == 1, "of a second")
+            cut.queue = cut.tracks; cut.status = ["player": ["state": "playing", "index": 1, "track": "last one.wav", "position_s": 0.6]]; cut.stop(); await cut.moving?.value; said = []
+            cut.playPause(selected: nil); try await wait("goes on where it was") { sent == [["last one.wav"]] && said == ["play seek 0.6"] && !cut.busy }
+            cut.queue = cut.tracks; cut.status = ["player": ["state": "playing", "index": 1, "track": "last one.wav", "position_s": 0.6]]; cut.stop(); await cut.moving?.value; (sent, said) = ([], [])
+            try wav.write(to: one)
+            cut.playPause(selected: nil); try await wait("cut short meanwhile, it plays from its start") { sent == [["last one.wav"]] && !cut.busy }; check(said.isEmpty, "without a jump behind its end: \(said)")
             mkfifo(wait4, 0o600)
             let s = fresh([URL(fileURLWithPath: wait4), one]); s.playPause(selected: nil)
             check(s.busy && sent.isEmpty, "Play waits while the playlist is still being read")
