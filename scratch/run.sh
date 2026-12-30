@@ -26,9 +26,9 @@ echo "09 Glass Meridian.flac" > "$W/plays"
 # A log that is nearly empty
 seed few; start; drive size:1240x800 "press:Mix" wait:2 shot:few; quit
 # In the middle of an evening
-seed; start; look evening; drive size:1240x800 "press:Mix" wait:2 shot:light tree size:1000x500 shot:smallest "press:Shows the receiver" wait:1 shot:smallest-receiver key:53 "press:Close" wait:1 size:1240x800 dark shot:dark "press:Shows the receiver" wait:1 shot:dark-receiver "press:Close" wait:1 light
+seed; start; look evening; drive size:1240x800 "press:Mix" wait:2 shot:light tree size:1000x500 shot:smallest "press:Shows the receiver" wait:1 shot:smallest-receiver key:53 "press:Close" wait:1 size:1240x800 wait:1 dark shot:dark-receiver; quit; start; drive size:1240x800 "press:Mix" wait:1 shot:dark light; true "press:Shows the receiver" wait:1 shot:dark-receiver "press:Close" wait:1 light
 defaults write $D listeningLogPaused -bool true; quit; start; look paused; drive "press:Mix" wait:2 shot:paused; quit
 # Does the library's cover row alone end it on this machine? Without a list, a log and Mix
 defaults delete $D etaList; defaults delete $D lastPlayed; defaults delete $D listeningLogPaused; rm -f "$LOG"; : > "$W/plays"; defaults write $D showsLibrary -bool true
-( lldb --batch -o run -k "bt 45" -k quit -- "$A/Contents/MacOS/ETA Player" > "$O/library-bt.txt" 2>&1 & L=$!; sleep 40; kill $L; pkill -9 -x "ETA Player" )
+( "$A/Contents/MacOS/ETA Player" > "$O/library-alone.txt" 2>&1; echo "ended with $?" >> "$O/library-alone.txt" ) & sleep 15; screencapture -x "$O/screen-library.png"; pkill -9 -x "ETA Player"; sleep 1
 cp "$HOME/Library/Logs/DiagnosticReports/"*.ips "$O/" 2>/dev/null; true
