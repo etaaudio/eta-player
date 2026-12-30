@@ -100,12 +100,16 @@ static void suggested(job *j)
     free(answer);
     if (j->says != SUGGEST_OK) return;
     map known = { 0 };
-    song *s[MANY];
+    song *s[MANY], *fresh[MANY] = { 0 };
     bool there[MANY];
     for (int i = 0; i < n; i++) map_at(&known, paths[i], true);
     for (int i = 0; i < j->nall; i++) { void **v = map_at(&known, j->all[i]->path, false); if (v) *v = j->all[i]; }
-    for (int i = 0; i < n; i++) { song *k = *map_at(&known, paths[i], false); s[i] = k ? song_ref(k) : read_song(paths[i], changed_at(paths[i])); }   /* read: its album shows another copy */
+    for (int i = 0; i < n; i++) { song *k = *map_at(&known, paths[i], false); s[i] = song_ref(k ? k : (fresh[i] = song_new(paths[i], 0, &(tags){ 0 }, false))); }   /* not there: its album shows another copy */
     are_there(s, n, GetTickCount64() + LIMIT_MS, there);
+    for (int i = 0; i < n; i++) if (fresh[i]) {   /* read only now: a drive that has gone may never answer */
+        song_drop(fresh[i]);
+        if (there[i]) { song_drop(s[i]); s[i] = read_song(paths[i], changed_at(paths[i])); there[i] = playable(s[i]); }
+    }
     for (int i = 0; i < n; i++) { if (there[i]) { j->why[j->n] = why[i]; j->got[j->n++] = s[i]; } else song_drop(s[i]); free(paths[i]); }
     if (!j->n) j->says = SUGGEST_NOTHING;
     free(paths); free(why); map_free(&known);
@@ -179,9 +183,21 @@ static void ask_for(bool fresh, bool instead, bool again)
     if (t) CloseHandle(t); else { j->says = SUGGEST_FAILED; PostMessageW(win, WM_APP_MIX, 0, (LPARAM)j); }
     list_changed();
 }
+static bool in_library(const song *s)   /* its folder may have been removed since */
+{
+    for (int i = 0; lib && i < lib->nfolders; i++) if (path_inside(s->path, lib->folders[i])) return true;
+    return !lib;
+}
+static bool left_library(const mix_row *r, const void *arg) { (void)arg; return r->from == FROM_MIX && !in_library(r->s); }
+void mix_library_came(void)
+{
+    if (list_lose(&mix_list, left_library, NULL)) list_changed();
+    if (lib && lib->s->n) mix_more();
+}
 void mix_came(void *arg)
 {
     job *j = arg;
+    for (int i = 0; i < j->n;) if (in_library(j->got[i])) i++; else { song_drop(j->got[i]); j->n--; memmove(j->got + i, j->got + i + 1, (size_t)(j->n - i) * sizeof *j->got); memmove(j->why + i, j->why + i + 1, (size_t)(j->n - i) * sizeof *j->why); }
     if (!list_take(&mix_list, j->number, j->got, j->why, j->n)) { job_free(j); return; }
     if (j->says != SUGGEST_OK) {
         bool next = j->by != SHUFFLE;

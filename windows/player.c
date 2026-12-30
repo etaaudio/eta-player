@@ -34,6 +34,10 @@ static int wanted;       /* the row that Play means, when that isn't the last so
 static bool due;         /* the next song is to play as soon as Mix has chosen one */
 static int silent;       /* so many songs in a row never made a sound */
 static LONG turn;        /* of the newest song that was asked for */
+static int going;        /* and its row */
+static LONG seen;        /* what eta-send had carried out when it was asked for the status that is looked at */
+static int lost;         /* so many songs in a row had no file */
+static struct { int from; double at; } stepped = { 0, -9 };   /* Next went to eta-send: from this place in its queue, and when. A status from before doesn't count */
 static double stopped_at = -9, stop_until;
 static bool awaited;   /* a song was asked for, and no status since says what became of it */
 static bool ours, heard;   /* what plays is from the queue that eta-send got from here; and it is paused or has sound: another computer may have taken the receiver, and then the player still says that it plays */
@@ -267,7 +271,8 @@ static void decode_near(int row)   /* the song before, this one and the next thr
     decode_want(p, n);
 }
 
-/* Gives eta-send this row, with what list_batch says. passes: if its file is gone, the next one plays. */
+static bool passing;   /* if the file of the song on its way is gone, the next one plays */
+/* Gives eta-send this row, with what list_batch says. */
 static void go(int row, double from, bool passes)
 {
     static const char *p[200];
@@ -282,7 +287,8 @@ static void go(int row, double from, bool passes)
     list_gave(&mix_list, rows, n);
     awaited = true; stopped_at = -9;   /* until it plays: a second click on Play means the same song */
     decode_near(row);
-    turn = play_files(p, n, start, from, passes);
+    going = id; passing = passes; stepped.at = -9;
+    turn = play_files(p, n, start, from);
     near_queue();
 }
 static void say_why_not(const song *s)   /* it can't be played */
@@ -341,12 +347,24 @@ void songs_came(void)
     int r = list_following(&mix_list);
     if (r >= 0) go(r, 0, true);
 }
-/* Only Next is a skip. If eta-send has the next song, it goes on to it without a gap. */
+/* Only Next is a skip. If eta-send has the next song, it goes on to it without a gap; that shows at once, so that another Next goes on from there. */
 void play_next(void)
 {
     bool coming = awaited || on_its_way();
-    if (coming || (playing && now_id && now_id == mix_list.now && !list_led(&mix_list))) next_song(SKIPPED); else run("play next");
+    int i = 0;
+    if (coming || (playing && now_id && now_id == mix_list.now && !list_led(&mix_list))) { next_song(SKIPPED); return; }
+    run_move("play next");
+    while (i < mix_list.ngiven && mix_list.given[i] != now_id) i++;
+    if (!playing || !now_id || i + 1 >= mix_list.ngiven) return;
+    stepped.from = i; stepped.at = now_s();
+    now_id = mix_list.given[i + 1];
+    list_plays(&mix_list, now_id);
+    keep_last(mix_list.rows[list_row(&mix_list, now_id)].s);
+    now_song = last_song;
+    position = 0;
+    list_changed();
 }
+void play_prev(void) { stepped.at = -9; run_move("play prev"); }
 /* The song never made a sound: eta-send passed over it, as over any that can't be played there. So does the list, if it was Mix's choice, but not for ever. */
 static void skip_silent(void)
 {
@@ -355,20 +373,31 @@ static void skip_silent(void)
     silent++;
     next_song(NEITHER);
 }
-static bool is_now(const mix_row *r, const void *arg) { (void)arg; return r->id == mix_list.now; }
-static void gone(LONG n)   /* the song's file, since Mix chose it */
+static bool is_going(const mix_row *r, const void *arg) { (void)arg; return r->id == going; }
+static void gone(LONG n, int what)   /* the file of the song on its way isn't there */
 {
     if (!still_so(n)) return;
+    bool held = on_hold(false);
+    int row = list_row(&mix_list, going);
     awaited = false; mix_list.ngiven = 0;
-    list_lose(&mix_list, is_now, NULL);
+    if (row < 0) return;
+    if (!passing || what == DRIVE_AWAY || ++lost > 5) {   /* Mix keeps its songs: the drive may come back */
+        lost = 0; wanted = going;
+        on_player(NULL);
+        message(F(L"%ls can't be reached. Connect the disk it is on, then press Play again.", W(mix_list.rows[row].s->title)));
+        return;
+    }
+    list_plays(&mix_list, going);   /* a late status may have gone back to the song before */
+    list_lose(&mix_list, is_going, NULL);
     list_changed();
     next_song(NEITHER);
+    if (held && on_its_way()) { hold_song(true); paused = true; }   /* Pause was for whatever comes */
 }
 static bool in_folder_(const mix_row *r, const void *arg) { return path_inside(r->s->path, arg); }
 
 /* The Stop button is there while a song is loaded, playing or paused, or on its way. It also stays between two queues: the bar must not jump. */
 static void stop_stays(double s) { stop_until = now_s() + s; SetTimer(win, 4, (UINT)(1000 * s) + 50, NULL); }
-bool can_stop(void) { return playing || awaited || now_s() < stop_until; }
+bool can_stop(void) { return playing || awaited || due || now_s() < stop_until; }
 static bool stopping(void) { return now_s() - stopped_at < 5; }   /* the next status may still say that it plays */
 void stop_music(void)
 {
@@ -494,10 +523,11 @@ static void on_player(const char *j)
     char pl[2048], t[600], k[40];
     wchar_t w[300];
     jsub(j, "player", pl, sizeof pl);
-    if (j && on_its_way()) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
+    if (j && (on_its_way() || (awaited && seen < turn))) {   /* of the song before, whose queue is gone: only how far it is. When it ends, nothing comes next but what was asked for */
         if (playing && pl[0] == '{') { position = jnum_or(pl, "position_s", 0); paused = on_hold(!strcmp(jraw(pl, "state", k, sizeof k), "paused")); }
         return;
     }
+    if (j && now_s() - stepped.at < 2 && pl[0] == '{' && (int)jnum_or(pl, "index", -1) == stepped.from) return;   /* from before Next */
     bool waited = awaited;
     awaited = false;
     playing = pl[0] == '{' && !stopping();
@@ -528,7 +558,7 @@ static void on_player(const char *j)
     const song *s = playing ? now_song : last_song;   /* while nothing plays the last song shows, and where it goes on */
     position = playing ? jnum_or(pl, "position_s", 0) : s && s->seconds > 0 ? place_start(place.at, s->seconds) : 0;   /* at launch its length isn't read yet */
     if (now_song && strcmp(k, "loading")) keep_place(now_song->path, position);
-    if (runs && position > 0) { wanted = 0; silent = 0; }   /* a song that fails before is the one that Play means, still */
+    if (runs && position > 0) { wanted = 0; silent = lost = 0; }   /* a song that fails before is the one that Play means, still */
     duration = playing ? jnum_or(pl, "duration_s", 0) : s ? s->seconds : 0;
     if (held >= 0 && !holding && now_s() > held_until) held = -1;
     if (s) wide(s->title, now_title, N(now_title)); else if (playing) jstr(pl, "track", now_title, N(now_title)); else wcscpy(now_title, L"Not Playing");
@@ -558,7 +588,8 @@ static void on_player(const char *j)
     poll_often(runs && last && duration > 0 && duration - position < 2);
     if (runs && heard && s && position > 0) listening_hear(&heard_log, s, position, duration, unix_s()); else listening_rest(&heard_log);   /* at 0 nothing was heard yet: a song that goes on where it was is there until it has been wound */
     was_at = position; was_long = duration; was_index = ours ? idx : -1; was_playing = runs; was_there = playing && !paused;
-    if (over) { next_song(ENDED); stop_stays(3); } else if (mute && !stopping()) skip_silent();
+    if (j && !playing && !over && !stopping() && now_s() - stepped.at < 3) { stepped.at = -9; next_song(NEITHER); }   /* the queue was over already when Next came */
+    else if (over) { next_song(ENDED); stop_stays(3); } else if (mute && !stopping()) skip_silent();
     keys_tell();
 }
 
@@ -850,7 +881,7 @@ static void more(void)
     case UPDATES: update_check(); break;
     case UNINSTALL: uninstall(); break;
     case EXIT: leave(); break;
-    default: if (r >= FOLDER && lib && r - FOLDER < lib->nfolders) { char *f = _strdup(lib->folders[r - FOLDER]); if (f) { library_remove(f); if (list_lose(&mix_list, in_folder_, f)) list_changed(); mix_more(); free(f); } }
+    default: if (r >= FOLDER && lib && r - FOLDER < lib->nfolders) { char *f = _strdup(lib->folders[r - FOLDER]); if (f) { library_remove(f); if (list_lose(&mix_list, in_folder_, f)) list_changed(); free(f); } }
     }
 }
 void add_menu(void)
@@ -875,7 +906,7 @@ void press_id(view *v, int id, int arg, bool again)
         break;
     case P_MORE: more(); break;
     case P_PILL: panel_show(true); break;
-    case P_PREV: run("play prev"); break;
+    case P_PREV: play_prev(); break;
     case P_PLAY: play_pause(); break;
     case P_NEXT: play_next(); break;
     case P_STOP: stop_music(); break;
@@ -924,7 +955,7 @@ static void mouse(UINT msg, LPARAM lp)
     case WM_LBUTTONDBLCLK: {
         static int first;
         twice = msg == WM_LBUTTONDBLCLK;
-        if (!twice) first = id; else if (id != first && on_bar(id)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop */
+        if (!twice) first = id; else if (id != first && (on_bar(id) || id >= ID_MIX)) id = 0;   /* it came under the mouse after the first click: the cover, after Stop, or the top of Mix, after a song */
         if (twice && id == P_SOUND) KillTimer(win, 5);
         if (twice && id == P_COVER) KillTimer(win, 7);   /* also when the second click is held longer than the wait */
         v->ring = false;
@@ -1119,25 +1150,27 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_GETOBJECT: { LRESULT r = access_object(&V, wp, lp); if (r) return r; break; }
     case WM_APP_PRESS: { const spot *s = find(&V, (int)wp, (int)lp); press_id(&V, (int)wp, (int)lp, (s && s->role == ROLE_ROW && wp < ID_MIX) || mix_twice((int)wp)); return 0; }   /* a screen reader */
-    case WM_APP_STATUS: on_status((char *)lp); free((char *)lp); return 0;
+    case WM_APP_STATUS: seen = (LONG)wp; on_status((char *)lp); free((char *)lp); return 0;
     case WM_APP_PEERS: panel_peers((char *)lp); free((char *)lp); redraw(); return 0;
     case WM_APP_ERROR: message((wchar_t *)lp); free((wchar_t *)lp); return 0;
     case WM_APP_COVER: redraw(); if (tidy_win) InvalidateRect(tidy_win, NULL, FALSE); keys_tell(); return 0;
     case WM_APP_READ: read_here((song *)lp); return 0;
     case WM_APP_ADDED: added_here((added *)lp); return 0;
-    case WM_APP_SHELF: covers_news((news *)lp); if (lib && lib->s->n) mix_more(); redraw(); return 0;
+    case WM_APP_SHELF: covers_news((news *)lp); mix_library_came(); redraw(); return 0;
     case WM_APP_DOING: covers_doing((wchar_t *)lp); redraw(); return 0;
     case WM_APP_MIX: mix_came((void *)lp); redraw(); return 0;
     case WM_APP_NUMBERS: mix_numbers_came((void *)lp); redraw(); return 0;
-    case WM_APP_GONE: gone((LONG)wp); redraw(); return 0;
+    case WM_APP_GONE: gone((LONG)wp, (int)lp); redraw(); return 0;
     case WM_APP_RELEASE: update_answer(lp); redraw(); return 0;
     case WM_APP_OUTS: if (!pane_open()) panel_outs((outs *)lp); free((outs *)lp); redraw(); return 0;
     case WM_APP_RATES: if (!pane_open()) panel_rates((unsigned)wp); redraw(); return 0;
     case WM_APP_HERE:
-        if (lp && (!*(char *)lp || (out_here && still_so((LONG)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
+        if (lp && (!*(char *)lp || (out_here && still_so((LONG)(DWORD)wp)))) {   /* it may have changed since, also to another output here; "": another one was chosen */
             static double told;
             wchar_t t[600];
             double at_ = jnum_or((char *)lp, "trouble_at", 0);
+            seen = (LONG)(wp >> 32);
+            if (!*(char *)lp) due = false;   /* nothing starts by itself on another output, which may be much louder */
             on_player(*(char *)lp ? (char *)lp : NULL);
             panel_here((char *)lp);
             redraw();
@@ -1148,7 +1181,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_NETS: if (pane_open()) free((char *)lp); else panel_nets((char *)lp); redraw(); return 0;
     case WM_APP_KEY:   /* the media keys (system.c) */
         if (!playing && !(wp == 2 && can_stop())) return 0;
-        if (wp == 6) play_next(); else if (wp == 7) run("play prev"); else if (wp == 2) stop_music();
+        if (wp == 6) play_next(); else if (wp == 7) play_prev(); else if (wp == 2) stop_music();
         else if (wp == 0 && paused) pause_song(false, "play resume"); else if (wp == 1 && !paused) pause_song(true, "play pause");
         else if (wp == 100) seek((double)lp / 1000);
         return 0;
