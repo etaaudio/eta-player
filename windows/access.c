@@ -41,7 +41,7 @@ static HRESULT STDMETHODCALLTYPE no_text(IAccessible *t, VARIANT c, BSTR *out) {
 static HRESULT STDMETHODCALLTYPE description(IAccessible *t, VARIANT c, BSTR *out) { const spot *s = child((object *)t, c); *out = s && s->tip[0] && wcscmp(s->tip, s->name) ? SysAllocString(s->tip) : NULL; return *out ? S_OK : S_FALSE; }
 static HRESULT STDMETHODCALLTYPE role(IAccessible *t, VARIANT c, VARIANT *out)
 {
-    static const LONG R[] = { ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_SLIDER };
+    static const LONG R[] = { ROLE_SYSTEM_PUSHBUTTON, ROLE_SYSTEM_CHECKBUTTON, ROLE_SYSTEM_RADIOBUTTON, ROLE_SYSTEM_LISTITEM, ROLE_SYSTEM_SLIDER, ROLE_SYSTEM_STATICTEXT };
     const spot *s = child((object *)t, c);
     out->vt = VT_I4;
     out->lVal = s ? R[s->role] : ROLE_SYSTEM_CLIENT;
@@ -70,7 +70,7 @@ static HRESULT STDMETHODCALLTYPE focus(IAccessible *t, VARIANT *out)
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE selection(IAccessible *t, VARIANT *out) { (void)t; out->vt = VT_EMPTY; return S_FALSE; }
-static HRESULT STDMETHODCALLTYPE action(IAccessible *t, VARIANT c, BSTR *out) { const spot *s = child((object *)t, c); *out = s && s->role != ROLE_SLIDER ? SysAllocString(s->role == ROLE_ROW ? L"Play" : L"Press") : NULL; return *out ? S_OK : S_FALSE; }
+static HRESULT STDMETHODCALLTYPE action(IAccessible *t, VARIANT c, BSTR *out) { const spot *s = child((object *)t, c); *out = s && s->role != ROLE_SLIDER && s->role != ROLE_TEXT ? SysAllocString(s->role == ROLE_ROW ? L"Play" : L"Press") : NULL; return *out ? S_OK : S_FALSE; }
 static HRESULT STDMETHODCALLTYPE choose(IAccessible *t, LONG flags, VARIANT c)
 {
     object *o = (object *)t;

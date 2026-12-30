@@ -81,6 +81,14 @@ void press_id(view *v, int id, int arg, bool twice); /* what a click there does:
 int  menu(HWND h, const wchar_t *const *items, const int *ids, int n);   /* at the mouse; 0: none. An item NULL: a line; ids negative: ticked, 0: can't be chosen, HEADING: names what follows */
 enum { HEADING = 9999 };
 
+/* ---- tray.c, and what of player.c its panel shows ---- */
+bool window_seen(void);                              /* some of the large window shows on the screen */
+enum { TRAY_NOTHING, TRAY_OPEN, TRAY_EXIT };
+int tray_panel(void);                                /* at the mouse, until the user closes it: which of them was pressed */
+const song *now_song(void);                          /* the one that plays, or the last one */
+int up_next(const song **out, int most);             /* those that follow the one that plays */
+bool log_numbers(const song *s, int *plays, double *today);   /* from the listening log: how often it was played, and how many seconds of all songs today; false: the log is paused or empty */
+
 /* ---- pictures.c ---- */
 void pictures_show(const album *a, POINT beside);    /* all of the album's, until the user closes them; beside: on the screen */
 

@@ -33,7 +33,7 @@ static inline box at(float x, float y, float w, float h) { return (box){ x, y, w
 static inline box inset(box b, float d) { return (box){ b.x + d, b.y + d, b.w - 2 * d, b.h - 2 * d }; }
 static inline bool in_box(box b, float x, float y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
 
-enum { ROLE_BUTTON, ROLE_CHECK, ROLE_RADIO, ROLE_ROW, ROLE_SLIDER, ROLE_AREA };   /* AREA: takes the mouse only */
+enum { ROLE_BUTTON, ROLE_CHECK, ROLE_RADIO, ROLE_ROW, ROLE_SLIDER, ROLE_TEXT, ROLE_AREA };   /* TEXT: only for screen readers. AREA: takes the mouse only */
 typedef struct { box b; int id, arg, role; bool on, off, group; wchar_t name[160], tip[160]; } spot;   /* id, arg: what click() is told; on: ticked; off: can't be used */
 
 typedef struct {

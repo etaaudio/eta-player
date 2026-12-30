@@ -334,6 +334,10 @@ static void last_song(void)
     #define PLAYS(state) plays("{\"state\":\"" state "\",\"track\":\"Song 3.wav\",\"index\":2,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.5,\"duration_s\":2}")
     int from = nheard;
     twice_on(L"Song 4"); UNTIL(asked(from, "play files 3\t"));
+    PLAYS("playing"); UNTIL(there(MAIN, L"Song 3, playing"));
+    PostMessageW(FindWindowW(MAIN, NULL), WM_APP + 3, 1, WM_RBUTTONUP);   /* on its icon in the notification area */
+    check(UNTIL(there(MENU, L"Next: Song 4") && there(MENU, L"Pause")) && there(MENU, L"Song 3") && there(MENU, L"Next: Song 6") && !there(MENU, L"Next: Song 7"), "the icon's panel shows the song and the next three");
+    PostMessageW(FindWindowW(MENU, NULL), WM_CLOSE, 0, 0); UNTIL(!FindWindowW(MENU, NULL));
     plays("{\"state\":\"playing\",\"track\":\"Song 9.wav\",\"index\":8,\"count\":9,\"format\":\"S16\",\"rate\":44100,\"position_s\":1.9,\"duration_s\":2}"); UNTIL(there(MAIN, L"Song 9, playing"));
     plays("null");
     check(UNTIL(there(MAIN, L"Position: 0:00 of 0:02")), "the playlist is over: its last song shows, at its start");

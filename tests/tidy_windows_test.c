@@ -93,8 +93,10 @@ static bool check(bool ok, const char *what)
 {
     thing t;
     printf("%s %s\n", ok ? "ok  " : "FAIL", what);
-    for (int i = 0; !ok && i < 2; i++) if (see(i ? TIDY : MAIN, L"", &t)) {
-        for (LONG n = t.c.lVal; n > 0; n--) { BSTR s = NULL; t.c.lVal = n; IAccessible_get_accName(t.a, t.c, &s); printf("       %s: %ls\n", i ? "Tidy Up" : "the player", s ? s : L""); SysFreeString(s); }
+    static const wchar_t *const WHERE[] = { MAIN, TIDY, MENU };
+    static const char *const SAYS[] = { "the player", "Tidy Up", "the menu" };
+    for (int i = 0; !ok && i < 3; i++) if (see(WHERE[i], L"", &t)) {
+        for (LONG n = t.c.lVal; n > 0; n--) { BSTR s = NULL; t.c.lVal = n; IAccessible_get_accName(t.a, t.c, &s); printf("       %s: %ls\n", SAYS[i], s ? s : L""); SysFreeString(s); }
         IAccessible_Release(t.a);
     }
     bad += !ok;
@@ -581,6 +583,35 @@ static void all_pictures(void)   /* of an open album: its cover, one in a folder
     PANE_KEY(VK_ESCAPE); check(UNTIL(!FindWindowW(MENU, NULL)) && !there(MAIN, SLAB), "Escape closes them, and the album stays open");
     KEY(VK_ESCAPE); UNTIL(there(MAIN, SLAB)); KEY(VK_ESCAPE);
 }
+static void notification_area(void)   /* what a click and a right-click on the icon tell the window */
+{
+    #define ICON(what) PostMessageW(FindWindowW(MAIN, NULL), WM_APP + 3, 1, what)
+    HWND h = FindWindowW(MAIN, NULL), over = NULL;
+    RECT r;
+    char log[600], list[2 * MAX_PATH + 80], at[MAX_PATH + 60];
+    SYSTEMTIME t;
+    PostMessageW(h, WM_CLOSE, 0, 0); WaitForSingleObject(it.hProcess, 8000);   /* Album 3 played last, and was played twice today; Album 4 comes next */
+    snprintf(list, sizeof list, "%s\\Music\\Album 3\\Album 3.wav\r\n%s\\Music\\Album 4\\Album 4.wav\r\n", dir, dir); put("ETA\\playlist.txt", list, strlen(list));
+    snprintf(at, sizeof at, "1.0\t%s\\Music\\Album 3\\Album 3.wav\r\n", dir); put("ETA\\last.txt", at, strlen(at));
+    GetSystemTime(&t);
+    #define PLAY "{\"key\":\"%s\",\"title\":\"Album 3\",\"artist\":\"\",\"album\":\"Album 3\",\"start\":\"%04d-%02d-%02dT%02d:%02d:%02dZ\",\"seconds\":%d}\n"
+    snprintf(log, sizeof log, PLAY PLAY, "\\u001falbum 3\\u001falbum 3", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, 3720, "y", 2020, 1, 1, 1, 1, 1, 60); put("ETA\\listening.jsonl", log, strlen(log));
+    if (!check(begins() && OPEN, "it opens")) return;
+    h = FindWindowW(MAIN, NULL); still();
+    ICON(WM_LBUTTONUP); check(UNTIL(IsIconic(h)), "a click on the icon minimizes the window");
+    ICON(WM_LBUTTONUP); check(UNTIL(!IsIconic(h) && IsWindowVisible(h)), "and the next one shows it again");
+    GetWindowRect(h, &r);
+    over = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE, r.left - 5, r.top - 5, r.right - r.left + 10, r.bottom - r.top + 10, NULL, NULL, NULL, NULL);
+    ICON(WM_LBUTTONUP); Sleep(500); check(!IsIconic(h), "one that is covered isn't minimized");
+    DestroyWindow(over);
+    ICON(WM_RBUTTONUP);
+    check(UNTIL(there(MENU, L"Play")) && there(MENU, L"Stop") && there(MENU, L"Open ETA Player") && there(MENU, L"Exit") && there(MENU, L"Album 3") && there(MENU, L"Played 1 time. Today: 62 minutes"), "a right-click opens the controls, with the last song and what the listening log has on it");
+    PostMessageW(FindWindowW(MENU, NULL), WM_KEYDOWN, VK_ESCAPE, 0); UNTIL(!FindWindowW(MENU, NULL)); Sleep(400);
+    ShowWindow(h, SW_MINIMIZE); ICON(WM_RBUTTONUP); press(MENU, L"Open ETA Player"); check(UNTIL(!IsIconic(h)), "which show the window, too");
+    press(MAIN, L"More"); press(MENU, L"Show in Notification Area"); Sleep(300);
+    check(GetPrivateProfileIntA("player", "tray", 1, "ETA\\player.ini") == 0 || GetPrivateProfileIntA("player", "tray", 1, ".\\ETA\\player.ini") == 0, "More takes the icon away");
+    press(MAIN, L"More"); press(MENU, L"Show in Notification Area");
+}
 static void many_files(void)   /* one that hangs holds up only itself: whoever opens it waits for as long as the test has this lock on it. Wine doesn't know such locks */
 {
     static OVERLAPPED o;
@@ -597,7 +628,7 @@ static void many_files(void)   /* one that hangs holds up only itself: whoever o
     check(UNTIL(total() == was + 2), "and that one once it can be read");
 }
 
-static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "many_files", many_files } };   /* each goes on from what the ones before left */
+static const struct { const char *name; void (*run)(void); } PARTS[] = {{ "covers", covers }, { "lost", lost }, { "orders", orders }, { "editions", editions }, { "beside", beside }, { "double_clicks", double_clicks }, { "last_song", last_song }, { "moves", moves }, { "release_dates", release_dates }, { "key", key }, { "album_art", album_art }, { "folder_covers", folder_covers }, { "covers_step", covers_step }, { "large_covers", large_covers }, { "all_pictures", all_pictures }, { "notification_area", notification_area }, { "many_files", many_files } };   /* each goes on from what the ones before left */
 
 static DWORD WINAPI limit(void *a) { (void)a; Sleep(150000); check(false, "all is done in time"); TerminateProcess(it.hProcess, 1); ExitProcess(1); }
 int main(int argc, char **argv)
