@@ -31,7 +31,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | Tempo and key of songs without tags | yes | yes |
 | Tempo and key of DSD files | to do | to do |
 | A playlist of one's own, to add to, sort and clear | no | yes |
-| Mix in the playlist's place: ETA picks songs of the library that go together, by a mood (Calm, Balanced, Energetic), with a suggestions add-on signed by ETA. Shuffle library takes any song, and is what plays without the add-on. Nobody edits the list, a click plays a song and the list goes on from there, and Next teaches it | yes | to do |
+| Mix in the playlist's place: ETA picks songs of the library that go together, by a mood (Calm, Balanced, Energetic), with a suggestions add-on signed by ETA, which comes with the player. Shuffle library takes any song, and is what plays without the add-on. Nobody edits the list, a click plays a song and the list goes on from there, and Next teaches it | yes | to do |
 | The rings, in Mix and in the top bar between the search and DSP: which mood comes next. A double-click on those in Mix, or Refresh Mix under More, makes a new list | yes | to do |
 | The listener's own numbers as cards in Mix, of the last 30 days, from the listening log: days in a row, songs, time, how many picks were heard to the end, genres, and top artists with guests | yes | to do |
 | How often each song was played, and when last, in the list | yes | to do |
@@ -51,7 +51,7 @@ A pull request that adds or changes a feature changes its row here: **yes**, **n
 | WMA plays (versions 1 and 2; on the Mac no WMA Pro or Lossless), with its tags and cover | yes | yes |
 | Lossy songs (MP3, AAC, WMA) play on such an output at four times their sample rate, through a linear-phase filter and with dither | yes | yes |
 | Dither for every lossy song on such an output, also at its own sample rate | yes | yes |
-| The ETA Filter on such an output, by itself for lossy songs, from an add-on signed by ETA that is already installed | yes | yes |
+| The ETA Filter on such an output, by itself for lossy songs, from an add-on signed by ETA, which comes with the player | yes | yes |
 | Volume for such an output, with dither | yes | yes |
 | A sample rate of one's own for each such output, from those it has; screens start with 48 kHz | yes | yes |
 | Crossfeed for headphones, as in BAE, for each such output | yes | yes |

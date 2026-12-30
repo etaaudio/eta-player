@@ -132,7 +132,7 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         let folder = dir.appendingPathComponent("Add-ons"), exe = folder.appendingPathComponent("eta-suggest"), mine = dir.appendingPathComponent("mine"), input = dir.appendingPathComponent("input")
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func put(_ script: String, _ at: URL? = nil, mode: mode_t = 0o755) { let at = at ?? exe; try! Data("#!/bin/sh\n\(script)\n".utf8).write(to: at); chmod(at.path, mode) }
-        func find(_ env: [String: String] = [:], trusted: Bool = true) -> Result<URL, Error> { Result { try SuggestAddon.find(env, folder: folder) { _ in trusted } } }
+        func find(_ env: [String: String] = [:], trusted: Bool = true) -> Result<URL, Error> { Result { try SuggestAddon.find(env, folder: folder, bundled: nil) { _ in trusted } } }
         func found(_ r: Result<URL, Error>) -> String? { (try? r.get())?.path }
         ck("none there", fails { try find().get() } == .missing)
         put("", mode: 0o644); ck("can't be started", fails { try find().get() } == .missing)
@@ -142,6 +142,26 @@ struct Dice: RandomNumberGenerator {   // SplitMix64: the same numbers each time
         ck("the one asked for", found(find(env)) == mine.path)
         ck("somebody else's, asked for", fails { try find(env, trusted: false).get() } == .unsigned)
         ck("asked for one that isn't there", fails { try find(["ETA_SUGGEST_BIN": "/nowhere/eta-suggest"]).get() } == .missing)
+
+        // With the one that came with ETA Player
+        let home = dir.appendingPathComponent("both"), app = dir.appendingPathComponent("ETA Player.app/Contents/Resources/Add-ons/eta-suggest")
+        let own = home.appendingPathComponent("eta-suggest"), its = app.appendingPathComponent("eta-suggest")
+        for d in [home, app] { try! FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        func says(_ v: String, _ talks: Int = 1) -> String { "[ \"$*\" = version ] || exit 2\necho '{\"version\":\(talks),\"engine\":\"\(v)\"}'" }
+        func which(not: URL? = nil) -> Result<URL, Error> { Result { try SuggestAddon.find([:], folder: home, bundled: app) { $0.path != not?.path } } }
+        ck("neither there", fails { try which().get() } == .missing)
+        put(says("0.2.0"), its); ck("the one that came with the player", found(which()) == its.path)
+        ck("somebody else's in the player", fails { try which(not: its).get() } == .unsigned)
+        for old in ["0.1.0", "0.2.0-beta.3", "0.2.0"] { put(says(old), own); ck("the user's \(old) doesn't hide it", found(which()) == its.path) }
+        for new in ["0.2.1-beta.1", "0.10.0"] { put(says(new), own); ck("the user's newer \(new)", found(which()) == own.path) }
+        ck("a newer one, asked for another", found(Result { try SuggestAddon.find(env, folder: home, bundled: app) { _ in true } }) == mine.path)
+        ck("a newer one, somebody else's or half-copied", found(which(not: own)) == its.path)
+        let kept = try! Data(contentsOf: own)
+        put(says("0.11.0"), its); ck("an update with a newer one, and the next time", found(which()) == its.path && found(which()) == its.path)
+        ck("the user's stays as it is", (try? Data(contentsOf: own)) == kept)
+        for (what, script) in [("nothing", ""), ("words", "echo 9.9.9"), ("no version", says("new")), ("another protocol", says("9.9.9", 2)), ("an error", says("9.9.9") + "\nexit 1")] { put(script, own); ck("the user's says \(what) about its version", found(which()) == its.path) }
+        put(says("9.9.9"), own, mode: 0o644); ck("the user's can't be started", found(which()) == its.path)
+        put(says("0.1.0"), own); ck("the player's own is damaged: the user's", found(which(not: its)) == own.path)
 
         // The question
         let r = SuggestAddon.Request(seed: "/m/\"1\" ä.flac", mood: "calm", count: 3, dice: 11, played: ["/m/0.flac", "/m/2.flac"], feedback: [Outcome(path: "/m/0.flac", kind: .skip(played: 3)), Outcome(path: "/m/2.flac", kind: .listen)])

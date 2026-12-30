@@ -18,16 +18,6 @@ enum Releases {
         case failed(String)
     }
 
-    /// 1.2.0-beta.3 < 1.2.0-beta.10 < 1.2.0 < 1.10.0
-    static func older(_ a: String, _ b: String) -> Bool {
-        let x = a.split(separator: "-", maxSplits: 1).map(String.init), y = b.split(separator: "-", maxSplits: 1).map(String.init)
-        guard let m = x.first, let n = y.first else { return false }
-        let r = m.compare(n, options: .numeric)
-        if r != .orderedSame { return r == .orderedAscending }
-        if x.count != y.count { return x.count > y.count }   // a test version comes before its release
-        return x.count > 1 && x[1].compare(y[1], options: .numeric) == .orderedAscending
-    }
-
     static func update(_ name: String, _ version: String) -> Bool { name.hasSuffix(".update") }
     /// ETA's installer for this Mac's chip
     static func installer(_ name: String, _ version: String) -> Bool {
@@ -41,11 +31,10 @@ enum Releases {
     /// The versions to offer, the newest first. GitHub's "latest" is the newest stable one; whatever is newer than that, or named like
     /// a test version, is a test version. A stable version is offered stable ones only.
     static func offers(latest: String?, feed: [String], running: String) -> [(version: String, test: Bool)] {
-        let ok = { (v: String) in v.range(of: "^[0-9]+(\\.[0-9]+)*(-[0-9A-Za-z.]+)?$", options: .regularExpression) != nil }
-        let stable = latest.flatMap { ok($0) && !$0.contains("-") ? $0 : nil }
-        let isTest = { (v: String) in v.contains("-") || stable.map { older($0, v) } ?? true }
-        let from = (stable.map { [$0] } ?? []) + (isTest(running) ? feed.filter(ok) : [])
-        return Set(from).filter { older(running, $0) }.sorted { older($1, $0) }.map { ($0, isTest($0)) }
+        let stable = latest.flatMap { Versions.ok($0) && !$0.contains("-") ? $0 : nil }
+        let isTest = { (v: String) in v.contains("-") || stable.map { Versions.older($0, v) } ?? true }
+        let from = (stable.map { [$0] } ?? []) + (isTest(running) ? feed.filter(Versions.ok) : [])
+        return Set(from).filter { Versions.older(running, $0) }.sorted { Versions.older($1, $0) }.map { ($0, isTest($0)) }
     }
 
     /// From the newest version down to the first that GitHub has: its feed also names the tag of a release that is still a
