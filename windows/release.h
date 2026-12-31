@@ -39,13 +39,14 @@ static inline bool rel_ok(const char *v)
     for (; *v; v++) if (!isalnum((unsigned char)*v) && *v != '.' && *v != '-') return false;
     return true;
 }
-/* The newest version to offer, to out[40]. A stable version is offered stable ones only. latest: GitHub's newest stable one, or ""; feed: its releases.atom. */
-static inline bool rel_pick(const char *latest, const char *feed, const char *running, char *out, bool *test)
+/* The newest version to offer, to out[40]. A stable version is offered stable ones only. latest: GitHub's newest stable one, or ""; feed: its releases.atom. below: only what is older than this one; "": any. */
+static inline bool rel_pick(const char *latest, const char *feed, const char *running, const char *below, char *out, bool *test)
 {
     char best[40] = "", v[40];
     bool stable = rel_ok(latest) && !strchr(latest, '-');
 #define TEST(v) (strchr(v, '-') || !stable || rel_older(latest, v))
-    if (stable && rel_older(running, latest)) snprintf(best, sizeof best, "%.39s", latest);
+#define FITS(v) (rel_older(running, v) && (!*below || rel_older(v, below)))
+    if (stable && FITS(latest)) snprintf(best, sizeof best, "%.39s", latest);
     if (TEST(running))
         for (const char *p = feed; (p = strstr(p, "<id>tag:github.com,2008:Repository/"));) {
             p += 35;
@@ -53,12 +54,26 @@ static inline bool rel_pick(const char *latest, const char *feed, const char *ru
             size_t n = strcspn(s, "<");
             if (strncmp(s, "/v", 2) || n < 3 || n > 40) continue;
             snprintf(v, sizeof v, "%.*s", (int)n - 2, s + 2);
-            if (rel_ok(v) && rel_older(running, v) && (!best[0] || rel_older(best, v))) strcpy(best, v);
+            if (rel_ok(v) && FITS(v) && (!best[0] || rel_older(best, v))) strcpy(best, v);
         }
     strcpy(out, best);
     *test = best[0] && TEST(best);
+#undef FITS
 #undef TEST
     return best[0] != 0;
+}
+enum { REL_NONE, REL_UP_TO_DATE, REL_NEW, REL_NO_FILE, REL_FAILED };   /* what a check found */
+/* From the newest version down to the first that GitHub has: its feed also names the tag of a release that is still a draft, whose files nobody can get.
+ * look: REL_NONE for such a version, or else what the check found. version[40] is "" if none is left. */
+static inline int rel_offer(const char *latest, const char *feed, const char *running, int (*look)(void *ctx, const char *version), void *ctx, char *version, bool *test)
+{
+    char below[40] = "";
+    while (rel_pick(latest, feed, running, below, version, test)) {
+        int found = look(ctx, version);
+        if (found != REL_NONE) return found;
+        strcpy(below, version);
+    }
+    return REL_UP_TO_DATE;
 }
 static inline bool rel_hex(const char *l, char out[65])
 {
@@ -111,7 +126,6 @@ static inline bool rel_described(const char *json, char out[65], char name[100])
 
 /* ---- the receiver's row ---- */
 
-enum { REL_NONE, REL_UP_TO_DATE, REL_NEW, REL_NO_FILE, REL_FAILED };
 typedef struct {
     int found;              /* what a check found */
     bool test, checking, getting;
@@ -168,6 +182,33 @@ static inline rel_row rel_says(const rel_rx *r, const char *system, const char *
     else if (r->started > 0 && !strcmp(state, "done")) note = "Up to date";
     if (note != o.note) snprintf(o.note, sizeof o.note, "%s", note);
     if (o.busy) o.button = NULL;
+    return o;
+}
+
+/* ---- "Switch to ODE" (the Mac's CheckUpdate.swift) ---- */
+
+#define REL_SWITCH_ASK "The music stops and the Pi restarts. ODE then starts every time. You can go back on ODE's page: System \342\206\222 \316\262ETA OS."
+#define REL_SWITCH_AGAIN "ODE didn't come up last time. If it doesn't show up within 5 minutes, switch the Pi off and on, and \316\262ETA OS is back."
+static inline const char *rel_switch_ask(bool no_way_back) { return no_way_back ? REL_SWITCH_ASK "\n\n" REL_SWITCH_AGAIN : REL_SWITCH_ASK; }
+/* The row in the receiver panel. other: rx_other; update, state: how far eta-send's update and its switch are; why: the switch's error.
+ * since: when it was asked for here; 0: it wasn't, and the end of an older one isn't shown. In the first 2 s the status may still have that one. */
+static inline bool rel_switch_runs(const char *state, double since, double now) { return rel_runs(state) || (since > 0 && now - since < 2); }
+/* The update's state for rel_switch_says: one that is still downloaded, or just handed over, counts as under way. */
+static inline const char *rel_update_for_switch(const rel_rx *r, const char *update, double now) { return !rel_runs(update) && rel_begins(r, now) ? "asking" : update; }
+static inline rel_row rel_switch_says(const char *other, const char *update, const char *state, const char *why, double since, double now)
+{
+    rel_row o = { 0 };
+    const char *note = "";
+    o.busy = rel_switch_runs(state, since, now);
+    if (o.busy) note = "Switching to ODE\342\200\246";
+    else if (since > 0 && !strcmp(state, "done")) note = "ODE is running.";
+    else if (since > 0 && !strcmp(state, "failed")) {
+        o.red = true;
+        note = !strncmp(why, "ODE doesn't answer", 18) ? "ETA can't reach the Pi. Open ODE's page: if it is there, ODE runs, and ETA may be switched off on it. If there is no page, switch the Pi off and on: \316\262ETA OS comes back, or ODE starts again."
+             : why[0] ? why : "The switch failed.";   /* "ODE didn't start. \316\262ETA OS is running again.", or why it wasn't begun */
+    }
+    snprintf(o.note, sizeof o.note, "%s", note);
+    if (!o.busy && !rel_runs(update) && !strcmp(other, "ode-os")) o.button = "Switch to ODE";
     return o;
 }
 #endif

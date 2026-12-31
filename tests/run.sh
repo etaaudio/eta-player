@@ -5,12 +5,16 @@ set -e
 cd "$(dirname "$0")/.."
 OUT=${TMPDIR:-/tmp}/eta-player-tests; mkdir -p "$OUT"
 C="${CC:-cc} -Wall -Wextra -Werror -fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all -g"
+# The Mac reads the same files when ETA is built, and its compiler refuses sprintf: so does this one.
+if [ "$(uname)" != Darwin ]; then echo 'extern int sprintf(char *, const char *, ...) __attribute__((deprecated("a Mac refuses it: snprintf")));' > "$OUT/as_a_mac.h"; C="$C -include $OUT/as_a_mac.h"; fi
 $C -std=c11 tests/test_modes.c -o "$OUT/test_modes" -lm
 echo "== modes"; "$OUT/test_modes"
 $C -std=c11 -Ieta-sender/eta-protocol/common tests/test_device.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_device"
 echo "== device"; "$OUT/test_device"
-$C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
-$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm
+$C -O1 -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_library.c windows/library.c windows/json.c eta-library/LibraryCore.c -o "$OUT/test_library" -lm
+$C -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_listening.c windows/listening.c windows/json.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_listening" -lm
+$C -O1 -std=gnu11 -D_GNU_SOURCE -Ieta-library tests/test_mix.c windows/mix.c windows/insights.c windows/listening.c windows/json.c windows/library.c eta-library/LibraryCore.c -o "$OUT/test_mix" -lm
+$C -O1 -std=c11 -Ieta-sender/eta-protocol/common tests/test_convert.c eta-sender/eta-protocol/common/eta_format.c eta-sender/eta-protocol/common/eta_proto.c -o "$OUT/test_convert" -lm $([ "$(uname)" != Darwin ] || echo "-framework Security -framework CoreFoundation")
 echo "== convert"; "$OUT/test_convert"
 echo "== lossy songs in a queue"
 if [ "$(uname)" = Darwin ]; then echo "NOT TRIED: needs Linux (eta-send's player.c); GitHub runs it"; else
@@ -20,6 +24,10 @@ $C -std=gnu11 -D_GNU_SOURCE -I$P -Ieta-sender/linux/eta-send tests/lossy_test.c 
 "$OUT/lossy_test" "$L"; rm -rf "$L"
 fi
 echo "== library"; "$OUT/test_library"
+echo "== listening log"; L=$(mktemp -d "$OUT/log.XXXXXX"); "$OUT/test_listening" "$L"; rm -rf "$L"
+echo "== Mix"; "$OUT/test_mix"
+$C -std=c11 mac/App/art_query.c tests/test_art_query.c -o "$OUT/test_art_query"
+echo "== what Album Art searches for"; "$OUT/test_art_query"
 WMA_SAN="-fsanitize=${SAN:-address,undefined} -fno-sanitize-recover=all" sh tests/wma.sh
 echo "== the Mac's installer"; sh tests/install_parts_test.sh
 echo "== an app that names the computer that built it is refused, and a build that warns"

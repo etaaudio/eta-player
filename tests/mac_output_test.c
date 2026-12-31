@@ -3,6 +3,7 @@
 #include "../mac/App/Output.c"
 #include <assert.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -65,9 +66,67 @@ static void same(const char *path, const uint8_t *pcm, uint32_t frames, eta_phys
     free(buf); free(R.b);
 }
 
+/* A song's first sound as an output with only the song's own rate gets it, in 24 bits: with Convert When Needed (Dither: Automatic), and this switch of the ETA Filter. */
+enum { HEARD = 30000 };
+static void heard(const char *path, bool dithers, int want, int32_t *to, bool lossy, bool runs)
+{
+    char r[200];
+    start(path);
+    convert = dithers; filter = want;
+    assert((S.p == ETA_PHYS_S24_4) == lossy && altered(S.p) == (dithers && ((lossy && !undithered) || (want == FILTER_ON && eta_filter_installed()))));   /* a switch left on without the add-on changes nothing */
+    if (dithers) { free(R.b); assert(begin_as(S.p, S.rate, ETA_PHYS_S24_3, S.rate, false) && ring_open()); }
+    shows();
+    assert((strstr(with_form("{}"), "\"filter\":true") != NULL) == runs);
+    uint32_t at = 0, lead = S.rate / 5;
+    for (int k = 0; at < lead + HEARD; k++) {
+        int32_t x[1024];
+        assert(k < 1000000);
+        while (feed()) {}
+        for (uint32_t i = 0, n = take(A_32, (uint8_t *)x, 8, 4, 512); i < n; i++, at++) if (at >= lead && at < lead + HEARD) to[at - lead] = x[2 * i] >> 8;
+    }
+    assert(!over());
+    if (dithers && lossy) { undithered = !undithered; assert(over()); undithered = !undithered; assert(!over()); }   /* nor does this */
+    if (!dithers && lossy) { convert = true; assert(over()); }   /* turned on in the middle, it doesn't wait for the next song */
+    conv_close(&C); free(R.b);
+    convert = false; filter = FILTER_AUTO; to_rate = 0;
+    command("play stop", r, sizeof r);
+}
+static void automatic(const char *what, const char *path, bool lossy)
+{
+    static int32_t plain[HEARD], off[HEARD], own[HEARD], on[HEARD];
+    char full[PATH_MAX];
+    assert(realpath(path, full));
+    heard(full, false, FILTER_AUTO, plain, lossy, false);   /* Dither: Off */
+    heard(full, false, FILTER_ON, own, lossy, false);       /* and the filter needs the converter */
+    assert(!memcmp(plain, own, sizeof plain));
+    undithered = true;   /* the DSP switch is off: the converter runs, and gives every sample as it is */
+    heard(full, true, FILTER_AUTO, own, lossy, false);
+    undithered = false;
+    assert(!memcmp(plain, own, sizeof plain));
+    heard(full, true, FILTER_OFF, off, lossy, false);
+    heard(full, true, FILTER_AUTO, own, lossy, false);   /* never touched: off, for a lossy song too */
+    heard(full, true, FILTER_ON, on, lossy, eta_filter_installed());
+    double e[3] = { 0 };
+    uint32_t dither = 0;
+    for (int i = 0; i < HEARD; i++) {
+        assert(abs(off[i] - plain[i]) <= (lossy ? 1 : 0));
+        dither += off[i] != plain[i];
+        e[0] += (double)plain[i] * plain[i]; e[1] += (double)own[i] * own[i]; e[2] += (double)on[i] * on[i];
+    }
+    assert(e[0] > 0 && (dither > 0) == lossy);
+    assert(!memcmp(own, off, sizeof own));
+    if (!eta_filter_installed()) assert(!memcmp(on, off, sizeof on));   /* not installed: plain dither */
+    if (eta_filter_installed()) assert(e[2] < e[0]);   /* quieter, which makes room for the bass */
+    printf("ok   output: %s: %s\n", what, lossy ? "dither by itself, none with Dither off, and the ETA Filter only once it is switched on" : "every sample as it is, until the ETA Filter is switched on");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--play-here")) return out_process(argv[2]);
+    const char *addon = getenv("ETA_FILTER_TEST_ADDON"), *hex = getenv("ETA_FILTER_TEST_SIGNER");   /* tests/eta_filter.sh: all of this again with an add-on */
+    addon_signer by = { { 0 }, NULL };
+    for (int i = 0; addon && hex && i < 32; i++) { unsigned v; assert(sscanf(hex + 2 * i, "%2x", &v) == 1); by.sha256[i] = (uint8_t)v; }
+    assert(!addon || !eta_filter_load(addon, hex ? &by : NULL));
     char dir[] = "/tmp/eta-output-XXXXXX", a[80], b[80], c[80], cmd[1200], text[4000];
     assert(mkdtemp(dir));
     snprintf(a, sizeof a, "%s/a.wav", dir); snprintf(b, sizeof b, "%s/b.wav", dir); snprintf(c, sizeof c, "%s/b.m4a", dir);
@@ -96,6 +155,16 @@ int main(int argc, char **argv)
     for (int i = 0; i < 40; i++) { while (feed()) {} uint8_t x[4096]; while (take(A_32, x, 8, 4, 512)) {} }
     assert(!out_exact);
     puts("ok   output: WMA too");
+    command("play stop", text, sizeof text); free(R.b);
+    automatic("MP3", "../tests/lossy/tone.mp3", true);
+    automatic("AAC", "../tests/lossy/tone-aac.m4a", true);
+    automatic("WMA", "../tests/tagged.wma", true);
+    automatic("ALAC", "../tests/lossy/tone-alac.m4a", false);
+    automatic("WAV", a, false);
+    snprintf(c, sizeof c, "%s/a.flac", dir);
+    snprintf(cmd, sizeof cmd, "afconvert -f flac -d flac %s %s", a, c);
+    assert(!system(cmd));
+    automatic("FLAC", c, false);
 
     /* a radio station: a file that names a pipe (RadioPlay.swift) */
     char pipe_[80], tick[80];
@@ -196,7 +265,7 @@ int main(int argc, char **argv)
     start(a);
     assert(begin_as(ETA_PHYS_S16, 44100, ETA_PHYS_S24_3, 176400, true) && ring_open());
     shows();
-    assert(changed() && to_dsd == 64 && altered());
+    assert(changed() && to_dsd == 64 && altered(S.p));
     uint8_t was = 0;
     for (int k = 0; !over() && k < 1000000; k++) {
         uint8_t x[1536];
@@ -281,13 +350,16 @@ int main(int argc, char **argv)
     puts("ok   output: Stop frees the device sooner than a pause");
 
     /* the whole second process, on a device that isn't there */
-    snprintf(cmd, sizeof cmd, "{ printf 'play files 0\\t%s\\n'; sleep 2; printf 'status\\n'; sleep 1; } | '%s' --play-here no-such-device > %s/said", a, argv[0], dir);
+    snprintf(cmd, sizeof cmd,   /* each command waits for the answer before it, as in the window: a slow Mac needs seconds to start the process, and it takes one command at a time */
+             "F='%s/said'; : > \"$F\"; got() { i=0; while [ $(wc -l < \"$F\") -lt $1 ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }; "
+             "{ printf 'play filter loud\\n'; got 1; printf 'play filter off\\n'; got 2; printf 'play files 0\\t%s\\n'; got 3; sleep 2; printf 'status\\n'; got 4; } | '%s' --play-here no-such-device >> \"$F\"", dir, a, argv[0]);
     assert(!system(cmd));
     snprintf(cmd, sizeof cmd, "%s/said", dir);
     FILE *f = fopen(cmd, "r");
     text[fread(text, 1, sizeof text - 1, f)] = 0;
     fclose(f);
     printf("%s", text);
+    assert(!strncmp(text, "{\"ok\":false,\"error\":\"filter: auto, on or off\"}\n{\"ok\":true}\n", 59));
     assert(strstr(text, "{\"ok\":true,\"count\":1}\n") && strstr(text, "The output isn't connected.") && strstr(text, "\"stuck\":false") && strstr(text, "\"player\":null}\n"));
     puts("ok   output: the second process answers, says what is wrong, and ends with its input");
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);

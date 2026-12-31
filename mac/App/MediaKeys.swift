@@ -37,21 +37,22 @@ extension Player {
     private var keys: [MPRemoteCommand] = []
 
     private func start() {
-        follow = p?.$status.receive(on: RunLoop.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.tell() } }
+        follow = p.map { $0.$status.map { _ in }.merge(with: $0.$coming.map { _ in }).receive(on: RunLoop.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.tell() } } }
         guard keys.isEmpty else { return }
         let c = MPRemoteCommandCenter.shared()
-        on(c.playCommand) { p, _ in p.run("play resume") }
-        on(c.pauseCommand) { p, _ in p.run("play pause") }
-        on(c.togglePlayPauseCommand) { p, _ in p.run("play toggle") }
+        on(c.playCommand, loads: true) { p, _ in p.run("play resume") }
+        on(c.pauseCommand, loads: true) { p, _ in p.run("play pause") }
+        on(c.togglePlayPauseCommand, loads: true) { p, _ in p.run("play toggle") }
         on(c.nextTrackCommand) { p, _ in p.run("play next") }
         on(c.previousTrackCommand) { p, _ in p.run("play prev") }
         on(c.changePlaybackPositionCommand) { p, at in if let at, at.isFinite, at >= 0 { p.run("play seek \(at)") } }
         keys.forEach { $0.isEnabled = false }
     }
 
-    private func on(_ c: MPRemoteCommand, _ f: @escaping @MainActor (Player, Double?) -> Void) {
+    /// `loads`: also while the first song is on its way, when there is no other to steer yet.
+    private func on(_ c: MPRemoteCommand, loads: Bool = false, _ f: @escaping @MainActor (Player, Double?) -> Void) {
         keys.append(c)
-        Self.listen(c) { [weak self] at in if let p = self?.p, p.player != nil || p.quiet != nil { f(p, at) } }
+        Self.listen(c) { [weak self] at in if let p = self?.p, p.player != nil || p.quiet != nil || loads && p.busy { f(p, at) } }
     }
     // Outside the main actor: MediaPlayer calls both of these on queues of its own.
     private nonisolated static func listen(_ c: MPRemoteCommand, _ f: @escaping @MainActor (Double?) -> Void) {
@@ -64,8 +65,10 @@ extension Player {
     private nonisolated static func artwork(_ i: NSImage) -> MPMediaItemArtwork { MPMediaItemArtwork(boundsSize: i.size) { _ in i } }
 
     private func tell() {
-        let quiet = p?.quiet, t = p?.track ?? quiet
-        let new = Told(p?.player ?? (quiet == nil ? nil : [:]), title: t?.title, artist: t?.artist, album: t?.album, cover: t?.url)
+        let t = p?.track ?? p?.quiet ?? p?.starting
+        var player = p?.player ?? (p?.quiet == nil && p?.busy != true ? nil : [:])
+        if let p, p.onItsWay { player?["state"] = p.plays ? "playing" : "paused" }
+        let new = Told(player, title: t?.title, artist: t?.artist, album: t?.album, cover: t?.url)
         if let new, let told, new.follows(told) { return }
         guard new != nil || told != nil else { return }
         told = new

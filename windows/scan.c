@@ -30,8 +30,9 @@ static void put_file(files *o, const char *path, double changed)
 }
 static void files_free(files *o) { for (int i = 0; i < o->n; i++) free(o->f[i].path); for (int i = 0; i < o->nunread; i++) free(o->unread[i]); free(o->f); free(o->unread); map_free(&o->beside); memset(o, 0, sizeof *o); }
 
+typedef void (*inner)(void *arg, const wchar_t *dir, int deep);   /* for each folder in a folder */
 /* A folder's music, in Explorer's order. Hidden folders, @eaDir (a Synology's own copies) and links are left out: a link could lead round in a circle. */
-static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *stop)
+static void list_one(files *o, const wchar_t *dir, int deep, volatile LONG *stop, inner sub, void *arg)
 {
     wchar_t p[LONG_PATH];
     char u[3 * LONG_PATH];
@@ -62,10 +63,12 @@ static void list_folder(files *o, const wchar_t *dir, int deep, volatile LONG *s
     if (n) qsort(e, (size_t)n, sizeof *e, by_name);
     for (int i = 0; i < n; i++) {
         if (swprintf(p, N(p), L"%ls\\%ls", dir, e[i].name) < 0) continue;   /* longer than anything of ours takes */
-        if (e[i].dir) list_folder(o, p, deep + 1, stop); else put_file(o, utf8(p, u, sizeof u), e[i].changed);
+        if (e[i].dir) sub(arg, p, deep + 1); else put_file(o, utf8(p, u, sizeof u), e[i].changed);
     }
     free(e);
 }
+static void go_in(void *o, const wchar_t *dir, int deep) { list_one(o, dir, deep, NULL, go_in, o); }
+static void list_folder(files *o, const wchar_t *dir) { go_in(o, dir, 0); }   /* with all in it, in order */
 
 enum { UNREADABLE = -1 };   /* a rate: Windows was asked and doesn't know either. 0 in the library is from before it was asked */
 song *read_song(const char *path, double changed)
@@ -85,11 +88,11 @@ song *read_song(const char *path, double changed)
     return s;
 }
 
-/* ---- files for the playlist ---- */
+/* ---- files to play, and folders for the library ---- */
 
 void added_free(added *a) { for (int i = 0; i < a->n; i++) song_drop(a->s[i]); for (int i = 0; i < a->ndirs; i++) free(a->dirs[i]); free(a->s); free(a->dirs); free(a); }
 
-typedef struct { char **p; int n, dropped; } paths;
+typedef struct { char **p; int n; } paths;
 static DWORD WINAPI add_thread(void *arg)
 {
     paths *j = arg;
@@ -97,12 +100,17 @@ static DWORD WINAPI add_thread(void *arg)
     files all = { 0 };
     wchar_t w[LONG_PATH];
     if (!a || !(a->dirs = calloc((size_t)j->n + 1, sizeof(char *)))) abort();
-    a->dropped = j->dropped;
     for (int i = 0; i < j->n; i++) {
         DWORD at = GetFileAttributesW(wide(j->p[i], w, N(w)));
-        if (at == INVALID_FILE_ATTRIBUTES) { free(j->p[i]); continue; }
-        if (at & FILE_ATTRIBUTE_DIRECTORY) { a->folders = true; list_folder(&all, w, 0, NULL); a->dirs[a->ndirs++] = j->p[i]; continue; }
-        if (is_music(j->p[i])) { a->files = true; put_file(&all, j->p[i], changed_at(j->p[i])); }
+        if (at != INVALID_FILE_ATTRIBUTES && at & FILE_ATTRIBUTE_DIRECTORY) {
+            files in = { 0 };
+            a->folders = true;
+            list_folder(&in, w);
+            if (in.n) a->dirs[a->ndirs++] = j->p[i]; else free(j->p[i]);
+            files_free(&in);
+            continue;
+        }
+        if (at != INVALID_FILE_ATTRIBUTES && is_music(j->p[i])) put_file(&all, j->p[i], changed_at(j->p[i]));
         free(j->p[i]);
     }
     if (!(a->s = calloc((size_t)all.n + 1, sizeof *a->s))) abort();
@@ -112,37 +120,27 @@ static DWORD WINAPI add_thread(void *arg)
     if (!PostMessageW(win, WM_APP_ADDED, 0, (LPARAM)a)) added_free(a);
     return 0;
 }
-void add_paths(char **p, int n, int dropped)
+void add_paths(char **p, int n)
 {
     paths *j = malloc(sizeof *j);
     if (!j) abort();
-    *j = (paths){ p, n, dropped };
+    *j = (paths){ p, n };
     HANDLE t = CreateThread(NULL, 0, add_thread, j, 0, NULL);
     if (t) CloseHandle(t);
 }
 
-static DWORD WINAPI list_thread(void *arg)
+static DWORD WINAPI read_thread(void *arg)
 {
-    added *all = arg, *a = NULL;
-    ULONGLONG since = GetTickCount64();
-    for (int i = 0; i < all->n; i++) {
-        if (!a) { a = calloc(1, sizeof *a); if (!a || !(a->s = calloc((size_t)(all->n - i), sizeof *a->s))) abort(); a->from = i; }
-        a->s[a->n++] = read_song(all->s[i]->path, changed_at(all->s[i]->path));
-        if (i + 1 < all->n && GetTickCount64() - since < 400) continue;
-        PostMessageW(win, WM_APP_READ, i + 1 == all->n, (LPARAM)a);
-        a = NULL;
-        since = GetTickCount64();
-    }
-    added_free(all);
+    song *s = read_song(arg, changed_at(arg));
+    free(arg);
+    if (!PostMessageW(win, WM_APP_READ, 0, (LPARAM)s)) song_drop(s);
     return 0;
 }
-void read_list(song *const *s, int n)
+void read_later(const char *path)
 {
-    added *a = calloc(1, sizeof *a);
-    if (!a || !(a->s = calloc((size_t)n + 1, sizeof *a->s))) abort();
-    for (int i = 0; i < n; i++) a->s[a->n++] = song_ref(s[i]);
-    HANDLE t = CreateThread(NULL, 0, list_thread, a, 0, NULL);
-    if (t) CloseHandle(t); else added_free(a);
+    char *p = _strdup(path);
+    HANDLE t = p ? CreateThread(NULL, 0, read_thread, p, 0, NULL) : NULL;
+    if (t) CloseHandle(t); else free(p);
 }
 
 /* ---- the library ---- */
@@ -164,7 +162,7 @@ static bool unsaved;
 static bool anew;     /* everything is to be read again: until a look got through the files and the covers. ponytail: after another order it starts over; a mark at each song if that ever takes too long */
 static HANDLE rests;   /* set while nothing is looked for: all is saved */
 
-void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); for (int i = 0; i < n->nmissing; i++) free(n->missing[i]); free(n->folders); free(n->missing); free(n); }
+void news_free(news *n) { if (!n) return; shelf_free(n->s); for (int i = 0; i < n->neach; i++) song_drop(n->each[i]); free(n->each); for (int i = 0; i < n->nfolders; i++) free(n->folders[i]); for (int i = 0; i < n->nmissing; i++) free(n->missing[i]); free(n->folders); free(n->missing); free(n); }
 
 static bool is_gone(const song *s, void *arg) { (void)arg; for (int i = 0; i < ngone; i++) if (path_inside(s->path, gone[i])) return true; return false; }
 static void publish(void)
@@ -173,6 +171,7 @@ static void publish(void)
     if (!n || !(n->folders = calloc((size_t)K.nfolders + 1, sizeof(char *)))) abort();
     for (int i = 0; i < K.nfolders; i++) n->folders[n->nfolders++] = _strdup(K.folders[i]);
     n->s = shelf_make(&K, as_one, is_gone, NULL);
+    n->each = keep_folders(&K, &n->neach);
     if (ngone && !(n->missing = calloc((size_t)ngone, sizeof(char *)))) abort();
     for (int i = 0; i < ngone; i++) n->missing[n->nmissing++] = _strdup(gone[i]);
     said_missing = ngone;
@@ -180,13 +179,31 @@ static void publish(void)
 }
 static void doing(const wchar_t *t) { wchar_t *w = _wcsdup(t); if (w && !PostMessageW(win, WM_APP_DOING, 0, (LPARAM)w)) free(w); }
 
+/* The same for the suggestions add-on, which reads the Mac's format. It may have the file open: then the next save does it, or the next start, as this one is older than library.txt. */
+static void save_json(void)
+{
+    wchar_t p[LONG_PATH], q[LONG_PATH];
+    FILE *f = _wfopen(app_file(L"library.json.new", q), L"wb");
+    if (!f) return;
+    bool ok = keep_json(&K, f);
+    app_file(L"library.json", p);
+    if (fclose(f) || !ok) return;
+    for (int i = 0; i < 20 && !MoveFileExW(q, p, MOVEFILE_REPLACE_EXISTING); i++) Sleep(50);
+}
+static bool json_old(void)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a, b;
+    wchar_t w[LONG_PATH];
+    return GetFileAttributesExW(app_file(L"library.txt", w), GetFileExInfoStandard, &a) && (!GetFileAttributesExW(app_file(L"library.json", w), GetFileExInfoStandard, &b) || CompareFileTime(&b.ftLastWriteTime, &a.ftLastWriteTime) < 0);
+}
+
 static void save(void)
 {
     wchar_t p[LONG_PATH], q[LONG_PATH];
     FILE *f = _wfopen(app_file(L"library.new", q), L"wb");
     if (!f) return;
     bool ok = keep_save(&K, f);
-    if (!fclose(f) && ok && MoveFileExW(q, app_file(L"library.txt", p), MOVEFILE_REPLACE_EXISTING)) unsaved = false;
+    if (!fclose(f) && ok && MoveFileExW(q, app_file(L"library.txt", p), MOVEFILE_REPLACE_EXISTING)) { unsaved = false; save_json(); }
 }
 
 typedef struct { map found; files *f; } here;
@@ -197,6 +214,105 @@ static bool stays(const song *s, void *arg)   /* there, or in a folder that can'
     for (int i = 0; i < h->f->nunread; i++) if (path_inside(s->path, h->f->unread[i])) return true;
     for (int i = 0; i < K.nfolders; i++) if (path_inside(s->path, K.folders[i])) return false;
     return true;
+}
+
+/* ---- many files at once ---- */
+
+/* Most of the time goes on waiting for the network. Twice the cores, as on the Mac, where that was measured with 3,000 songs on a share. */
+enum { HANDS_LEAST = 8, HANDS_MOST = 32, COVERS_AT_ONCE = 4 };   /* covers: so that a NAS keeps up */
+static int hands(void) { SYSTEM_INFO si; GetSystemInfo(&si); int n = 2 * (int)si.dwNumberOfProcessors; return n < HANDS_LEAST ? HANDS_LEAST : n > HANDS_MOST ? HANDS_MOST : n; }
+static int hire(HANDLE *h, int most, LPTHREAD_START_ROUTINE work, void *arg) { int n = 0; while (n < most && (h[n] = CreateThread(NULL, 0, work, arg, 0, NULL))) n++; if (!n) work(arg); return n; }
+static SRWLOCK disk = SRWLOCK_INIT;   /* hard disks are read one file at a time */
+static bool disk_turn(const char *path) { bool is = on_hard_disk(path); if (is) AcquireSRWLockExclusive(&disk); return is; }
+static void disk_done(bool was) { if (was) ReleaseSRWLockExclusive(&disk); }
+
+typedef struct { wchar_t *dir; int deep; } level;
+typedef struct { SRWLOCK l; CONDITION_VARIABLE more; level *todo; int n, cap, busy; files all; } listing;
+static void to_list(void *arg, const wchar_t *dir, int deep)
+{
+    listing *t = arg;
+    AcquireSRWLockExclusive(&t->l);
+    if (t->n == t->cap) { t->cap = t->cap ? 2 * t->cap : 64; if (!(t->todo = realloc(t->todo, (size_t)t->cap * sizeof *t->todo))) abort(); }
+    t->todo[t->n].deep = deep;
+    if (!(t->todo[t->n++].dir = _wcsdup(dir))) abort();
+    ReleaseSRWLockExclusive(&t->l);
+    WakeConditionVariable(&t->more);
+}
+static void files_join(files *to, files *f)
+{
+    if (f->n && !(to->f = realloc(to->f, (size_t)(to->cap = to->n + f->n) * sizeof *to->f))) abort();
+    if (f->nunread && !(to->unread = realloc(to->unread, (size_t)(to->nunread + f->nunread) * sizeof *to->unread))) abort();
+    for (int i = 0; i < f->n; i++) to->f[to->n++] = f->f[i];
+    for (int i = 0; i < f->nunread; i++) to->unread[to->nunread++] = f->unread[i];
+    for (size_t i = 0; i < f->beside.cap; i++) if (f->beside.k[i]) *map_at(&to->beside, f->beside.k[i], true) = f->beside.v[i];
+    free(f->f); free(f->unread); map_free(&f->beside);
+}
+static DWORD WINAPI lister(void *arg)
+{
+    listing *t = arg;
+    files mine = { 0 };
+    char u[3 * LONG_PATH];
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    AcquireSRWLockExclusive(&t->l);
+    for (;;) {
+        while (!t->n && t->busy) SleepConditionVariableSRW(&t->more, &t->l, INFINITE, 0);   /* one that is being listed may have more in it */
+        if (!t->n) break;
+        level one = t->todo[--t->n];
+        t->busy++;
+        ReleaseSRWLockExclusive(&t->l);
+        bool turn = disk_turn(utf8(one.dir, u, sizeof u));
+        list_one(&mine, one.dir, one.deep, &stop, to_list, t);
+        disk_done(turn);
+        free(one.dir);
+        AcquireSRWLockExclusive(&t->l);
+        if (!--t->busy) WakeAllConditionVariable(&t->more);
+    }
+    files_join(&t->all, &mine);
+    ReleaseSRWLockExclusive(&t->l);
+    return 0;
+}
+static files list_all(void)   /* the library's folders, in any order */
+{
+    listing t = { .l = SRWLOCK_INIT, .more = CONDITION_VARIABLE_INIT };
+    wchar_t w[LONG_PATH];
+    HANDLE h[HANDS_MOST];
+    for (int i = 0; i < K.nfolders; i++) to_list(&t, wide(K.folders[i], w, N(w)), 0);
+    int n = hire(h, hands(), lister, &t);
+    if (n) WaitForMultipleObjects((DWORD)n, h, TRUE, INFINITE);
+    for (int i = 0; i < n; i++) CloseHandle(h[i]);
+    free(t.todo);
+    return t.all;
+}
+
+/* job(arg, i) for each i below n on threads of their own, and got(arg, i) on this one as each is done, so that a slow file holds up only itself. Once `stop` is set no more begin; got has those that did. i is -1 while nothing comes. */
+typedef void (*part)(void *arg, int i);
+typedef struct { part job; void *arg; int n; volatile LONG next, ndone, *done; HANDLE some; } crew;   /* done: which, + 1; 0: not yet */
+static DWORD WINAPI hand(void *arg)
+{
+    crew *c = arg;
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
+    for (LONG i; !stop && (i = InterlockedIncrement(&c->next) - 1) < c->n;) {
+        c->job(c->arg, i);
+        InterlockedExchange(&c->done[InterlockedIncrement(&c->ndone) - 1], i + 1);
+        SetEvent(c->some);
+    }
+    CoUninitialize();
+    return 0;
+}
+static void many(int n, int most, part job, part got, void *arg)
+{
+    crew c = { .job = job, .arg = arg, .n = n, .some = CreateEventW(NULL, FALSE, FALSE, NULL) };
+    HANDLE h[HANDS_MOST];
+    int k = 0, hired = 0;
+    if (!(c.done = calloc((size_t)n + 1, sizeof *c.done)) || !c.some) abort();
+    if (n) hired = hire(h, most < n ? most : n, hand, &c);
+    while (k < n && !stop) { if (c.done[k]) { got(arg, c.done[k] - 1); k++; } else if (WaitForSingleObject(c.some, 500) == WAIT_TIMEOUT) got(arg, -1); }
+    if (hired) WaitForMultipleObjects((DWORD)hired, h, TRUE, INFINITE);
+    for (int i = 0; i < hired; i++) CloseHandle(h[i]);
+    for (; k < n && c.done[k]; k++) got(arg, c.done[k] - 1);
+    CloseHandle(c.some);
+    free((void *)c.done);
 }
 
 /* Songs are heard side by side, a batch at a time: as many as should take five seconds, going by the batch before. What was heard then goes into the library together. */
@@ -225,14 +341,12 @@ static void hear_batch(const wchar_t *what, int of)   /* what `hear` was given *
     wchar_t t[120];
     SYSTEM_INFO si;
     HANDLE h[EARS_MOST];
-    int n = 0;
     ULONGLONG from = GetTickCount64();
     GetSystemInfo(&si);
     int most = (int)si.dwNumberOfProcessors - 1;
     most = most < 1 ? 1 : most > EARS_MOST ? EARS_MOST : most;
     next_ear = 0;
-    while (n < most && n < nears && (h[n] = CreateThread(NULL, 0, listener, NULL, 0, NULL))) n++;
-    if (!n) listener(NULL);
+    int n = hire(h, most < nears ? most : nears, listener, NULL);
     do { LONG i = next_ear; swprintf(t, N(t), L"%ls, %d of %d", what, ear[i < 1 ? 0 : i > nears ? nears - 1 : i - 1].at, of); doing(t); } while (n && WaitForMultipleObjects((DWORD)n, h, TRUE, 500) == WAIT_TIMEOUT);
     for (int i = 0; i < n; i++) CloseHandle(h[i]);
     for (int i = 0; i < nears; i++) if (ear[i].done) { keep_put(&K, song_heard(ear[i].g, ear[i].bpm, ear[i].key)); unsaved = true; }
@@ -308,92 +422,162 @@ static uint64_t beside(files *all, const char *song)   /* for cover_look; 0: its
 }
 static void share(const shelf *parts) { map m = { 0 }; shelf_shared(parts, &m); covers_shared(m); }
 
+/* A look through the folders. Only the library's thread has it; the others read files for it. */
+typedef struct { const char *first; double date; uint64_t by; int at; bool knew, away, skipped, is, kept; eta_seen e; } face;   /* a cover to look at. at: its album */
+typedef struct {
+    files all;
+    int *todo; song **got;   /* which of all.f are read, and what came of it */
+    map fresh;               /* albums with something new: their cover may be another too */
+    const shelf *s; face *faces; int nfaces;
+    volatile LONG failed;    /* samples, one after the other: the disk is full, so don't read every cover for nothing */
+    int read, told;          /* songs; and how many the window has */
+    bool some;
+    ULONGLONG shown, saved;
+} look_;
+
+static bool known_song(const file *f, const song **had, void ***once)   /* nothing to read */
+{
+    void **v = map_at(&K.songs, f->path, false);
+    *had = v && ((song *)*v)->changed == f->changed && !anew ? *v : NULL;
+    *once = map_at(&again, f->path, false);
+    return *had && !song_lacks(*had) && !(*once && **once) && !(!(*had)->f.rate && is_mf((*had)->path));
+}
+static void read_job(void *arg, int i)
+{
+    look_ *l = arg;
+    const file *f = &l->all.f[l->todo[i]];
+    bool turn = disk_turn(f->path);
+    l->got[i] = read_song(f->path, f->changed);
+    disk_done(turn);
+}
+static void read_told(look_ *l)
+{
+    wchar_t t[120];
+    ULONGLONG now = GetTickCount64();
+    if (l->read != l->told && now - l->shown > 1000) { swprintf(t, N(t), L"Reading music, %d songs", l->told = l->read); doing(t); publish(); l->shown = GetTickCount64(); }
+    if (unsaved && now - l->saved > 30000) { save(); l->saved = now; }
+}
+static void read_got(void *arg, int i)
+{
+    look_ *l = arg;
+    if (i < 0) { read_told(l); return; }
+    const song *had;
+    void **once;
+    char id[2300];
+    song *s = l->got[i];
+    known_song(&l->all.f[l->todo[i]], &had, &once);
+    bool more = once && *once, ask = had && !had->f.rate && is_mf(had->path);
+    if (more && s->changed >= 0) {
+        *once = NULL;
+        cover_gone(s->path, s->changed);
+        if (had && (had->heard || s->bpm)) { song *h = song_heard(s, had->bpm, had->key); song_drop(s); s = h; }   /* it sounds as before */
+        had = NULL;
+    }
+    if (had && s->changed < 0) { song_drop(s); return; }   /* it can't be read now: next time */
+    if (had && ask) {   /* with its length known it is also heard anew: from its first quarter on, not from its start */
+        if (s->f.rate <= 0 && (had->heard || s->bpm)) { song *h = song_heard(s, had->bpm, had->key); song_drop(s); s = h; }
+        had = NULL;
+    }
+    if (had) { song *h = song_filled(had, s->year, s->day, s->kbps); song_drop(s); keep_put(&K, h); }   /* known, but from before there were days and original dates, or bitrates */
+    else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&l->fresh, id, true) = s->path; }
+    l->some = unsaved = true;
+    l->read++;
+    read_told(l);
+}
+static void face_job(void *arg, int i)
+{
+    look_ *l = arg;
+    face *f = &l->faces[i];
+    wchar_t w[LONG_PATH];
+    uint8_t px[24 * 24 * 4];
+    if ((f->skipped = f->knew && l->failed > 2)) return;
+    if ((f->away = GetFileAttributesW(wide(f->first, w, N(w))) == INVALID_FILE_ATTRIBUTES)) return;
+    bool turn = disk_turn(f->first);
+    f->is = cover_look(f->first, f->date, f->by, px);
+    disk_done(turn);
+    f->kept = sample_there(f->first, f->date, f->by);
+    if (f->is) eta_look(px, 2, &f->e);
+}
+static bool face_done(look_ *l, const face *f, const wchar_t *what, int of)   /* false: it wasn't looked at */
+{
+    wchar_t t[120];
+    if (f->skipped || f->away) return false;
+    InterlockedExchange(&l->failed, f->kept ? 0 : l->failed + 1);
+    if (GetTickCount64() - l->shown > 1500) { swprintf(t, N(t), L"%ls, %d of %d", what, f->at + 1, of); doing(t); if (l->some) publish(); l->shown = GetTickCount64(); }
+    return true;
+}
+static void colour_got(void *arg, int i)
+{
+    look_ *l = arg;
+    if (i < 0) return;
+    const face *f = &l->faces[i];
+    const char *id = l->s->a[f->at].id;
+    if (f->skipped || f->away) return;
+    if (f->is || f->kept || !map_at(&K.looks, id, false)) {   /* else its folder went away just now */
+        keep_look(&K, id, f->is ? (look){ f->e.hue, f->e.light, true } : (look){ -1, 0, false }, f->is ? f->e.small : NULL);
+        unsaved = l->some = true;
+    }
+    face_done(l, f, L"Finding cover colors", l->s->n);
+}
+static void sample_got(void *arg, int i) { look_ *l = arg; if (i >= 0) face_done(l, &l->faces[i], L"Looking at covers", l->s->n); }
+
 static void look_through(int what)
 {
-    files all = { 0 };
-    wchar_t w[LONG_PATH], t[120];
-    char id[2300];
-    map fresh = { 0 };   /* albums with something new: their cover may be another too */
-    ULONGLONG shown = GetTickCount64(), saved = shown;
-    bool some = false;
-    int read = 0;
+    look_ l = { .shown = GetTickCount64(), .saved = GetTickCount64() };
+    wchar_t w[LONG_PATH];
+    const song *had;
+    void **once;
+    int n = 0;
     if (what) doing(L"Looking for music\u2026");
-    for (int i = 0; i < K.nfolders && !stop; i++) list_folder(&all, wide(K.folders[i], w, N(w)), 0, &stop);
+    l.all = list_all();
     for (int i = 0; i < ngone; i++) free(gone[i]);
     free(gone);
-    gone = calloc((size_t)all.nunread + 1, sizeof *gone);
-    for (ngone = 0; gone && ngone < all.nunread; ngone++) if (!(gone[ngone] = _strdup(all.unread[ngone]))) break;
-    for (int i = 0; i < all.n && !stop; i++) {
-        void **v = map_at(&K.songs, all.f[i].path, false);
-        const song *had = v && ((song *)*v)->changed == all.f[i].changed && !anew ? *v : NULL;
-        void **once = map_at(&again, all.f[i].path, false);
-        bool more = once && *once;
-        bool ask = had && !had->f.rate && is_mf(had->path);
-        if (had && !song_lacks(had) && !more && !ask) continue;
-        song *s = read_song(all.f[i].path, all.f[i].changed);
-        if (more && s->changed >= 0) {
-            *once = NULL;
-            cover_gone(s->path, s->changed);
-            if (had && (had->heard || s->bpm)) { song *t = song_heard(s, had->bpm, had->key); song_drop(s); s = t; }   /* it sounds as before */
-            had = NULL;
-        }
-        if (had && s->changed < 0) { song_drop(s); continue; }   /* it can't be read now: next time */
-        if (had && ask) {   /* with its length known it is also heard anew: from its first quarter on, not from its start */
-            if (s->f.rate <= 0 && (had->heard || s->bpm)) { song *t = song_heard(s, had->bpm, had->key); song_drop(s); s = t; }
-            had = NULL;
-        }
-        if (had) { song *t = song_filled(had, s->year, s->day, s->kbps); song_drop(s); keep_put(&K, t); }   /* known, but from before there were days and original dates, or bitrates */
-        else { keep_put(&K, s); album_id(s, id, sizeof id); *map_at(&fresh, id, true) = s->path; }
-        some = unsaved = true;
-        read++;
-        ULONGLONG now = GetTickCount64();
-        if (now - shown > 1000) { swprintf(t, N(t), L"Reading music, %d songs", read); doing(t); publish(); shown = GetTickCount64(); }
-        if (now - saved > 30000) { save(); saved = now; }
-    }
+    gone = calloc((size_t)l.all.nunread + 1, sizeof *gone);
+    for (ngone = 0; gone && ngone < l.all.nunread; ngone++) if (!(gone[ngone] = _strdup(l.all.unread[ngone]))) break;
+    if (!(l.todo = malloc(((size_t)l.all.n + 1) * sizeof *l.todo)) || !(l.got = calloc((size_t)l.all.n + 1, sizeof *l.got))) abort();
+    for (int i = 0; i < l.all.n; i++) if (!known_song(&l.all.f[i], &had, &once)) l.todo[n++] = i;
+    many(n, hands(), read_job, read_got, &l);
+    free(l.todo); free(l.got);
     if (!stop) {
-        here h = { { 0 }, &all };
-        size_t had = K.songs.n;
-        for (int i = 0; i < all.n; i++) map_at(&h.found, all.f[i].path, true);
+        here h = { { 0 }, &l.all };
+        size_t songs = K.songs.n;
+        for (int i = 0; i < l.all.n; i++) map_at(&h.found, l.all.f[i].path, true);
         keep_filter(&K, stays, &h);
         map_free(&h.found);
-        if (K.songs.n != had) some = unsaved = true;
+        if (K.songs.n != songs) l.some = unsaved = true;
     }
-    if (some || ngone || said_missing) publish();
+    if (l.some || ngone || said_missing) publish();
 
     shelf *s = shelf_parts(&K);
     share(s);
-    int failed = 0;   /* samples, one after the other: the disk is full, so don't read every cover for nothing */
+    l.s = s;
+    if (!(l.faces = calloc((size_t)s->n + 1, sizeof *l.faces))) abort();
     for (int i = 0; i < s->n && !stop; i++) {   /* the covers' colours */
-        uint8_t px[24 * 24 * 4];
-        eta_seen e;
-        const char *first = s->a[i].songs[0]->path;
-        double date = s->a[i].songs[0]->changed;
-        uint64_t by = beside(&all, first);
-        void **l = map_at(&K.looks, s->a[i].id, false);
-        if (l && *l && (failed > 2 || sample_there(first, date, by)) && !map_at(&fresh, s->a[i].id, false) && !(what && !((sight *)*l)->l.known) && !(((sight *)*l)->l.known && !((sight *)*l)->has)) continue;   /* known, but from before there were small ones: once more */
-        if (GetFileAttributesW(wide(first, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;   /* its folder is away */
-        bool is = cover_look(first, date, by, px), kept = sample_there(first, date, by);
-        failed = kept ? 0 : failed + 1;
-        if (!is && !kept && l && *l) continue;   /* its folder went away just now */
-        if (is) eta_look(px, 2, &e);
-        keep_look(&K, s->a[i].id, is ? (look){ e.hue, e.light, true } : (look){ -1, 0, false }, is ? e.small : NULL);
-        unsaved = some = true;
-        if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Finding cover colors, %d of %d", i + 1, s->n); doing(t); publish(); shown = GetTickCount64(); }
+        face f = { .first = s->a[i].songs[0]->path, .date = s->a[i].songs[0]->changed, .at = i };
+        f.by = beside(&l.all, f.first);
+        void **v = map_at(&K.looks, s->a[i].id, false);
+        const sight *k = v ? *v : NULL;
+        const bool as_it_was = k && !map_at(&l.fresh, s->a[i].id, false) && !(what && !k->l.known) && !(k->l.known && !k->has);
+        if (as_it_was && sample_there(f.first, f.date, f.by)) continue;
+        f.knew = as_it_was;
+        l.faces[l.nfaces++] = f;
     }
+    many(l.nfaces, COVERS_AT_ONCE, face_job, colour_got, &l);
+    free(l.faces);
     if (!stop) anew = false;
-    if (some) publish();
+    if (l.some) publish();
     if (unsaved) save();
-    some = false;
+    l.some = false;
     shelf *row = shelf_make(&K, as_one, is_gone, NULL);   /* as the window has it: albums put together may begin with another song */
-    for (int i = 0; i < row->n && !stop && failed < 3; i++) {   /* their samples */
-        uint8_t px[24 * 24 * 4];
-        const album *g = &row->a[i];
-        uint64_t by = beside(&all, g->face);
-        if (g->dated < 0 || sample_there(g->face, g->dated, by) || GetFileAttributesW(wide(g->face, w, N(w))) == INVALID_FILE_ATTRIBUTES) continue;
-        cover_look(g->face, g->dated, by, px);
-        failed = sample_there(g->face, g->dated, by) ? 0 : failed + 1;
-        if (GetTickCount64() - shown > 1500) { swprintf(t, N(t), L"Looking at covers, %d of %d", i + 1, row->n); doing(t); shown = GetTickCount64(); }
+    if (!(l.faces = calloc((size_t)row->n + 1, sizeof *l.faces))) abort();
+    l.s = row; l.nfaces = 0;
+    for (int i = 0; i < row->n && !stop; i++) {   /* their samples */
+        face f = { .first = row->a[i].face, .date = row->a[i].dated, .at = i, .knew = true };
+        f.by = beside(&l.all, f.first);
+        if (f.date >= 0 && !sample_there(f.first, f.date, f.by)) l.faces[l.nfaces++] = f;
     }
+    many(l.nfaces, COVERS_AT_ONCE, face_job, sample_got, &l);
+    free(l.faces);
     shelf_free(row);
     if (!stop) samples_tidy(s);
     /* ponytail: three songs speak for an album without tempo tags; all of them if that ever sorts badly. */
@@ -404,15 +588,15 @@ static void look_through(int what)
         }
         if (!nears || (i < s->n && nears < batch)) continue;
         hear_batch(L"Finding tempos", s->n);
-        some = true;
-        if (GetTickCount64() - shown > BATCH_MS / 2) { publish(); shown = GetTickCount64(); some = false; }
-        if (unsaved && GetTickCount64() - saved > 30000) { save(); saved = GetTickCount64(); }
+        l.some = true;
+        if (GetTickCount64() - l.shown > BATCH_MS / 2) { publish(); l.shown = GetTickCount64(); l.some = false; }
+        if (unsaved && GetTickCount64() - l.saved > 30000) { save(); l.saved = GetTickCount64(); }
     }
     nears = 0;   /* stopped before they were heard */
-    if (some) publish();
+    if (l.some) publish();
     if (unsaved) save();
     listen_for_keys(s);
-    shelf_free(s); files_free(&all); map_free(&fresh);
+    shelf_free(s); files_free(&l.all); map_free(&l.fresh);
     doing(L"");
 }
 
@@ -431,6 +615,7 @@ static DWORD WINAPI library(void *arg)
     share(s);
     shelf_free(s);
     publish();
+    if (json_old()) save_json();
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);   /* the music comes first, also at the disk */
     bool due = K.nfolders > 0;
     if (due && !K.songs.n) library_look(LOOK_CHANGED);   /* it was closed before anything was read: at once, and it says so */
@@ -446,12 +631,12 @@ static DWORD WINAPI library(void *arg)
         LeaveCriticalSection(&mu);
         if (told && !j) continue;
         told = j;   /* also when the order came just as the time was over */
-        bool look = due || !told;
+        bool look = due || !told, removed = false;
         while (j) {
             job *n = j->next;
             look |= j->what != 'e';
             if (j->what == 'a') { unsaved |= keep_add(&K, j->folder); if (what < LOOK_CHANGED) what = LOOK_CHANGED; }
-            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = true; }
+            else if (j->what == 'r') { keep_remove(&K, j->folder); unsaved = removed = true; }
             else if (j->what == 'c' || j->what == 'u') {   /* the dates needn't tell: its picture may be a file beside the songs, and a drive's clock may be coarse */
                 char id[2300];
                 for (size_t i = 0; i < K.songs.cap; i++) if (K.songs.k[i] && (j->what == 'c' ? in_album_folder : path_inside)(K.songs.k[i], j->folder)) { *map_at(&again, K.songs.k[i], true) = &again; album_id(K.songs.v[i], id, sizeof id); keep_unlook(&K, id); unsaved = true; }
@@ -459,6 +644,7 @@ static DWORD WINAPI library(void *arg)
             free(j->folder); free(j);
             j = n;
         }
+        if (removed) save();   /* first: Mix asks the add-on, which reads the file, once the window knows */
         if (told) { publish(); if (unsaved) save(); }   /* the player may be closed before anything is read */
         if (!look) continue;   /* no file is different */
         anew |= what == LOOK_EVERYTHING;
@@ -488,6 +674,15 @@ void library_undone(const char *folder) { post('u', folder); }
 void library_look(int what) { post(what, NULL); }
 void library_editions(bool one) { InterlockedExchange(&as_one, one); post('e', NULL); }
 
+bool library_kept(void)
+{
+    wchar_t p[LONG_PATH];
+    char l[40];
+    FILE *f = _wfopen(app_file(L"library.txt", p), L"rb");
+    bool is = f && fgets(l, sizeof l, f) && fgets(l, sizeof l, f) && l[0] == 'F';   /* its folders come first (keep_save) */
+    if (f) fclose(f);
+    return is;
+}
 void library_start(bool one)
 {
     as_one = one;

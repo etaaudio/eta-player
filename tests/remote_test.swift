@@ -79,7 +79,8 @@ import Network
         let older = now("}"), newer = now(#","stop":false}"#)
         check(older?.files.title == "Meridian" && older?.stop == nil && newer?.stop == false, "an older Mac doesn't know Stop, a newer one says when there is nothing to stop")
         let loud = now(#","stop":false,"volume":{"at":40,"fixed":true},"removes":true}"#)
-        check(older?.volume == nil && older?.removes == nil && loud?.volume == Now.Volume(at: 40, fixed: true) && loud?.removes == true, "nor a volume, nor taking songs off the playlist")
+        check(older?.volume == nil && older?.removes == nil && loud?.volume == Now.Volume(at: 40, fixed: true) && loud?.removes == true, "nor a volume, nor taking songs off the list")
+        check(now(#","removes":false}"#)?.removes == false, "a Mac on which ETA makes the list says that songs can't be taken off it")
         check(Link.service(key) == Link.service(key) && Link.service(key) != Link.service(other), "the Bluetooth name is the key's own")
 
         let list = (0..<20_000).map { "Song \($0)" }, packed = Shelved.pack(list)!

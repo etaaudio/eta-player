@@ -87,7 +87,7 @@ void keys_tell(void)
     static bool told_art;
     static double at_, since, of;
     if (!controls || !shows) return;
-    const song *s = now_row >= 0 && now_row < ntracks ? tracks[now_row] : NULL;
+    const song *s = now_song;
     int st = !playing ? 0 : paused ? 4 : 3;
     wchar_t what[1000];
     swprintf(what, N(what), L"%.299ls\n%.599ls", now_title, now_more);
@@ -133,9 +133,10 @@ void keys_tell(void)
 enum { MOST = 256 << 20 };
 #define HOST L"github.com"
 /* kind: what was asked. ETA's own releases (repo: ETA) and the receiver's system are looked for in the same way. */
-typedef struct { enum { CHECK, GET, LOOK, START } kind; bool rx, test, nothing; char repo[40], running[40], version[40], sum[65], name[100], path[3 * LONG_PATH]; wchar_t error[400], file[LONG_PATH]; } answer;
+typedef struct { enum { CHECK, GET, LOOK, START, SWITCH } kind; bool rx, test, nothing; char repo[40], running[40], version[40], sum[65], name[100], path[3 * LONG_PATH]; wchar_t error[400], file[LONG_PATH]; } answer;
 static bool busy;
 rel_rx rx_new;   /* the receiver's row: the window's thread only */
+double rx_switched;   /* when "Switch to ODE" was asked for here; 0: it wasn't, or its end was seen */
 
 /* One request. Returns the status code, 0 with *why when there was no answer. Into *out, or the file f with its checksum; or only where it leads (to). */
 static int fetch(const wchar_t *host, const wchar_t *path, char **out, size_t most, HANDLE f, uint8_t sum[32], wchar_t *to, const wchar_t **why)
@@ -198,12 +199,33 @@ static void refused(answer *a, int code, const wchar_t *why)
 
 /* Speakers (ETA), the beta driver, is on this PC: ETA's install.ps1 notes its certificate. */
 bool has_driver(void) { return !RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ETA", L"DriverCert", RRF_RT_REG_SZ, NULL, NULL, NULL); }
+/* The file of one version and its checksum, for rel_offer */
+static int look_at(void *ctx, const char *version)
+{
+    answer *a = ctx;
+    const wchar_t *why;
+    wchar_t path[300];
+    char *text = NULL;
+    swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, version);
+    int c = fetch(HOST, path, &text, 1 << 20, NULL, NULL, NULL, &why);
+    bool there = c == 200 && (a->rx ? rel_sum(text, NULL, a->sum, a->name) : rel_setup(text, version, has_driver(), a->sum, a->name));
+    if (c == 404) {   /* a draft, or a release without SHA256SUMS: only a receiver's is offered then */
+        swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, version);
+        c = fetch(L"api.github.com", path, &text, 4 << 20, NULL, NULL, NULL, &why);
+        there = c == 200 && a->rx && rel_described(text, a->sum, a->name);
+    }
+    free(text);
+    if (c == 200) return there ? REL_NEW : REL_NO_FILE;
+    if (c == 404) return REL_NONE;
+    refused(a, c, why);
+    return REL_FAILED;
+}
 static DWORD WINAPI newest(void *arg)
 {
     answer *a = arg;
     const wchar_t *why;
     wchar_t to[600] = L"", path[300];
-    char *feed = NULL, *sums = NULL, *api = NULL, latest[80] = "";
+    char *feed = NULL, latest[80] = "";
     swprintf(path, N(path), L"/%hs/releases/latest", a->repo);
     int c = fetch(HOST, path, NULL, 0, NULL, NULL, to, &why);
     wchar_t *tag = wcsstr(to, L"/releases/tag/v");
@@ -211,19 +233,9 @@ static DWORD WINAPI newest(void *arg)
     if (tag) utf8(tag + 15, latest, 40);
     swprintf(path, N(path), L"/%hs/releases.atom", a->repo);
     if ((c = fetch(HOST, path, &feed, 4 << 20, NULL, NULL, NULL, &why)) != 200) { refused(a, c, why); goto done; }
-    if (!rel_pick(latest, feed, a->running, a->version, &a->test)) goto done;
-    swprintf(path, N(path), L"/%hs/releases/download/v%hs/SHA256SUMS", a->repo, a->version);
-    c = fetch(HOST, path, &sums, 1 << 20, NULL, NULL, NULL, &why);
-    if (a->rx) a->nothing = c == 404 || (c == 200 && !rel_sum(sums, NULL, a->sum, a->name));
-    else a->nothing = c == 404 || (c == 200 && !rel_setup(sums, a->version, has_driver(), a->sum, a->name));
-    if (c == 404 && a->rx) {   /* a release without SHA256SUMS */
-        swprintf(path, N(path), L"/repos/%hs/releases/tags/v%hs", a->repo, a->version);
-        c = fetch(L"api.github.com", path, &api, 4 << 20, NULL, NULL, NULL, &why);
-        a->nothing = c == 404 || (c == 200 && !rel_described(api, a->sum, a->name));
-    }
-    if (c != 200 && c != 404) refused(a, c, why);
+    a->nothing = rel_offer(latest, feed, a->running, look_at, a, a->version, &a->test) == REL_NO_FILE;
 done:
-    free(feed); free(sums); free(api);
+    free(feed);
     PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
     return 0;
 }
@@ -240,6 +252,13 @@ static DWORD WINAPI dropped_file(void *arg)
 {
     answer *a = arg;
     give(a, a->kind == LOOK ? "rx update-check" : "rx update", a->path);
+    PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
+    return 0;
+}
+static DWORD WINAPI switch_over(void *arg)
+{
+    answer *a = arg;
+    give(a, "rx switch", "ode-os");
     PostMessageW(win, WM_APP_RELEASE, 0, (LPARAM)a);
     return 0;
 }
@@ -330,6 +349,15 @@ static bool say(const wchar_t *title, const wchar_t *text, const wchar_t *yes)  
     TaskDialogIndirect(&c, &r, NULL, NULL);
     return r == 100;
 }
+void rx_switch(void)
+{
+    if (!say(L"Switch to ODE?", W(rel_switch_ask(jbool(status_j, "rx_no_way_back"))), L"Switch to ODE")) return;
+    answer *a = calloc(1, sizeof *a);
+    if (!a) return;
+    a->rx = true;
+    a->kind = SWITCH;
+    if (on_thread(switch_over, a)) rx_switched = now_s();
+}
 static bool brings_other(const char *path)
 {
     wchar_t w[LONG_PATH];
@@ -346,7 +374,8 @@ static void rx_answer(answer *a)
 {
     char e[sizeof rx_new.error] = "";
     utf8(a->error, e, sizeof e);
-    if (a->kind == CHECK) rel_checked(&rx_new, e[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW, a->test, a->version, a->name, a->sum, e);
+    if (a->kind == SWITCH) { rx_switched = e[0] ? 0 : now_s(); if (e[0]) say(L"Couldn't switch to ODE", a->error, NULL); }
+    else if (a->kind == CHECK) rel_checked(&rx_new, e[0] ? REL_FAILED : !a->version[0] ? REL_UP_TO_DATE : a->nothing ? REL_NO_FILE : REL_NEW, a->test, a->version, a->name, a->sum, e);
     else if (a->kind == GET) rel_got(&rx_new, e, now_s());
     else if (e[0]) { if (a->kind == START) rx_new.started = 0; say(L"This file can't update the receiver", a->error, NULL); }
     else if (a->kind == START) { rx_new.started = now_s(); panel_show(true); }
@@ -357,9 +386,9 @@ static void rx_answer(answer *a)
         jraw(status_j, "rx_version", now, sizeof now);
         jstr(status_j, "receiver", name, N(name));
         strcpy(v, a->version);
-        if (!strcmp(system, "beta-os") && brings_other(a->path)) {   /* rx_no_way_back: no receiver says so yet, as on the Mac */
+        if (!strcmp(system, "beta-os") && brings_other(a->path)) {   /* rx_no_way_back: ODE's one trial start on this card failed, as on the Mac */
             if (say(L"Install ODE beside \u03B2ETA OS, and switch to it?", L"ODE goes into the empty space on the same card. \u03B2ETA OS stays. The card needs about 1 GB. Sending the file takes a few minutes; then the Pi starts ODE once. If ODE doesn't come up, switch the Pi off and on: \u03B2ETA OS is back.", L"Install ODE and Switch")
-                && (!jbool(status_j, "rx_no_way_back") || say(L"There is no way back", L"This Pi can't try ODE first. If ODE doesn't start, the Pi stays off the network, and going back to \u03B2ETA OS means writing the card again on your computer.", L"Install Without a Way Back"))) {
+                && (!jbool(status_j, "rx_no_way_back") || say(L"ODE's earlier trial start on this Pi failed", L"If ODE doesn't start, going back to \u03B2ETA OS means writing the card again on your computer.", L"Install ODE Anyway"))) {
                 a->kind = START; rx_new = (rel_rx){ .started = now_s() }; on_thread(dropped_file, a); return;
             }
         } else if (say(F(L"Update %ls?", name[0] ? name : L"the receiver"), F(L"%ls %hs becomes %hs.\n\nThe music stops and the receiver restarts. This takes about a minute. If the new version doesn't work, the receiver goes back to the old one.",
@@ -370,7 +399,7 @@ static void rx_answer(answer *a)
 static bool rx_busy(void)   /* the installer stops eta-send, which would be in the middle of it */
 {
     if (!panel_updating()) return false;
-    say(L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
+    say(panel_switching() ? L"The receiver is switching to ODE" : L"The receiver is being updated", L"Wait until it finishes. Then update ETA.", NULL);
     return true;
 }
 void update_answer(LPARAM lp)

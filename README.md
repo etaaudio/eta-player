@@ -11,7 +11,8 @@
 - **A row of covers.** Sort it by color, tempo, key, genre, format, artist or decade, and drag the bubble along the glass bar to move through it.
 - **A search that forgives typos.** It finds songs, artists and albums, and also `year:1970-1979` or `format:dsd`. Type `color:` for the color wheel.
 - **One album for all its editions** on the Mac. Remasters and deluxe editions share a cover, each under its own heading.
-- **Internet radio** on the Mac: double-click Playlist for your stations and a search for more.
+- **Mix**: ETA picks songs from your library that go together, calm, balanced or energetic, and learns when you press Next. Cards show your own numbers, such as days in a row and top artists.
+- **Internet radio** on the Mac: double-click Mix for your stations and a search for more.
 
 ## Your DAC
 
