@@ -14,8 +14,6 @@
 - **Mix**: ETA picks songs from your library that go together, calm, balanced or energetic, and learns when you press Next. Cards show your own numbers, such as days in a row and top artists.
 - **Internet radio** on the Mac: double-click Mix for your stations and a search for more.
 
-![The search with the color wheel on blue, and the blue covers listed below it](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-search.png)
-
 ## Your DAC
 
 - **Bit-perfect** to a receiver across the room, or to a DAC on this computer, past the system's mixer.
@@ -23,9 +21,7 @@
 - **Four play modes** for a receiver. Quick is for video, Everyday for most music, Smooth for weak Wi-Fi, and Stored sends whole songs ahead.
 - **DSP, only if you want it.** The sine wave at the top opens one window with Crossfeed for headphones, Dither and how DSD is played. For a DAC on this computer it also has Volume and Sample Rate. A double-click on the sine wave turns the sound modes on or off.
 
-![The song list with Red Clay Radio, in an earlier version, and the receiver panel beside it: the path to the DAC and the four play modes](https://raw.githubusercontent.com/etaaudio/ETA/main/docs/images/eta-player.png)
-
-The Mac and the Windows app differ in places: [FEATURES.md](FEATURES.md) lists what each can do. The pictures show the Mac app, and the music in them is made up.
+The Mac and the Windows app differ in places: [FEATURES.md](FEATURES.md) lists what each can do. The picture shows the Mac app, and the music in it is made up.
 
 Under the [MIT licence](LICENSE); `windows/dsd.h`, `windows/stage.c` and `mac/App/Crossfeed.swift` are from [BAE Sender](https://github.com/etaaudio/bae-sender), under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
 
